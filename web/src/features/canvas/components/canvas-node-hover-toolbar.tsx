@@ -21,6 +21,7 @@ type CanvasNodeHoverToolbarProps = {
     onUpload: (node: CanvasNodeData) => void;
     onDownload: (node: CanvasNodeData) => void;
     onCrop: (node: CanvasNodeData) => void;
+    onTrimVideo: (node: CanvasNodeData) => void;
     onViewImage: (node: CanvasNodeData) => void;
     onMask: (node: CanvasNodeData) => void;
     onRetry: (node: CanvasNodeData) => void;
@@ -42,6 +43,7 @@ export function CanvasNodeHoverToolbar({
     onUpload,
     onDownload,
     onCrop,
+    onTrimVideo,
     onViewImage,
     onMask,
     onRetry,
@@ -55,6 +57,7 @@ export function CanvasNodeHoverToolbar({
     const isVideo = node.type === CanvasNodeType.Video;
     const hasImage = hasCanvasImage(node);
     const hasVideo = isVideo && Boolean(node.metadata?.content || node.metadata?.mediaId || node.metadata?.storageKey);
+    const canTrimVideo = isVideo && node.metadata?.status !== "loading" && Boolean(node.metadata?.mediaId || node.metadata?.content);
     const isText = node.type === CanvasNodeType.Text;
     const retryingLocalUpload = node.metadata?.localUploadState === "failed";
     const canRetry = node.metadata?.status === "error" || retryingLocalUpload;
@@ -81,6 +84,7 @@ export function CanvasNodeHoverToolbar({
             {isText ? <ToolbarAction title="增大字号" label="放大" icon={<Plus className="size-4" />} onClick={() => onIncreaseFont(node)} /> : null}
             {isImage ? <ToolbarAction title={hasImage ? "替换图片" : "上传图片"} label={hasImage ? "替换图片" : "上传图片"} icon={<Upload className="size-4" />} onClick={() => onUpload(node)} /> : null}
             {isVideo ? <ToolbarAction title={hasVideo ? "替换视频" : "上传视频"} label={hasVideo ? "替换视频" : "上传视频"} icon={<Video className="size-4" />} onClick={() => onUpload(node)} /> : null}
+            {canTrimVideo ? <ToolbarAction title="截取视频" label="截取" icon={<Scissors className="size-4" />} onClick={() => onTrimVideo(node)} /> : null}
             {hasImage ? <ToolbarAction disabled={!imageReady} hint={!imageReady ? (imageError ? "图片加载失败，请重新打开画布" : "图片加载中") : undefined} title="编辑遮罩" label="遮罩" icon={<Brush className="size-4" />} onClick={() => onMask(node)} /> : null}
             {hasImage ? <ToolbarAction disabled={!imageReady} hint={!imageReady ? (imageError ? "图片加载失败，请重新打开画布" : "图片加载中") : undefined} title="裁剪并生成新节点" label="裁剪" icon={<Scissors className="size-4" />} onClick={() => onCrop(node)} /> : null}
             {hasImage ? <ToolbarAction disabled={!imageReady} hint={!imageReady ? (imageError ? "图片加载失败，请重新打开画布" : "图片加载中") : undefined} title="查看图片详情" label="查看大图" icon={<Maximize2 className="size-4" />} onClick={() => onViewImage(node)} /> : null}

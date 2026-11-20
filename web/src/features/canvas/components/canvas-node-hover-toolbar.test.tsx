@@ -11,7 +11,7 @@ function render(node: CanvasNodeData, imageReady = true, imageError?: string) {
     return renderToStaticMarkup(<CanvasNodeHoverToolbar node={node} imageReady={imageReady} imageError={imageError}
         viewport={{ x: 0, y: 0, k: 1 }} onKeep={noop} onLeave={noop} onEditText={noop}
         onDecreaseFont={noop} onIncreaseFont={noop} onGenerateImage={noop}
-        onUpload={noop} onDownload={noop} onCrop={noop}
+        onUpload={noop} onDownload={noop} onCrop={noop} onTrimVideo={noop}
         onViewImage={noop} onMask={noop} onRetry={noop} onDelete={noop} />);
 }
 const image: CanvasNodeData = { id: "image", type: CanvasNodeType.Image, title: "image", position: { x: 0, y: 0 }, width: 100, height: 100, metadata: { mediaId: "remote" } };
@@ -49,6 +49,10 @@ test("video downloads have a visible label while text editing remains available"
     assert.match(videoMarkup, /<span>下载<\/span>/);
     assert.ok(!videoMarkup.includes('aria-label="编辑"'));
     assert.ok(!videoMarkup.includes('aria-label="编辑遮罩"'));
+    assert.ok(videoMarkup.includes('aria-label="截取视频"'));
+    assert.ok(!render({ ...image, type: CanvasNodeType.Video, metadata: {} }).includes('aria-label="截取视频"'));
+    assert.ok(!render({ ...image, type: CanvasNodeType.Video, metadata: { ...image.metadata, status: "loading" } }).includes('aria-label="截取视频"'));
+    assert.ok(!render(image).includes('aria-label="截取视频"'));
     const textMarkup = render({ ...image, type: CanvasNodeType.Text, metadata: { content: "text" } });
     assert.ok(textMarkup.includes('aria-label="编辑文本"'));
     assert.ok(textMarkup.includes('aria-label="用文本生图"'));

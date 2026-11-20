@@ -66,7 +66,9 @@ import { CONFIG_COMPACT_MAX_SCALE, getConfigCardView } from "@/lib/canvas-config
 import { CanvasConfigNodePanel } from "../components/canvas-config-node-panel";
 import { CanvasNodeContextMenu } from "../components/canvas-context-menu";
 import { CanvasNodeAngleDialog } from "../components/canvas-node-angle-dialog";
-import { CanvasNodeCropDialog, type CanvasImageCropRect } from "../components/canvas-node-crop-dialog";
+import { CanvasNodeCropDialog } from "../components/canvas-node-crop-dialog";
+import { CanvasNodeVideoTrimDialog } from "../components/canvas-node-video-trim-dialog";
+import type { ImageCropRect } from "../utils/canvas-image-crop";
 import { buildNodeGenerationContext, buildNodeGenerationInputs, hydrateNodeGenerationContext, type NodeGenerationInput } from "../components/canvas-node-generation";
 import { CanvasNodeHoverToolbar } from "../components/canvas-node-hover-toolbar";
 import { InfiniteCanvas, type InfiniteCanvasHandle } from "../components/infinite-canvas";
@@ -284,6 +286,7 @@ function InfiniteCanvasPage() {
     const [editRequestNonce, setEditRequestNonce] = useState(0);
     const [maskNodeId, setMaskNodeId] = useState<string | null>(null);
     const [cropNodeId, setCropNodeId] = useState<string | null>(null);
+    const [videoTrimNodeId, setVideoTrimNodeId] = useState<string | null>(null);
     const [angleNodeId, setAngleNodeId] = useState<string | null>(null);
     const [previewNodeId, setPreviewNodeId] = useState<string | null>(null);
     const [titleEditing, setTitleEditing] = useState(false);
@@ -1027,6 +1030,7 @@ function InfiniteCanvasPage() {
     const toolbarNode = toolbarNodeId ? nodeById.get(toolbarNodeId) || null : null;
     const maskNode = maskNodeId ? nodeById.get(maskNodeId) || null : null;
     const cropNode = cropNodeId ? nodeById.get(cropNodeId) || null : null;
+    const videoTrimNode = videoTrimNodeId ? nodeById.get(videoTrimNodeId) : undefined;
     const angleNode = angleNodeId ? nodeById.get(angleNodeId) || null : null;
     const previewNode = previewNodeId ? nodeById.get(previewNodeId) || null : null;
     const [configPreviewImageIds, setConfigPreviewImageIds] = useState<Record<string, string[]>>({});
@@ -1605,14 +1609,15 @@ function InfiniteCanvasPage() {
         setDialogNodeId(node.id);
     }, [getVideoSessionScope]);
 
-    const createVideoFileNode = useCallback(async (file: File, position: Position) => {
+    const createVideoFileNode = useCallback(async (file: File, position: Position, options?: { alignTopLeft: boolean; signal: AbortSignal }) => {
         if (!videoCanEditRef.current) return;
         const scope = getVideoSessionScope();
-        const metadata = await prepareVideoUpload(file);
+        const metadata = await prepareVideoUpload(file, options?.signal);
+        options?.signal.throwIfAborted();
         if (!videoCanEditRef.current || scope !== getVideoSessionScope()) return;
         const size = videoNodeSize(metadata);
         const node: CanvasNodeData = { ...createCanvasNode(CanvasNodeType.Video, position, { status: "success", naturalWidth: metadata.width, naturalHeight: metadata.height, duration: metadata.duration, mimeType: file.type, bytes: file.size }), ...size, title: file.name };
-        node.position = { x: position.x - node.width / 2, y: position.y - node.height / 2 };
+        node.position = options?.alignTopLeft ? position : { x: position.x - node.width / 2, y: position.y - node.height / 2 };
         setNodes((prev) => [...prev, node]);
         setSelectedNodeIds(new Set([node.id]));
         setSelectedConnectionId(null);
@@ -1821,7 +1826,7 @@ function InfiniteCanvasPage() {
         [imageDownloads.queue],
     );
 
-    const cropImageNode = useCallback(async (node: CanvasNodeData, crop: CanvasImageCropRect, source: string) => {
+    const cropImageNode = useCallback(async (node: CanvasNodeData, crop: ImageCropRect, source: string) => {
         if (!source) return;
         const cropped = await cropDataUrl(source, crop);
         const image = await uploadImage(cropped);
@@ -2377,6 +2382,7 @@ function InfiniteCanvasPage() {
                         downloadBusy={imageDownloads.busy}
                         onDownload={(node) => void downloadNodeImage(node).catch((error) => message.error(error instanceof Error ? error.message : "下载失败"))}
                         onCrop={(node) => setCropNodeId(node.id)}
+                        onTrimVideo={(node) => setVideoTrimNodeId(node.id)}
                         onViewImage={(node) => setPreviewNodeId(node.id)}
                         onMask={(node) => setMaskNodeId(node.id)}
                         onRetry={handleCanvasNodeRetry}
@@ -2448,7 +2454,24 @@ function InfiniteCanvasPage() {
                     />
                 ) : null}
 
-                {cropNode && cropImageSource ? <CanvasNodeCropDialog dataUrl={cropImageSource} open={Boolean(cropNode)} onClose={() => setCropNodeId(null)} onConfirm={(crop) => void cropImageNode(cropNode, crop, cropImageSource)} /> : null}
+                {cropNode && cropImageSource ? (
+                    <CanvasNodeCropDialog key={cropImageSource} dataUrl={cropImageSource} open onClose={() => setCropNodeId(null)}
+                        onConfirm={(crop) => void cropImageNode(cropNode, crop, cropImageSource).catch(() => message.error("图片裁剪失败，请重试"))} />
+                ) : null}
+
+                {documentReady && !isProjectReadonly && videoTrimNode ? (
+                    <CanvasNodeVideoTrimDialog
+                        key={`${videoTrimNode.id}:${videoTrimNode.metadata?.mediaId || videoTrimNode.metadata?.content}`}
+                        mediaId={videoTrimNode.metadata?.mediaId}
+                        url={videoTrimNode.metadata?.mediaId ? undefined : videoTrimNode.metadata?.content}
+                        title={videoTrimNode.title}
+                        onClose={() => setVideoTrimNodeId(null)}
+                        onConfirm={async (file, signal) => {
+                            await createVideoFileNode(file, { x: videoTrimNode.position.x + videoTrimNode.width + 96, y: videoTrimNode.position.y }, { alignTopLeft: true, signal });
+                            setVideoTrimNodeId(null);
+                        }}
+                    />
+                ) : null}
 
                 {angleNode && angleImageSource ? (
                     <CanvasNodeAngleDialog dataUrl={angleImageSource} open={Boolean(angleNode)} onClose={() => setAngleNodeId(null)} onConfirm={(params) => void generateAngleNode(angleNode, params, angleImageSource)} />

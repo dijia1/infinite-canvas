@@ -24,6 +24,7 @@
         "file-saver": "^2.0.5",
         "localforage": "^1.10.0",
         "lucide-react": "^1.16.0",
+        "mediabunny": "1.66.2",
         "nanoid": "^5.1.11",
         "next": "16.2.3",
         "react": "19.2.5",

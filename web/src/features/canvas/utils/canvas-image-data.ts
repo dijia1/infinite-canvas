@@ -1,16 +1,11 @@
 "use client";
 
-export type ImageCropRect = {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-};
+import type { ImageCropRect } from "./canvas-image-crop";
 
 export async function cropDataUrl(dataUrl: string, crop?: ImageCropRect) {
     const image = await loadImage(dataUrl);
     if (crop) {
-        return drawCrop(image, Math.floor(crop.x * image.width), Math.floor(crop.y * image.height), Math.ceil(crop.width * image.width), Math.ceil(crop.height * image.height));
+        return drawCrop(image, crop.x, crop.y, crop.width, crop.height);
     }
     const size = Math.min(image.width, image.height);
     const sx = Math.max(0, Math.floor((image.width - size) / 2));
