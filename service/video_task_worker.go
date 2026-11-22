@@ -286,7 +286,7 @@ func saveVideoTaskResults(ctx context.Context, item model.VideoGenerationTask) (
 			response.Body.Close()
 			return result, errors.New("视频结果下载失败")
 		}
-		metadata, e := putVideoStream(ctx, store, outputs[index].ObjectKey, response.Body, response.ContentLength)
+		metadata, e := putGeneratedVideo(ctx, store, outputs[index].ObjectKey, response.Body, response.ContentLength)
 		response.Body.Close()
 		if e != nil {
 			return result, e

@@ -3,11 +3,13 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,28 +20,52 @@ import (
 	"github.com/basketikun/infinite-canvas/repository"
 )
 
-func TestGeneratedVideoStreamsToOSSAndRecoversWithoutProbeOrDownload(t *testing.T) {
-	for _, knownLength := range []bool{true, false} {
-		t.Run(fmt.Sprintf("known-length-%v", knownLength), func(t *testing.T) {
-			// No MP4 header: storing the provider result must not inspect its format.
-			first := bytes.Repeat([]byte("provider-output"), 8192)
-			last := []byte("end of video")
-			forwarded := make(chan struct{})
+func TestGeneratedVideoSaveAndRecovery(t *testing.T) {
+	payload := []byte("encoded media bytes")
+	header := videoTestAtom("ftyp", []byte("isom\x00\x00\x02\x00isommp41"))
+	mediaBox := videoTestAtom("mdat", payload)
+	indexWithOffset := func(offset uint32) []byte {
+		table := make([]byte, 12)
+		binary.BigEndian.PutUint32(table[4:], 1)
+		binary.BigEndian.PutUint32(table[8:], offset)
+		for _, typ := range []string{"stco", "stbl", "minf", "mdia", "trak", "moov"} {
+			table = videoTestAtom(typ, table)
+		}
+		return table
+	}
+	originalOffset := uint32(len(header) + 8)
+	index := indexWithOffset(originalOffset)
+	late := bytes.Join([][]byte{header, mediaBox, index}, nil)
+	front := bytes.Join([][]byte{header, indexWithOffset(originalOffset + uint32(len(index))), mediaBox}, nil)
+	// qt-faststart supports a final moov; a valid trailing free atom keeps
+	// this source on the original-bytes fallback.
+	trailing := append(bytes.Clone(late), videoTestAtom("free", nil)...)
+	for _, test := range []struct {
+		name                   string
+		source, expected       []byte
+		knownLength, needsTool bool
+	}{
+		{"index-at-end", late, front, true, true},
+		{"already-optimized", front, front, false, false},
+		{"unsupported-layout", trailing, trailing, true, true},
+		{"opaque-provider-result", payload, payload, false, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if test.needsTool {
+				if _, err := exec.LookPath("qt-faststart"); err != nil {
+					t.Skip("qt-faststart is provided by the production image")
+				}
+			}
 			var providerReads, puts, gets atomic.Int32
 			provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				providerReads.Add(1)
-				if knownLength {
-					w.Header().Set("Content-Length", fmt.Sprint(len(first)+len(last)))
+				if test.knownLength {
+					w.Header().Set("Content-Length", fmt.Sprint(len(test.source)))
 				}
-				w.Write(first)
+				mid := len(test.source) / 2
+				w.Write(test.source[:mid])
 				w.(http.Flusher).Flush()
-				// The provider cannot finish until OSS receives bytes. Buffering or
-				// spooling the whole response would deadlock this transfer.
-				select {
-				case <-forwarded:
-					w.Write(last)
-				case <-r.Context().Done():
-				}
+				w.Write(test.source[mid:])
 			}))
 			defer provider.Close()
 			var mu sync.Mutex
@@ -48,24 +74,17 @@ func TestGeneratedVideoStreamsToOSSAndRecoversWithoutProbeOrDownload(t *testing.
 				switch r.Method {
 				case http.MethodPut:
 					puts.Add(1)
-					prefix := make([]byte, len(first))
-					if _, err := io.ReadFull(r.Body, prefix); err != nil {
-						t.Error(err)
-						w.WriteHeader(http.StatusBadRequest)
-						return
-					}
-					close(forwarded)
-					suffix, err := io.ReadAll(r.Body)
+					content, err := io.ReadAll(r.Body)
 					if err != nil {
 						t.Error(err)
 						w.WriteHeader(http.StatusBadRequest)
 						return
 					}
-					if !bytes.Equal(prefix, first) || !bytes.Equal(suffix, last) || r.Header.Get("Content-Type") != "video/mp4" {
-						t.Error("provider bytes were altered")
+					if !bytes.Equal(content, test.expected) || r.Header.Get("Content-Type") != "video/mp4" || r.ContentLength != int64(len(test.expected)) {
+						t.Error("unexpected MP4 bytes or headers in OSS")
 					}
 					mu.Lock()
-					stored = append(prefix, suffix...)
+					stored = content
 					mu.Unlock()
 					w.Header().Set("x-oss-version-id", "result-version")
 					w.Header().Set("ETag", "result-etag")
@@ -109,10 +128,10 @@ func TestGeneratedVideoStreamsToOSSAndRecoversWithoutProbeOrDownload(t *testing.
 				t.Fatal(err)
 			}
 			if task := readWorkerVideo(t, item); task.Status != "succeeded" {
-				t.Fatalf("streamed video was not published: %+v", task)
+				t.Fatalf("saved video was not published: %+v", task)
 			}
 			media, found, err := repository.GetMedia(output.ID)
-			if err != nil || !found || media.Duration != 5 || media.Width != 0 || media.Height != 0 || media.Bytes != int64(len(first)+len(last)) || media.ObjectVersionID != "result-version" {
+			if err != nil || !found || media.Duration != 5 || media.Width != 0 || media.Height != 0 || media.Bytes != int64(len(test.expected)) || media.ObjectVersionID != "result-version" {
 				t.Fatalf("wrong result metadata: %+v %v", media, err)
 			}
 			if media.ExpiresAt != nil {
@@ -143,9 +162,16 @@ func TestGeneratedVideoStreamsToOSSAndRecoversWithoutProbeOrDownload(t *testing.
 	}
 }
 
-func TestGeneratedVideoRetainsSizeLimitWithoutInspectingContents(t *testing.T) {
-	_, err := putVideoStream(context.Background(), nil, "result.mp4", io.NopCloser(strings.NewReader("x")), maxVideoBytes+1)
+func TestGeneratedVideoRejectsOversizedResult(t *testing.T) {
+	_, err := putGeneratedVideo(context.Background(), nil, "result.mp4", strings.NewReader("x"), maxVideoBytes+1)
 	if err == nil || !strings.Contains(err.Error(), "100 MB") {
 		t.Fatalf("large video accepted: %v", err)
 	}
+}
+
+func videoTestAtom(kind string, content []byte) []byte {
+	atom := make([]byte, 8, 8+len(content))
+	binary.BigEndian.PutUint32(atom, uint32(8+len(content)))
+	copy(atom[4:], kind)
+	return append(atom, content...)
 }

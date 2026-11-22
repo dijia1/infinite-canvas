@@ -3,15 +3,16 @@ package service
 import (
 	"context"
 	"errors"
-	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss"
+	"fmt"
 	"io"
-	"net/http"
+	"os"
+	"path/filepath"
 	"time"
+
+	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss"
 )
 
-// Relay the provider response into OSS without probing, buffering or spooling
-// the video. The task worker retries by reopening the provider URL if needed.
-func putVideoStream(ctx context.Context, store imageStore, key string, reader io.ReadCloser, size int64) (imageObjectMetadata, error) {
+func putGeneratedVideo(ctx context.Context, store imageStore, key string, reader io.Reader, size int64) (imageObjectMetadata, error) {
 	if size == 0 || size > maxVideoBytes {
 		return imageObjectMetadata{}, safeMessageError{message: "视频大小无效，最大 100 MB"}
 	}
@@ -19,10 +20,34 @@ func putVideoStream(ctx context.Context, store imageStore, key string, reader io
 	if !ok {
 		return imageObjectMetadata{}, errors.New("视频需要配置 OSS 存储")
 	}
-	request := &oss.PutObjectRequest{Bucket: oss.Ptr(target.bucket), Key: oss.Ptr(key), Body: http.MaxBytesReader(nil, reader, maxVideoBytes), ContentType: oss.Ptr("video/mp4"), Acl: oss.ObjectACLPrivate}
-	if size > 0 {
-		request.ContentLength = oss.Ptr(size)
+	dir, err := os.MkdirTemp("", "canvas-video-result-")
+	if err != nil {
+		return imageObjectMetadata{}, fmt.Errorf("create video workspace: %w", err)
 	}
+	defer os.RemoveAll(dir)
+	original, err := os.Create(filepath.Join(dir, "original.mp4"))
+	if err != nil {
+		return imageObjectMetadata{}, fmt.Errorf("create video spool: %w", err)
+	}
+	defer original.Close()
+	length, err := io.Copy(original, io.LimitReader(reader, maxVideoBytes+1))
+	if err != nil {
+		return imageObjectMetadata{}, fmt.Errorf("spool video result: %w", err)
+	}
+	if length == 0 || length > maxVideoBytes {
+		return imageObjectMetadata{}, safeMessageError{message: "视频大小无效，最大 100 MB"}
+	}
+	if size > 0 && size != length {
+		return imageObjectMetadata{}, errors.New("视频下载大小与声明不一致")
+	}
+	upload, err := frontloadVideoIndex(ctx, original, length, filepath.Join(dir, "faststart.mp4"))
+	if err != nil {
+		return imageObjectMetadata{}, err
+	}
+	if upload != original {
+		defer upload.Close()
+	}
+	request := &oss.PutObjectRequest{Bucket: oss.Ptr(target.bucket), Key: oss.Ptr(key), Body: io.NewSectionReader(upload, 0, length), ContentLength: oss.Ptr(length), ContentType: oss.Ptr("video/mp4"), Acl: oss.ObjectACLPrivate}
 	result, err := target.internal.PutObject(ctx, request)
 	if err != nil {
 		return imageObjectMetadata{}, err
