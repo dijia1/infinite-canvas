@@ -115,6 +115,25 @@ func MediaAccess(w http.ResponseWriter, r *http.Request, id string) {
 	OK(w, result)
 }
 
+func TrimVideo(w http.ResponseWriter, r *http.Request, id string) {
+	user, ok := service.PortalUserFromContext(r.Context())
+	if !ok {
+		Fail(w, "未经过 Portal Gateway 身份验证")
+		return
+	}
+	var input service.VideoTrimInput
+	if err := decodeJSONBody(w, r, &input, maxMetadataRequestBytes, true); err != nil {
+		writeJSONRequestError(w, err, "截取时间参数无效")
+		return
+	}
+	result, err := service.TrimVideo(r.Context(), user, id, input)
+	if err != nil {
+		FailError(w, err)
+		return
+	}
+	OK(w, result)
+}
+
 func DeletePrivateMedia(w http.ResponseWriter, r *http.Request, id string) {
 	user, ok := service.PortalUserFromContext(r.Context())
 	if !ok {

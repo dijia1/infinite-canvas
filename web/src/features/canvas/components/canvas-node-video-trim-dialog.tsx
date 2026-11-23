@@ -4,15 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, InputNumber, Modal, Slider, Spin } from "antd";
 import { Play } from "lucide-react";
 import { appApiPath } from "@/lib/app-path";
-import { getVideoMediaAccess } from "@/services/api/video-media";
-import { trimCanvasVideo } from "../utils/canvas-video-trim";
+import { getVideoMediaAccess, type VideoTrimRange } from "@/services/api/video-media";
 
-export function CanvasNodeVideoTrimDialog({ mediaId, url, title, onClose, onConfirm }: {
-    mediaId?: string;
-    url?: string;
-    title?: string;
+export function CanvasNodeVideoTrimDialog({ mediaId, onClose, onConfirm }: {
+    mediaId: string;
     onClose: () => void;
-    onConfirm: (file: File, signal: AbortSignal) => Promise<void>;
+    onConfirm: (range: VideoTrimRange, signal: AbortSignal) => Promise<void>;
 }) {
     const video = useRef<HTMLVideoElement>(null);
     const operation = useRef<AbortController | null>(null);
@@ -21,15 +18,13 @@ export function CanvasNodeVideoTrimDialog({ mediaId, url, title, onClose, onConf
     const [duration, setDuration] = useState(0);
     const [range, setRange] = useState<[number, number]>([0, 0]);
     const [error, setError] = useState("");
-    const [progress, setProgress] = useState<number | null>(null);
+    const [busy, setBusy] = useState(false);
     const [start, end] = range;
-    const busy = progress !== null;
     const ready = end > start && duration > 0;
 
     useEffect(() => {
         const controller = new AbortController();
-        const lookup = mediaId ? getVideoMediaAccess(mediaId, controller.signal).then((access) => access.url) : Promise.resolve(url);
-        void lookup.then((result) => {
+        void getVideoMediaAccess(mediaId, controller.signal).then(({ url: result }) => {
             if (controller.signal.aborted) return;
             if (result) setSource(result);
             else setError("找不到原视频");
@@ -40,7 +35,7 @@ export function CanvasNodeVideoTrimDialog({ mediaId, url, title, onClose, onConf
             controller.abort();
             operation.current?.abort();
         };
-    }, [mediaId, url]);
+    }, [mediaId]);
 
     const changeRange = (next: [number, number], seekTo: number) => {
         setRange(next);
@@ -68,20 +63,16 @@ export function CanvasNodeVideoTrimDialog({ mediaId, url, title, onClose, onConf
         operation.current = controller;
         video.current?.pause();
         setError("");
-        setProgress(0);
+        setBusy(true);
         try {
-            const blob = await trimCanvasVideo(source, { start, end }, controller.signal, (value) => {
-                if (!controller.signal.aborted) setProgress(Math.min(99, Math.round(value * 100)));
-            });
-            const filename = title?.replace(/\.(?:mp4|mov|webm)$/i, "").trim() || "视频";
-            await onConfirm(new File([blob], `${filename}（片段）.mp4`, { type: blob.type }), controller.signal);
+            await onConfirm({ startMs: Math.round(start * 1000), endMs: Math.round(end * 1000) }, controller.signal);
         } catch (cause) {
             if (!controller.signal.aborted) {
                 setError(cause instanceof Error ? cause.message : "截取失败，请重试");
             }
         } finally {
             operation.current = null;
-            if (!controller.signal.aborted) setProgress(null);
+            if (!controller.signal.aborted) setBusy(false);
         }
     };
 
@@ -92,7 +83,7 @@ export function CanvasNodeVideoTrimDialog({ mediaId, url, title, onClose, onConf
             title="截取视频"
             width={720}
             mask={{ closable: false }}
-            okText={busy ? `截取中 ${progress}%` : "确认截取"}
+            okText={busy ? "截取中" : "确认截取"}
             cancelText="取消"
             okButtonProps={{ disabled: !ready, loading: busy }}
             onOk={() => void confirm()}

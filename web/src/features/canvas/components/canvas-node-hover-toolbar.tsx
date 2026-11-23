@@ -57,7 +57,7 @@ export function CanvasNodeHoverToolbar({
     const isVideo = node.type === CanvasNodeType.Video;
     const hasImage = hasCanvasImage(node);
     const hasVideo = isVideo && Boolean(node.metadata?.content || node.metadata?.mediaId || node.metadata?.storageKey);
-    const canTrimVideo = isVideo && node.metadata?.status !== "loading" && Boolean(node.metadata?.mediaId || node.metadata?.content);
+    const canTrimVideo = isVideo && node.metadata?.status !== "loading" && Boolean(node.metadata?.mediaId);
     const isText = node.type === CanvasNodeType.Text;
     const retryingLocalUpload = node.metadata?.localUploadState === "failed";
     const canRetry = node.metadata?.status === "error" || retryingLocalUpload;

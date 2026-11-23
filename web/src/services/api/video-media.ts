@@ -1,10 +1,11 @@
 import type { VideoGenerationSource } from "./video";
 import axios from "axios";
 import { uploadDirectlyToOSS } from "./direct-upload";
-import { aiApiPath, type ApiResponse } from "./request";
+import { aiApiPath, apiRequestError, type ApiResponse } from "./request";
 
 export type VideoMediaAccess = { videoGeneration?: VideoGenerationSource; mediaId: string; url: string; previewUrl?: string; contentType: string; bytes: number; width: number; height: number; duration: number; expiresAt?: string };
 export type VideoUploadMetadata = Pick<VideoMediaAccess, "duration" | "width" | "height">;
+export type VideoTrimRange = { startMs: number; endMs: number };
 export class VideoMediaRequestError extends Error {}
 function data<T>(value: ApiResponse<T>): T {
     if (value.code !== 0 || !value.data) throw new VideoMediaRequestError(value.msg || "视频素材请求失败");
@@ -88,6 +89,16 @@ export async function uploadVideoMedia(file: Blob, options: VideoUploadOptions =
 }
 export async function getVideoMediaAccess(mediaId: string, signal?: AbortSignal): Promise<VideoMediaAccess> {
     return data((await axios.get<ApiResponse<VideoMediaAccess>>(aiApiPath(`/media/${encodeURIComponent(mediaId)}/access`), { signal, timeout: 20_000 })).data);
+}
+
+export async function trimVideoMedia(mediaId: string, range: VideoTrimRange, signal: AbortSignal): Promise<VideoMediaAccess> {
+    try {
+        const response = await axios.post<ApiResponse<VideoMediaAccess>>(aiApiPath(`/media/${encodeURIComponent(mediaId)}/trim`), range, { signal, timeout: 55_000 });
+        return data(response.data);
+    } catch (error) {
+        signal.throwIfAborted();
+        throw new VideoMediaRequestError(apiRequestError(error, "截取视频失败，请稍后重试"));
+    }
 }
 
 export async function getVideoDownloadAccess(mediaId: string, filename: string): Promise<VideoMediaAccess> {

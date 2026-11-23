@@ -51,6 +51,7 @@ test("video downloads have a visible label while text editing remains available"
     assert.ok(!videoMarkup.includes('aria-label="编辑遮罩"'));
     assert.ok(videoMarkup.includes('aria-label="截取视频"'));
     assert.ok(!render({ ...image, type: CanvasNodeType.Video, metadata: {} }).includes('aria-label="截取视频"'));
+    assert.ok(!render({ ...image, type: CanvasNodeType.Video, metadata: { content: "https://example.invalid/legacy.mp4" } }).includes('aria-label="截取视频"'));
     assert.ok(!render({ ...image, type: CanvasNodeType.Video, metadata: { ...image.metadata, status: "loading" } }).includes('aria-label="截取视频"'));
     assert.ok(!render(image).includes('aria-label="截取视频"'));
     const textMarkup = render({ ...image, type: CanvasNodeType.Text, metadata: { content: "text" } });

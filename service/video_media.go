@@ -47,15 +47,19 @@ func putGeneratedVideo(ctx context.Context, store imageStore, key string, reader
 	if upload != original {
 		defer upload.Close()
 	}
-	request := &oss.PutObjectRequest{Bucket: oss.Ptr(target.bucket), Key: oss.Ptr(key), Body: io.NewSectionReader(upload, 0, length), ContentLength: oss.Ptr(length), ContentType: oss.Ptr("video/mp4"), Acl: oss.ObjectACLPrivate}
-	result, err := target.internal.PutObject(ctx, request)
+	return target.putVideoFile(ctx, key, upload, length)
+}
+
+func (store *ossImageStore) putVideoFile(ctx context.Context, key string, file *os.File, length int64) (imageObjectMetadata, error) {
+	request := &oss.PutObjectRequest{Bucket: oss.Ptr(store.bucket), Key: oss.Ptr(key), Body: io.NewSectionReader(file, 0, length), ContentLength: oss.Ptr(length), ContentType: oss.Ptr("video/mp4"), Acl: oss.ObjectACLPrivate}
+	result, err := store.internal.PutObject(ctx, request)
 	if err != nil {
 		return imageObjectMetadata{}, err
 	}
 	if oss.ToString(result.VersionId) == "" {
 		return imageObjectMetadata{}, errors.New("OSS 写入未返回 VersionID")
 	}
-	return target.HeadVersion(ctx, key, oss.ToString(result.VersionId), oss.ToString(result.ETag))
+	return store.HeadVersion(ctx, key, oss.ToString(result.VersionId), oss.ToString(result.ETag))
 }
 func videoReferenceURL(ctx context.Context, store imageStore, key string) (string, error) {
 	target, ok := store.(*ossImageStore)

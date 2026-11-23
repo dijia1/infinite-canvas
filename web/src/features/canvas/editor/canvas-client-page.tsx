@@ -1,7 +1,7 @@
 "use client";
 
 import { regenerationNeedsConfirmation, type GenerationRecoveryAction } from "@/lib/generation-task-state";
-import { prepareVideoUpload, uploadVideoMedia } from "@/services/api/video-media";
+import { prepareVideoUpload, trimVideoMedia, uploadVideoMedia, type VideoTrimRange } from "@/services/api/video-media";
 import { createCanvasLocalVideoUploadController, videoUploadSourceIdentity, type LocalVideoUploadView } from "../media/canvas-local-video-upload-controller";
 
 import { CanvasConnectionCreateMenu } from "@/components/canvas-connection-create-menu";
@@ -1609,21 +1609,50 @@ function InfiniteCanvasPage() {
         setDialogNodeId(node.id);
     }, [getVideoSessionScope]);
 
-    const createVideoFileNode = useCallback(async (file: File, position: Position, options?: { alignTopLeft: boolean; signal: AbortSignal }) => {
+    const createVideoFileNode = useCallback(async (file: File, position: Position) => {
         if (!videoCanEditRef.current) return;
         const scope = getVideoSessionScope();
-        const metadata = await prepareVideoUpload(file, options?.signal);
-        options?.signal.throwIfAborted();
+        const metadata = await prepareVideoUpload(file);
         if (!videoCanEditRef.current || scope !== getVideoSessionScope()) return;
         const size = videoNodeSize(metadata);
         const node: CanvasNodeData = { ...createCanvasNode(CanvasNodeType.Video, position, { status: "success", naturalWidth: metadata.width, naturalHeight: metadata.height, duration: metadata.duration, mimeType: file.type, bytes: file.size }), ...size, title: file.name };
-        node.position = options?.alignTopLeft ? position : { x: position.x - node.width / 2, y: position.y - node.height / 2 };
+        node.position = { x: position.x - node.width / 2, y: position.y - node.height / 2 };
         setNodes((prev) => [...prev, node]);
         setSelectedNodeIds(new Set([node.id]));
         setSelectedConnectionId(null);
         setDialogNodeId(node.id);
         void localVideoUploadController.start(node, file, metadata);
     }, [getVideoSessionScope, localVideoUploadController]);
+
+    const trimVideoNode = useCallback(async (source: CanvasNodeData, range: VideoTrimRange, signal: AbortSignal) => {
+        const mediaId = source.metadata?.mediaId;
+        if (!mediaId || !videoCanEditRef.current) return;
+        const scope = getVideoSessionScope();
+        const result = await trimVideoMedia(mediaId, range, signal);
+        signal.throwIfAborted();
+        if (!videoCanEditRef.current || scope !== getVideoSessionScope()) return;
+
+        const original = nodesRef.current.find(node => node.id === source.id);
+        if (!original || original.metadata?.mediaId !== mediaId) throw new Error("原视频已更换，请重新打开截取");
+        const position = { x: original.position.x + original.width + 96, y: original.position.y };
+        const metadata = videoMetadata({
+            mediaId: result.mediaId, url: "", storageKey: "", bytes: result.bytes, duration: result.duration,
+            mimeType: result.contentType, width: result.width, height: result.height,
+        });
+        const title = source.title?.replace(/\.(?:mp4|mov|webm)$/i, "").trim() || "视频";
+        const node = {
+            ...createCanvasNode(CanvasNodeType.Video, position, metadata),
+            ...videoNodeSize(result),
+            position,
+            title: `${title}（片段）`,
+        };
+        setNodes(previous => [...previous, node]);
+        setSelectedNodeIds(new Set([node.id]));
+        setSelectedConnectionId(null);
+        setDialogNodeId(node.id);
+        setVideoTrimNodeId(null);
+        refreshPrivateAssetsAfterCanvasSave();
+    }, [getVideoSessionScope, refreshPrivateAssetsAfterCanvasSave]);
 
     const createTextNodeFromClipboard = useCallback(
         (text: string) => {
@@ -2459,17 +2488,12 @@ function InfiniteCanvasPage() {
                         onConfirm={(crop) => void cropImageNode(cropNode, crop, cropImageSource).catch(() => message.error("图片裁剪失败，请重试"))} />
                 ) : null}
 
-                {documentReady && !isProjectReadonly && videoTrimNode ? (
+                {documentReady && !isProjectReadonly && videoTrimNode?.metadata?.mediaId ? (
                     <CanvasNodeVideoTrimDialog
-                        key={`${videoTrimNode.id}:${videoTrimNode.metadata?.mediaId || videoTrimNode.metadata?.content}`}
-                        mediaId={videoTrimNode.metadata?.mediaId}
-                        url={videoTrimNode.metadata?.mediaId ? undefined : videoTrimNode.metadata?.content}
-                        title={videoTrimNode.title}
+                        key={`${videoTrimNode.id}:${videoTrimNode.metadata.mediaId}`}
+                        mediaId={videoTrimNode.metadata.mediaId}
                         onClose={() => setVideoTrimNodeId(null)}
-                        onConfirm={async (file, signal) => {
-                            await createVideoFileNode(file, { x: videoTrimNode.position.x + videoTrimNode.width + 96, y: videoTrimNode.position.y }, { alignTopLeft: true, signal });
-                            setVideoTrimNodeId(null);
-                        }}
+                        onConfirm={(range, signal) => trimVideoNode(videoTrimNode, range, signal)}
                     />
                 ) : null}
 
