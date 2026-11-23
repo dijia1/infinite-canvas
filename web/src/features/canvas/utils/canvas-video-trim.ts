@@ -13,6 +13,8 @@ export async function trimCanvasVideo(
     const input = new Input({
         formats: ALL_FORMATS,
         source: new UrlSource(new URL(appApiPath(source), window.location.href), {
+            // A cached playback response can lack the CORS headers required to read OSS video bytes.
+            requestInit: { cache: "no-store" },
             getRetryDelay: (attempts) => attempts < 2 ? 0.5 : null,
             handleUnhandledError: (cause) => {
                 if (!signal.aborted) console.warn("读取原视频失败", cause instanceof Error ? cause.name : undefined);
