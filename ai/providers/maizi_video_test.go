@@ -6,9 +6,11 @@ import (
 	"errors"
 	"github.com/basketikun/infinite-canvas/ai"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func videoTestProvider(fn roundTripperFunc) *maiziVideoProvider {
@@ -78,20 +80,70 @@ func TestMaiziVideoSubmissionAmbiguityAndSafeErrors(t *testing.T) {
 			})
 			_, e := p.CreateVideo(context.Background(), validVideoRequest())
 			var typed *ai.VideoSubmissionError
-			if !errors.As(e, &typed) || typed.Uncertain != tc.uncertain || strings.Contains(e.Error(), "secret") {
+			if !errors.As(e, &typed) || typed.Uncertain != tc.uncertain || typed.RetryableBeforeSend || strings.Contains(e.Error(), "secret") {
 				t.Fatalf("%v", e)
 			}
 		})
 	}
 }
 
+func TestMaiziVideoTLSHandshakeTimeoutCanRetryBeforeSend(t *testing.T) {
+	clientSide, serverSide := net.Pipe()
+	defer serverSide.Close()
+	transport := &http.Transport{
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return clientSide, nil
+		},
+		TLSHandshakeTimeout: 25 * time.Millisecond,
+	}
+	defer transport.CloseIdleConnections()
+	p := videoTestProvider(nil)
+	p.client.Transport = transport
+	_, err := p.CreateVideo(context.Background(), validVideoRequest())
+	var submission *ai.VideoSubmissionError
+	if !errors.As(err, &submission) || submission.Uncertain || !submission.RetryableBeforeSend || submission.Stage != "tls" {
+		t.Fatalf("submission error = %#v", err)
+	}
+}
+
+func TestMaiziVideoKeepsTaskIDAndSafeResponseMetadata(t *testing.T) {
+	p := videoTestProvider(func(r *http.Request) (*http.Response, error) {
+		if r.GetBody != nil {
+			t.Fatal("submission body can be replayed by the transport")
+		}
+		response := videoResponse(http.StatusAccepted, `{"id":"task-1","status":{"unexpected":true}}`)
+		response.Header = http.Header{"X-Request-Id": {"secret"}, "X-Trace-Id": {"maizi-trace-1"}}
+		return response, nil
+	})
+	task, err := p.CreateVideo(context.Background(), validVideoRequest())
+	if err != nil || task.ID != "task-1" || task.SubmissionResponse.HTTPStatus != http.StatusAccepted || task.SubmissionResponse.RequestID != "maizi-trace-1" {
+		t.Fatalf("task=%+v error=%v", task, err)
+	}
+}
+
 func TestMaiziVideoSubmissionReportsStructuredValidationMessage(t *testing.T) {
 	p := videoTestProvider(func(*http.Request) (*http.Response, error) {
-		return videoResponse(http.StatusUnprocessableEntity, `{"error":"aspect_ratio is invalid"}`), nil
+		response := videoResponse(http.StatusUnprocessableEntity, `{"error":"aspect_ratio is invalid"}`)
+		response.Header = http.Header{"X-Request-Id": {"maizi-request-1"}}
+		return response, nil
 	})
 	_, err := p.CreateVideo(context.Background(), validVideoRequest())
 	var submission *ai.VideoSubmissionError
-	if !errors.As(err, &submission) || submission.Uncertain || submission.Message != "MaiziAI 请求失败：aspect_ratio is invalid" {
+	if !errors.As(err, &submission) || submission.Uncertain || submission.RetryableBeforeSend ||
+		submission.Message != "MaiziAI 请求失败：aspect_ratio is invalid" || submission.Stage != "http_response" ||
+		submission.Response.HTTPStatus != http.StatusUnprocessableEntity || submission.Response.RequestID != "maizi-request-1" {
+		t.Fatalf("error = %#v", err)
+	}
+}
+
+func TestMaiziVideoReportsExplicitFailedReceiptWithoutID(t *testing.T) {
+	p := videoTestProvider(func(*http.Request) (*http.Response, error) {
+		return videoResponse(http.StatusOK, `{"status":"failed","error_msg":"invalid reference"}`), nil
+	})
+	_, err := p.CreateVideo(context.Background(), validVideoRequest())
+	var submission *ai.VideoSubmissionError
+	if !errors.As(err, &submission) || submission.Uncertain || submission.RetryableBeforeSend ||
+		submission.Message != "MaiziAI 请求失败：invalid reference" {
 		t.Fatalf("error = %#v", err)
 	}
 }

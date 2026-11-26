@@ -204,12 +204,20 @@ type VideoRequest struct {
 }
 
 type VideoSubmissionError struct {
-	Message   string
-	Uncertain bool
+	Message             string
+	Uncertain           bool
+	RetryableBeforeSend bool
+	Stage               string
+	Response            VideoSubmissionResponse
 }
 
 func (e *VideoSubmissionError) Error() string       { return e.Message }
 func (e *VideoSubmissionError) SafeMessage() string { return e.Message }
+
+type VideoSubmissionResponse struct {
+	HTTPStatus int
+	RequestID  string
+}
 
 type VideoRequestSchema struct {
 	SupportsDraft             bool                      `json:"supportsDraft,omitempty"`
@@ -261,6 +269,8 @@ type VideoTask struct {
 	ID         string   `json:"id"`
 	Status     string   `json:"status,omitempty"`
 	Error      string   `json:"error,omitempty"`
+
+	SubmissionResponse VideoSubmissionResponse `json:"-"`
 }
 
 type VideoGenerator interface {

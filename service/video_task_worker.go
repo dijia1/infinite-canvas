@@ -19,6 +19,9 @@ import (
 )
 
 const videoPollInterval = 12 * time.Second
+const videoSubmitConnectionFailure = "生成失败，未能连接 Maizi"
+
+var videoSubmitRetryDelays = [...]time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second}
 
 func videoTaskTimeout() (time.Duration, error) {
 	value := strings.TrimSpace(config.Cfg.AIVideoTaskTimeout)
@@ -73,7 +76,9 @@ func processVideoTaskStep(ctx context.Context, item model.VideoGenerationTask, c
 		}
 		updates["lease_until"] = nil
 		updates["claim_id"] = ""
-		updates["next_poll_at"] = current.Add(videoPollInterval)
+		if _, scheduled := updates["next_poll_at"]; !scheduled {
+			updates["next_poll_at"] = current.Add(videoPollInterval)
+		}
 		return repository.UpdateClaimedVideoTask(item, updates)
 	}
 	// Submission ambiguity takes precedence over an elapsed waiting deadline.
@@ -113,21 +118,53 @@ func processVideoTaskStep(ctx context.Context, item model.VideoGenerationTask, c
 		if err != nil {
 			return failVideoTask(item, AuditErrorSummary(err, "参考素材不可用"))
 		}
-		if err := repository.UpdateClaimedVideoTask(item, map[string]any{"status": "submitting"}); err != nil {
+		// Submission attempts use the existing counter until the first ID is
+		// saved. Polling starts with a fresh counter at that point.
+		attempt := item.Attempts + 1
+		if attempt > len(videoSubmitRetryDelays)+1 {
+			return failVideoTask(item, videoSubmitConnectionFailure)
+		}
+		if err := repository.UpdateClaimedVideoTask(item, map[string]any{"status": "submitting", "attempts": attempt}); err != nil {
 			return err
 		}
+		started := time.Now()
 		task, err := provider.CreateVideo(ctx, upstream)
+		finished := time.Now()
+		var submission *ai.VideoSubmissionError
+		stage, response := "accepted", task.SubmissionResponse
+		upstreamID := strings.TrimSpace(task.ID)
+		switch {
+		case errors.As(err, &submission):
+			stage, response = submission.Stage, submission.Response
+			if stage == "" {
+				stage = "validate"
+			}
+		case err != nil:
+			stage = "submit"
+		case upstreamID == "":
+			stage = "decode_response"
+		}
+		log.Printf("video task submission id=%s attempt=%d stage=%s duration_ms=%d http_status=%d request_id=%q",
+			item.ID, attempt, stage, finished.Sub(started).Milliseconds(), response.HTTPStatus, response.RequestID)
 		if err != nil {
-			var rejection *ai.VideoSubmissionError
-			if errors.As(err, &rejection) && !rejection.Uncertain {
+			if submission != nil && submission.RetryableBeforeSend {
+				if attempt <= len(videoSubmitRetryDelays) {
+					retryAt := finished.UTC().Add(videoSubmitRetryDelays[attempt-1])
+					if retryAt.Before(item.Deadline) {
+						return release(map[string]any{"status": "queued", "next_poll_at": retryAt})
+					}
+				}
+				return failVideoTask(item, videoSubmitConnectionFailure)
+			}
+			if submission != nil && !submission.Uncertain {
 				return failVideoTask(item, AuditErrorSummary(err, "视频提交失败"))
 			}
 			return release(map[string]any{"status": "uncertain", "error": "提交结果不确定，请核对供应商任务，系统不会自动重复生成"})
 		}
-		if strings.TrimSpace(task.ID) == "" {
+		if upstreamID == "" {
 			return release(map[string]any{"status": "uncertain", "error": "供应商未返回任务 ID，请核对任务"})
 		}
-		return release(map[string]any{"status": "running", "provider_task_id": task.ID, "attempts": 0})
+		return release(map[string]any{"status": "running", "provider_task_id": upstreamID, "attempts": 0})
 	}
 	if item.Status == "running" {
 		task, err := provider.GetVideo(ctx, item.ProviderTaskID)

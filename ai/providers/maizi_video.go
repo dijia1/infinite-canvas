@@ -4,18 +4,26 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/basketikun/infinite-canvas/ai"
 )
 
 const maiziVideoBaseURL = "https://www.maizitech.ai/v1"
+
+var maiziVideoRequestID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
 type maiziVideoProvider struct {
 	config     maiziConfig
@@ -115,37 +123,85 @@ func (p *maiziVideoProvider) GetVideo(ctx context.Context, id string) (ai.VideoT
 // Result media is streamed into managed storage by the task worker.
 
 func (p *maiziVideoProvider) request(ctx context.Context, method, path string, body []byte, create bool) (ai.VideoTask, error) {
-	fail := func(message string, uncertain bool) (ai.VideoTask, error) {
+	var submissionResponse ai.VideoSubmissionResponse
+	fail := func(message string, uncertain bool, stage string) (ai.VideoTask, error) {
 		if create {
-			return ai.VideoTask{}, &ai.VideoSubmissionError{Message: message, Uncertain: uncertain}
+			return ai.VideoTask{}, &ai.VideoSubmissionError{Message: message, Uncertain: uncertain, Stage: stage, Response: submissionResponse}
 		}
 		return ai.VideoTask{}, maiziError{message}
 	}
 	req, err := http.NewRequestWithContext(ctx, method, maiziVideoBaseURL+path, bytes.NewReader(body))
 	if err != nil {
-		return fail("无法创建视频请求", false)
+		return fail("无法创建视频请求", false, "prepare")
 	}
 	req.Header.Set("Authorization", "Bearer "+p.config.APIKey)
 	req.Header.Set("Content-Type", "application/json")
+	var gettingConn, gotConn, startedTLS atomic.Bool
+	if create {
+		// The worker owns POST retries. A connection once obtained is enough to
+		// treat a later error as ambiguous, even if the write hook never ran.
+		req.GetBody = nil
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+			GetConn:           func(string) { gettingConn.Store(true) },
+			GotConn:           func(httptrace.GotConnInfo) { gotConn.Store(true) },
+			TLSHandshakeStart: func() { startedTLS.Store(true) },
+		}))
+	}
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return fail("视频供应商请求失败，提交结果可能不确定", true)
+		if create && gettingConn.Load() && !gotConn.Load() {
+			if stage := maiziVideoPreSendRetryStage(err, startedTLS.Load()); stage != "" {
+				return ai.VideoTask{}, &ai.VideoSubmissionError{
+					Message: "未能连接 Maizi", RetryableBeforeSend: true, Stage: stage,
+				}
+			}
+		}
+		return fail("视频供应商请求失败，提交结果可能不确定", true, "send_or_receive")
 	}
 	defer resp.Body.Close()
+	if create {
+		submissionResponse.HTTPStatus = resp.StatusCode
+		for _, header := range []string{"X-Request-ID", "X-Maizi-Request-ID", "X-Trace-ID", "Request-ID", "CF-Ray"} {
+			id := resp.Header.Get(header)
+			if maiziVideoRequestID.MatchString(id) && !strings.Contains(id, p.config.APIKey) {
+				submissionResponse.RequestID = id
+				break
+			}
+		}
+	}
 	const limit = 1 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		message := fmt.Sprintf("视频供应商返回 HTTP %d", resp.StatusCode)
-		if err == nil && len(data) <= limit {
+		complete := err == nil && len(data) <= limit
+		if complete {
 			message = maiziUpstreamError(resp.StatusCode, data).Error()
 		}
 		if !create {
 			return ai.VideoTask{}, ai.NewTaskQueryError(resp.StatusCode, (&maiziProvider{config: p.config}).safeSubmissionReason(message, ai.ImageRequest{}, nil, nil))
 		}
-		return fail(message, !maiziExplicitSubmissionRejection(resp.StatusCode, data))
+		return fail(message, !complete || !maiziExplicitSubmissionRejection(resp.StatusCode, data), "http_response")
 	}
 	if err != nil || len(data) > limit {
-		return fail("视频供应商响应读取失败", true)
+		return fail("视频供应商响应读取失败", true, "read_response")
+	}
+	if create {
+		var receipt struct {
+			ID     string          `json:"id"`
+			Status json.RawMessage `json:"status"`
+		}
+		if json.Unmarshal(data, &receipt) != nil || strings.TrimSpace(receipt.ID) == "" {
+			if maiziExplicitSubmissionRejection(resp.StatusCode, data) {
+				return fail(maiziUpstreamError(resp.StatusCode, data).Error(), false, "http_response")
+			}
+			return fail("视频供应商返回无效任务响应", true, "decode_response")
+		}
+		task := ai.VideoTask{ID: strings.TrimSpace(receipt.ID), SubmissionResponse: submissionResponse}
+		// The ID is the receipt. Status and results can be read by querying it.
+		if json.Unmarshal(receipt.Status, &task.Status) == nil && task.Status == "violation" {
+			task.Status = "failed"
+		}
+		return task, nil
 	}
 	var wire struct {
 		ID         string          `json:"id"`
@@ -157,7 +213,7 @@ func (p *maiziVideoProvider) request(ctx context.Context, method, path string, b
 		Error      string          `json:"error_msg"`
 	}
 	if json.Unmarshal(data, &wire) != nil || strings.TrimSpace(wire.ID) == "" {
-		return fail("视频供应商返回无效任务响应", true)
+		return ai.VideoTask{}, maiziError{"视频供应商返回无效任务响应"}
 	}
 	violation := wire.Status == "violation"
 	if violation {
@@ -166,18 +222,15 @@ func (p *maiziVideoProvider) request(ctx context.Context, method, path string, b
 	switch wire.Status {
 	case "pending", "queued", "processing", "running", "completed", "failed", "cancelled", "canceled":
 	default:
-		if !create {
-			return ai.VideoTask{}, &ai.TaskQueryError{Kind: ai.TaskIssueUnknown, Message: "视频供应商返回未知任务状态，请确认原任务"}
-		}
-		return fail("视频供应商返回未知任务状态", true)
+		return ai.VideoTask{}, &ai.TaskQueryError{Kind: ai.TaskIssueUnknown, Message: "视频供应商返回未知任务状态，请确认原任务"}
 	}
 	if wire.Status == "completed" && len(wire.ResultURLs) == 0 {
-		return fail("视频供应商返回空视频结果", false)
+		return ai.VideoTask{}, maiziError{"视频供应商返回空视频结果"}
 	}
 	for _, raw := range wire.ResultURLs {
 		u, e := url.Parse(raw)
 		if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
-			return fail("视频供应商返回无效视频地址", false)
+			return ai.VideoTask{}, maiziError{"视频供应商返回无效视频地址"}
 		}
 	}
 	cost := ""
@@ -185,7 +238,7 @@ func (p *maiziVideoProvider) request(ctx context.Context, method, path string, b
 		if json.Unmarshal(wire.Cost, &cost) != nil {
 			var n json.Number
 			if json.Unmarshal(wire.Cost, &n) != nil {
-				return fail("视频供应商费用响应无效", true)
+				return ai.VideoTask{}, maiziError{"视频供应商费用响应无效"}
 			}
 			cost = n.String()
 		}
@@ -206,6 +259,29 @@ func (p *maiziVideoProvider) request(ctx context.Context, method, path string, b
 		}
 	}
 	return ai.VideoTask{ID: wire.ID, Status: wire.Status, Progress: wire.Progress, ResultURLs: wire.ResultURLs, Cost: cost, Currency: wire.Currency, Error: safeError}, nil
+}
+
+func maiziVideoPreSendRetryStage(err error, startedTLS bool) string {
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		if dns.Timeout() || dns.Temporary() {
+			return "dns"
+		}
+		return ""
+	}
+	var networkError net.Error
+	timeout := errors.As(err, &networkError) && networkError.Timeout()
+	if startedTLS {
+		if timeout {
+			return "tls"
+		}
+		return ""
+	}
+	if timeout || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) {
+		return "connect"
+	}
+	return ""
 }
 
 var _ ai.VideoGenerator = (*maiziVideoProvider)(nil)
