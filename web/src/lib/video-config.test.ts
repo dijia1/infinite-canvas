@@ -121,3 +121,24 @@ test("Flash drops draft identity and unsupported resolution, defaults to five se
     assert.equal(defaults.vquality, "480p");
     assert.equal(defaults.videoSize, "16:9");
 });
+
+test("MAGI-2 defaults to 1080p with output audio and preserves a saved mute choice", () => {
+    const schema = {
+        resolutions: [{ value: "1080p", label: "1080p", price: "0.56" }],
+        aspectRatios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        defaultResolution: "1080p", defaultAspectRatio: "16:9",
+        minDuration: 4, maxDuration: 30, defaultDuration: 5,
+        maxReferenceImages: 10, maxReferenceVideos: 5, maxReferenceVideoDuration: 0,
+        supportsAudio: true, defaultGenerateAudio: true,
+    };
+    const models = { videoModels: [{ id: "magi-2", name: "MAGI-2", type: "maizi-video-magi-2", videoRequestSchema: schema }] };
+    const selected = reconcileVideoConfig({ ...defaultAiConfig, videoProviderId: "magi-2", vquality: "480p", videoSize: "adaptive", videoMode: "draft" }, models, true);
+    assert.equal(selected.vquality, "1080p");
+    assert.equal(selected.videoSize, "16:9");
+    assert.equal(selected.videoSeconds, "5");
+    assert.equal(selected.videoMode, undefined);
+    assert.equal(selected.generateAudio, "true");
+    assert.equal(reconcileVideoConfig(defaultAiConfig, models).generateAudio, "true");
+    assert.equal(reconcileVideoConfig({ ...selected, generateAudio: "false" }, models).generateAudio, "false");
+    assert.deepEqual(videoDurationOptions(schema).map(({ value }) => value), Array.from({ length: 27 }, (_, index) => String(index + 4)));
+});

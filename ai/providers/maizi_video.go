@@ -87,6 +87,9 @@ func (p *maiziVideoProvider) CreateVideo(ctx context.Context, r ai.VideoRequest)
 			}
 		}
 	}
+	if p.definition.Model == maiziMagi2Model {
+		return p.createMagi2Video(ctx, r, duration)
+	}
 	payload := struct {
 		Model         string   `json:"model"`
 		Prompt        string   `json:"prompt"`
@@ -109,6 +112,66 @@ func (p *maiziVideoProvider) CreateVideo(ctx context.Context, r ai.VideoRequest)
 	body, _ := json.Marshal(payload)
 	return p.request(ctx, http.MethodPost, "/videos/generations", body, true)
 }
+
+func (p *maiziVideoProvider) createMagi2Video(ctx context.Context, request ai.VideoRequest, duration int) (ai.VideoTask, error) {
+	type imageRole struct {
+		URL  string `json:"url"`
+		Role string `json:"role"`
+	}
+	payload := struct {
+		Model          string      `json:"model"`
+		Prompt         string      `json:"prompt"`
+		Duration       int         `json:"duration"`
+		AspectRatio    string      `json:"aspect_ratio"`
+		Resolution     string      `json:"resolution"`
+		GenerateAudio  bool        `json:"generate_audio"`
+		ImageURLs      []string    `json:"image_urls,omitempty"`
+		VideoURLs      []string    `json:"video_urls,omitempty"`
+		ImageWithRoles []imageRole `json:"image_with_roles,omitempty"`
+		ReferenceMode  string      `json:"omni_reference_task_type,omitempty"`
+	}{
+		Model: p.config.Model, Prompt: request.Prompt, Duration: duration, AspectRatio: request.Size,
+		Resolution: request.Resolution, GenerateAudio: request.GenerateAudio, VideoURLs: request.VideoURLs,
+	}
+	if len(request.ImageURLs)+len(request.VideoURLs) > 0 {
+		payload.ReferenceMode = "reference"
+	}
+	if len(request.VideoURLs) > 0 {
+		payload.ImageURLs = request.ImageURLs
+	} else {
+		// Without a reference role Maizi may interpret a single image as the first frame.
+		for _, address := range request.ImageURLs {
+			payload.ImageWithRoles = append(payload.ImageWithRoles, imageRole{URL: address, Role: "reference_image"})
+		}
+	}
+	body, _ := json.Marshal(payload)
+	return p.request(ctx, http.MethodPost, "/videos/generations", body, true)
+}
+
+type maiziVideoTaskIdentity struct {
+	ID     string          `json:"id"`
+	TaskID json.RawMessage `json:"task_id"`
+}
+
+func (p *maiziVideoProvider) responseTaskID(value maiziVideoTaskIdentity) string {
+	id := strings.TrimSpace(value.ID)
+	if p.definition.Model != maiziMagi2Model || len(value.TaskID) == 0 {
+		return id
+	}
+	var alias string
+	if json.Unmarshal(value.TaskID, &alias) != nil {
+		return ""
+	}
+	alias = strings.TrimSpace(alias)
+	if id == "" {
+		return alias
+	}
+	if alias != "" && alias != id {
+		return ""
+	}
+	return id
+}
+
 func (p *maiziVideoProvider) GetVideo(ctx context.Context, id string) (ai.VideoTask, error) {
 	if strings.TrimSpace(id) == "" {
 		return ai.VideoTask{}, maiziError{"视频任务 ID 不能为空"}
@@ -187,16 +250,18 @@ func (p *maiziVideoProvider) request(ctx context.Context, method, path string, b
 	}
 	if create {
 		var receipt struct {
-			ID     string          `json:"id"`
+			maiziVideoTaskIdentity
 			Status json.RawMessage `json:"status"`
 		}
-		if json.Unmarshal(data, &receipt) != nil || strings.TrimSpace(receipt.ID) == "" {
+		decodeErr := json.Unmarshal(data, &receipt)
+		id := p.responseTaskID(receipt.maiziVideoTaskIdentity)
+		if decodeErr != nil || id == "" {
 			if maiziExplicitSubmissionRejection(resp.StatusCode, data) {
 				return fail(maiziUpstreamError(resp.StatusCode, data).Error(), false, "http_response")
 			}
 			return fail("视频供应商返回无效任务响应", true, "decode_response")
 		}
-		task := ai.VideoTask{ID: strings.TrimSpace(receipt.ID), SubmissionResponse: submissionResponse}
+		task := ai.VideoTask{ID: id, SubmissionResponse: submissionResponse}
 		// The ID is the receipt. Status and results can be read by querying it.
 		if json.Unmarshal(receipt.Status, &task.Status) == nil && task.Status == "violation" {
 			task.Status = "failed"
@@ -204,15 +269,18 @@ func (p *maiziVideoProvider) request(ctx context.Context, method, path string, b
 		return task, nil
 	}
 	var wire struct {
-		ID         string          `json:"id"`
+		maiziVideoTaskIdentity
 		Status     string          `json:"status"`
 		Progress   int             `json:"progress"`
 		ResultURLs []string        `json:"result_urls"`
 		Cost       json.RawMessage `json:"cost"`
 		Currency   string          `json:"currency"`
 		Error      string          `json:"error_msg"`
+		Details    json.RawMessage `json:"error"`
 	}
-	if json.Unmarshal(data, &wire) != nil || strings.TrimSpace(wire.ID) == "" {
+	decodeErr := json.Unmarshal(data, &wire)
+	id := p.responseTaskID(wire.maiziVideoTaskIdentity)
+	if decodeErr != nil || id == "" {
 		return ai.VideoTask{}, maiziError{"视频供应商返回无效任务响应"}
 	}
 	violation := wire.Status == "violation"
@@ -252,13 +320,21 @@ func (p *maiziVideoProvider) request(ctx context.Context, method, path string, b
 	safeError := ""
 	if violation {
 		safeError = "视频内容未通过供应商审核"
+	} else if p.definition.Model == maiziMagi2Model && wire.Status == "failed" {
+		var detail struct {
+			Message string `json:"message"`
+		}
+		safeError = "视频供应商生成失败"
+		if json.Unmarshal(wire.Details, &detail) == nil && strings.TrimSpace(detail.Message) != "" {
+			safeError = safeMaiziReason(detail.Message, safeError, p.config.APIKey)
+		}
 	} else if wire.Error != "" {
 		safeError = "视频供应商生成失败"
 		if p.definition.Schema.SupportsDraft && (strings.Contains(strings.ToLower(wire.Error), "expired") || strings.Contains(wire.Error, "过期")) {
 			safeError = "样片已过期，请重新生成样片后再生成正式片"
 		}
 	}
-	return ai.VideoTask{ID: wire.ID, Status: wire.Status, Progress: wire.Progress, ResultURLs: wire.ResultURLs, Cost: cost, Currency: wire.Currency, Error: safeError}, nil
+	return ai.VideoTask{ID: id, Status: wire.Status, Progress: wire.Progress, ResultURLs: wire.ResultURLs, Cost: cost, Currency: wire.Currency, Error: safeError}, nil
 }
 
 func maiziVideoPreSendRetryStage(err error, startedTLS bool) string {

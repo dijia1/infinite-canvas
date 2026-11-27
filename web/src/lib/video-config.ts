@@ -38,7 +38,8 @@ export function reconcileVideoConfig(config: AiConfig, status: VideoModelStatus 
     const seconds = Number(config.videoSeconds);
     const validSeconds = Number.isInteger(seconds) && Boolean(schema) && seconds >= schema!.minDuration && seconds <= schema!.maxDuration;
     const videoSeconds = !reset && !changedModel && validSeconds ? config.videoSeconds : String(schema?.defaultDuration || 5);
-    const generateAudio = schema?.supportsAudio === false ? "false" : config.generateAudio;
+    const applyAudioDefault = reset || changedModel || !config.videoProviderId || config.generateAudio === undefined;
+    const generateAudio = schema?.supportsAudio === false ? "false" : applyAudioDefault && schema?.defaultGenerateAudio ? "true" : config.generateAudio;
     const videoProviderId = model?.id || config.videoProviderId;
     return videoMode === config.videoMode && sourceDraftTaskId === config.sourceDraftTaskId && vquality === config.vquality && videoProviderId === config.videoProviderId && videoSize === (config.videoSize || "") && videoSeconds === config.videoSeconds && generateAudio === config.generateAudio
         ? config

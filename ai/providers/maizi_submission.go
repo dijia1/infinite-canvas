@@ -60,9 +60,6 @@ func maiziExplicitSubmissionRejection(status int, data []byte) bool {
 // Error details may echo request data. Suppress echoed secrets instead of sending
 // them to task records, audit logs and the UI as a supposedly safe reason.
 func (p *maiziProvider) safeSubmissionReason(message string, request ai.ImageRequest, references []ai.ImageReference, mask *ai.ImageReference) string {
-	if message == "" {
-		return ""
-	}
 	secrets := []string{p.config.APIKey, request.Prompt}
 	for _, reference := range references {
 		secrets = append(secrets, maiziImageReferenceValue(reference, false))
@@ -70,6 +67,10 @@ func (p *maiziProvider) safeSubmissionReason(message string, request ai.ImageReq
 	if mask != nil {
 		secrets = append(secrets, maiziImageReferenceValue(*mask, false))
 	}
+	return safeMaiziReason(message, "MaiziAI 图片请求失败，请检查供应商配置和请求参数", secrets...)
+}
+
+func safeMaiziReason(message, fallback string, secrets ...string) string {
 	lower := strings.ToLower(message)
 	unsafe := strings.Contains(lower, "http://") || strings.Contains(lower, "https://") || strings.Contains(lower, "data:image/") || strings.Contains(lower, "authorization") || strings.Contains(lower, "bearer ")
 	for _, secret := range secrets {
@@ -78,7 +79,7 @@ func (p *maiziProvider) safeSubmissionReason(message string, request ai.ImageReq
 		}
 	}
 	if unsafe {
-		return "MaiziAI 图片请求失败，请检查供应商配置和请求参数"
+		return fallback
 	}
 	runes := []rune(strings.TrimSpace(message))
 	if len(runes) > 300 {

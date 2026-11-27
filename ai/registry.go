@@ -233,6 +233,7 @@ type VideoRequestSchema struct {
 	MaxReferenceMedia         int                       `json:"maxReferenceMedia,omitempty"`
 	MaxReferenceVideoDuration int                       `json:"maxReferenceVideoDuration"`
 	SupportsAudio             bool                      `json:"supportsAudio"`
+	DefaultGenerateAudio      bool                      `json:"defaultGenerateAudio,omitempty"`
 }
 
 // A nonempty definition limits the options administrators can enable. Older

@@ -11,6 +11,8 @@ type maiziVideoModelDefinition struct {
 	Schema                        ai.VideoRequestSchema
 }
 
+const maiziMagi2Model = "magi-2"
+
 var maiziSeedanceVideoModel = maiziVideoModelDefinition{
 	ID: "maizi-video-seedance", Name: "MaiziAiVideo Seedance",
 	Schema: ai.VideoRequestSchema{
@@ -39,8 +41,20 @@ var maiziSeedance25FlashVideoModel = maiziVideoModelDefinition{
 	},
 }
 
+var maiziMagi2VideoModel = maiziVideoModelDefinition{
+	ID: "maizi-video-magi-2", Name: "MaiziAI MAGI-2", Model: maiziMagi2Model,
+	Schema: ai.VideoRequestSchema{
+		MinDuration: 4, MaxDuration: 30, DefaultDuration: 5,
+		MaxReferenceImages: 10, MaxReferenceVideos: 5,
+		SupportsAudio: true, DefaultGenerateAudio: true,
+		DefaultResolution: "1080p", DefaultAspectRatio: "16:9",
+		Resolutions:  []ai.ImageRequestFieldOption{{Value: "1080p", Label: "1080p"}},
+		AspectRatios: []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"},
+	},
+}
+
 func init() {
-	for _, definition := range []maiziVideoModelDefinition{maiziSeedanceVideoModel, maiziSeedance25VideoModel, maiziSeedance25FlashVideoModel} {
+	for _, definition := range []maiziVideoModelDefinition{maiziSeedanceVideoModel, maiziSeedance25VideoModel, maiziSeedance25FlashVideoModel, maiziMagi2VideoModel} {
 		placeholder := definition.Model
 		if placeholder == "" {
 			placeholder = "doubao-seedance-2.0"

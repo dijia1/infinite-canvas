@@ -57,3 +57,13 @@ Maizi 视频创建仅对能确认 POST 尚未发出的临时连接故障重试�
 Flash 本地记录单价为 480p **0.40 元/秒**、720p **0.90 元/秒**，仍按配置单价乘生成时长记录。参考视频时长不增加本地金额，不引入参考视频费率、汇率换算或账单同步。该金额不是供应商实际账单；管理员需在启用模型时填写这两档价格和比例，不自动创建生产配置。
 
 使用现有视频任务、OSS 转存和素材保存链路，无数据库迁移。供应商文档：https://www.maizitech.xyz/docs/video-seedance-25-flash
+
+## MAGI-2 视频
+
+后台类型为 `maizi-video-magi-2`，模型名称固定为 `magi-2`。沿用现有 Maizi API Key、创建和轮询接口、后台任务及 OSS 转存链路。管理员配置 1080p 及可用比例。本地 1080p 记录单价为 0.56 元/秒，金额按生成时长计算。
+
+- 输出固定 1080p，时长 4–30 秒整数，默认 5 秒。支持 16:9、9:16、1:1、4:3、3:4、21:9，默认 16:9。默认生成声音，可关闭。
+- 支持纯文字生成、图片参考和视频参考。最多 10 张参考图片、5 段参考视频。纯图片参考使用 `image_with_roles` 的 `reference_image`，混合参考使用 `image_urls` 和 `video_urls`。有参考素材时使用 `omni_reference_task_type: reference`。
+- 提交回执接受 `id` 或 `task_id`。两个 ID 冲突时沿用提交结果待确认规则。
+
+[Maizi MAGI-2 接口文档](https://www.maizitech.xyz/docs/video-magi-2)
