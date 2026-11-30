@@ -118,12 +118,14 @@ test("normal container stop terminates both child processes", { timeout: 12000 }
 });
 
 test("readiness timeout fails startup and force-stops an unresponsive backend", { timeout: 12000 }, async t => {
-    const f = await fixture(t, { timeout: 250, ignoreTerm: true });
+    // Give the fixture process time to install its signal handlers before the readiness deadline.
+    const f = await fixture(t, { timeout: 1500, ignoreTerm: true });
     await f.pid("api");
     const [code] = await f.exited;
     assert.equal(code, 1, f.logs());
     await f.assertStopped("api");
     assert.match(f.logs(), /readiness timed out/);
+    assert.match(f.logs(), /deadline exceeded; force-stopping children/);
     await assert.rejects(access(join(f.root, "web.started")), { code: "ENOENT" });
 });
 
