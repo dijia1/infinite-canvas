@@ -22,6 +22,9 @@ type AIProvider struct {
 	ImagePrices     []ImageResolutionPrice `json:"imagePrices"`
 	ImageCallAmount decimal.Decimal        `json:"imageCallAmount"`
 	Config          json.RawMessage        `json:"config"`
+
+	DefaultVideoResolution  string `json:"defaultVideoResolution,omitempty"`
+	DefaultVideoAspectRatio string `json:"defaultVideoAspectRatio,omitempty"`
 }
 
 type ImageResolutionPrice struct {

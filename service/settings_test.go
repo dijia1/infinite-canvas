@@ -186,6 +186,42 @@ func TestVideoModelSettingsRequirePricesAndRatios(t *testing.T) {
 	}
 }
 
+func TestVideoProviderDefaultsOverrideModelDefaultsWithoutMovingOptions(t *testing.T) {
+	provider, info := flashConfiguredProvider(t)
+	provider.AspectRatios = []string{"adaptive", "16:9"}
+	provider.DefaultVideoResolution = " 720p "
+	provider.DefaultVideoAspectRatio = " adaptive "
+	settings := normalizeSettings(model.Settings{AI: model.AISettings{Providers: []model.AIProvider{provider}}}).AI
+	if err := validateSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	provider = settings.Providers[0]
+	schema := publicAIModelChoices(settings, ai.CapabilityVideoGenerate)[0].VideoRequestSchema
+	if schema.DefaultResolution != "720p" || schema.DefaultAspectRatio != "adaptive" || schema.Resolutions[0].Value != "480p" || schema.Resolutions[1].Price != "0.9" || schema.AspectRatios[1] != "16:9" {
+		t.Fatalf("unexpected configured defaults, order or price: %+v", schema)
+	}
+	provider.VideoPrices[0], provider.VideoPrices[1] = provider.VideoPrices[1], provider.VideoPrices[0]
+	provider.AspectRatios[0], provider.AspectRatios[1] = provider.AspectRatios[1], provider.AspectRatios[0]
+	schema = configuredVideoRequestSchema(provider, info)
+	if schema.DefaultResolution != "720p" || schema.DefaultAspectRatio != "adaptive" || schema.Resolutions[0].Value != "720p" || schema.AspectRatios[0] != "16:9" {
+		t.Fatalf("reordering changed the choice or did not reach the schema: %+v", schema)
+	}
+	provider.DefaultVideoAspectRatio = "1:1"
+	if err := validateProviderVideoSettings(provider, info); err == nil || !strings.Contains(err.Error(), "默认视频比例") {
+		t.Fatalf("unconfigured default ratio: %v", err)
+	}
+	provider.DefaultVideoAspectRatio = ""
+	provider.VideoPrices = provider.VideoPrices[1:]
+	if err := validateProviderVideoSettings(provider, info); err == nil || !strings.Contains(err.Error(), "默认视频分辨率") {
+		t.Fatalf("unconfigured default resolution: %v", err)
+	}
+	provider.DefaultVideoResolution = ""
+	schema = configuredVideoRequestSchema(provider, info)
+	if schema.DefaultResolution != "480p" || schema.DefaultAspectRatio != "16:9" {
+		t.Fatalf("legacy defaults changed: %+v", schema)
+	}
+}
+
 func TestImageAspectRatiosRemainNumericOrAuto(t *testing.T) {
 	info := ai.ProviderType{ID: "image-ratio-validation-test", Capabilities: []ai.Capability{ai.CapabilityImageGenerate}, ImageRequestSchema: &ai.ImageRequestSchema{Fields: []ai.ImageRequestField{{Key: "size"}}}}
 	provider := model.AIProvider{AspectRatios: []string{"16:9", "auto"}}

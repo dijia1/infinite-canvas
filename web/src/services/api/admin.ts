@@ -21,6 +21,8 @@ export type AdminAIProvider = {
     imagePrices: ImageResolutionPrice[];
     videoPrices?: ImageResolutionPrice[];
     aspectRatios?: string[];
+    defaultVideoResolution?: string;
+    defaultVideoAspectRatio?: string;
     config: Record<string, unknown>;
 };
 

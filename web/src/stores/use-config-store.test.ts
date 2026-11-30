@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import axios from "axios";
 import test from "node:test";
 
-import { defaultConfig, isCapabilityReady, normalizePersistedAiConfig, reconcileProviderConfig } from "./use-config-store.ts";
+import { defaultConfig, isCapabilityReady, normalizePersistedAiConfig, reconcileProviderConfig, useConfigStore } from "./use-config-store.ts";
+import { flashVideoModel } from "@/test-utils/flash-video";
 
 test("keeps a persisted upstream resolution unchanged while removing obsolete fields", () => {
     const normalized = normalizePersistedAiConfig({ model: "old", imageModel: "old-image", videoModel: "old-video", textModel: "old-text", models: ["old"], systemPrompt: "old prompt", size: "16:9", resolution: "1024x1024" });
@@ -16,6 +18,22 @@ test("reports readiness for the requested capability only", () => {
     assert.equal(isCapabilityReady({ imageAvailable: false, imageEditable: false, videoAvailable: true }, "image"), false);
     assert.equal(isCapabilityReady({ imageAvailable: true, imageEditable: false, videoAvailable: true }, "imageEdit"), false);
     assert.equal(isCapabilityReady({ imageAvailable: true, imageEditable: true, videoAvailable: false }, "imageEdit"), true);
+});
+
+test("loading public settings refreshes default video values even when cached values are still valid", async () => {
+    const previousState = useConfigStore.getState();
+    const previousAdapter = axios.defaults.adapter;
+    try {
+        useConfigStore.setState({ config: { ...defaultConfig, videoProviderId: "flash", vquality: "480p", videoSize: "16:9" } });
+        const videoRequestSchema = { ...flashVideoModel.videoRequestSchema!, defaultResolution: "720p", defaultAspectRatio: "9:16" };
+        axios.defaults.adapter = async (config) => ({ config, status: 200, statusText: "OK", headers: {}, data: { code: 0, data: { videoModels: [{ ...flashVideoModel, videoRequestSchema }], videoAvailable: true } } });
+        await useConfigStore.getState().loadPublicSettings();
+        assert.equal(useConfigStore.getState().config.vquality, "720p");
+        assert.equal(useConfigStore.getState().config.videoSize, "9:16");
+    } finally {
+        axios.defaults.adapter = previousAdapter;
+        useConfigStore.setState(previousState);
+    }
 });
 
 test("model reconciliation keeps a removed ratio until the user explicitly changes it", () => {

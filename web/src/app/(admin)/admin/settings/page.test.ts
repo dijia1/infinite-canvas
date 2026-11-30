@@ -138,6 +138,21 @@ test("Flash admin options are constrained by the video definition without changi
     assert.equal(legacy("size"), undefined);
 });
 
+test("video default choices preserve row order and are cleared only when removed", () => {
+    const options = sourceBehavior(pageURL).named("configuredOptions");
+    assert.deepEqual(options([" 9:16 ", "", "16:9", "9:16"]), [{ value: "9:16", label: "9:16" }, { value: "16:9", label: "16:9" }]);
+    const cleared: string[] = [];
+    const onValuesChange = sourceBehavior(pageURL, { form: { setFieldValue: (name: string) => cleared.push(name) } }).named("clearRemovedVideoDefaults");
+    const videoPrices = [{ resolution: "480p", amount: "0.4" }, { resolution: "720p", amount: "0.9" }];
+    const aspectRatios = ["9:16", "16:9"];
+    const values = { videoPrices, aspectRatios, defaultVideoResolution: "720p", defaultVideoAspectRatio: "16:9" };
+    onValuesChange({ videoPrices, aspectRatios }, values);
+    assert.deepEqual(cleared, []);
+    onValuesChange({ videoPrices: [] }, { ...values, videoPrices: [] });
+    onValuesChange({ aspectRatios: ["9:16"] }, { ...values, aspectRatios: ["9:16"] });
+    assert.deepEqual(cleared, ["defaultVideoResolution", "defaultVideoAspectRatio"]);
+});
+
 function settingsPage() {
     let currentHooks!: ReturnType<typeof hookHarness>["hooks"];
     const initial: AdminSettings = { revision: 4, ai: { providers: [], imageProviderId: "server", videoProviderId: "" } };

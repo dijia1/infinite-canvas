@@ -3,6 +3,8 @@ import test from "node:test";
 
 import type { AiConfig } from "@/stores/use-config-store";
 import type { ReferenceImage } from "@/types/image";
+import { reconcileVideoConfig } from "@/lib/video-config";
+import { flashVideoModel } from "@/test-utils/flash-video";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "../types.ts";
 import {
     buildAngleLabel,
@@ -380,6 +382,17 @@ test("formats positive and negative angle labels and includes them in prompts", 
 test("video config null survives document roundtrip instead of inheriting a global value", () => {
     const item = JSON.parse(JSON.stringify({ id: "video-config", type: CanvasNodeType.Config, position: { x: 10, y: 20 }, width: 360, height: 300, metadata: { vquality: null, videoProviderId: "video" } }));
     assert.equal(buildGenerationConfig({ ...config, vquality: "720p" }, item, fallbackConfig).vquality, null);
+});
+
+test("video config nodes use their own model defaults and preserve saved choices", () => {
+    const global = { ...config, videoProviderId: "other", vquality: "480p", videoSize: "16:9" };
+    const status = { videoModels: [{ ...flashVideoModel, videoRequestSchema: { ...flashVideoModel.videoRequestSchema!, defaultResolution: "720p", defaultAspectRatio: "9:16" } }] };
+    const fresh = node("new", CanvasNodeType.Config, { videoProviderId: "flash" });
+    const saved = node("saved", CanvasNodeType.Config, { videoProviderId: "flash", vquality: "480p", videoSize: "16:9" });
+    const freshConfig = reconcileVideoConfig(buildGenerationConfig(global, fresh, fallbackConfig), status);
+    const savedConfig = reconcileVideoConfig(buildGenerationConfig(global, saved, fallbackConfig), status);
+    assert.deepEqual([freshConfig.vquality, freshConfig.videoSize], ["720p", "9:16"]);
+    assert.deepEqual([savedConfig.vquality, savedConfig.videoSize], ["480p", "16:9"]);
 });
 
 test("loaded video model options initialize old nodes once and preserve valid selections", () => {

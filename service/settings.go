@@ -125,6 +125,8 @@ func normalizeSettings(settings model.Settings) model.Settings {
 		provider.ID = strings.TrimSpace(provider.ID)
 		provider.Name = strings.TrimSpace(provider.Name)
 		provider.Type = strings.TrimSpace(provider.Type)
+		provider.DefaultVideoResolution = strings.TrimSpace(provider.DefaultVideoResolution)
+		provider.DefaultVideoAspectRatio = strings.TrimSpace(provider.DefaultVideoAspectRatio)
 		if len(provider.Config) == 0 {
 			provider.Config = json.RawMessage("{}")
 		}
@@ -359,6 +361,12 @@ func configuredVideoRequestSchema(provider model.AIProvider, info ai.ProviderTyp
 			schema.Resolutions = append(schema.Resolutions, ai.ImageRequestFieldOption{Value: price.Resolution, Label: price.Resolution, Price: price.Amount.String()})
 		}
 	}
+	if provider.DefaultVideoResolution != "" && len(schema.Resolutions) > 0 && schema.AllowsResolution(provider.DefaultVideoResolution) {
+		schema.DefaultResolution = provider.DefaultVideoResolution
+	}
+	if provider.DefaultVideoAspectRatio != "" && len(schema.AspectRatios) > 0 && schema.AllowsAspectRatio(provider.DefaultVideoAspectRatio) {
+		schema.DefaultAspectRatio = provider.DefaultVideoAspectRatio
+	}
 	if schema.DefaultResolution != "" && (len(schema.Resolutions) == 0 || !schema.AllowsResolution(schema.DefaultResolution)) {
 		schema.DefaultResolution = ""
 		if len(schema.Resolutions) > 0 {
@@ -378,6 +386,9 @@ var aspectRatioParameter = regexp.MustCompile(`^[1-9][0-9]{0,3}:[1-9][0-9]{0,3}$
 
 func validateProviderVideoSettings(provider model.AIProvider, info ai.ProviderType) error {
 	isVideoProvider := info.Supports(ai.CapabilityVideoGenerate)
+	if !isVideoProvider && (provider.DefaultVideoResolution != "" || provider.DefaultVideoAspectRatio != "") {
+		return errors.New("当前供应商不支持视频默认设置")
+	}
 	if len(provider.AspectRatios) > 0 && !isVideoProvider {
 		supportsRatio := false
 		if info.ImageRequestSchema != nil {
@@ -408,7 +419,11 @@ func validateProviderVideoSettings(provider model.AIProvider, info ai.ProviderTy
 		}
 		seenRatios[ratio] = true
 	}
+	if provider.DefaultVideoAspectRatio != "" && !seenRatios[provider.DefaultVideoAspectRatio] {
+		return errors.New("默认视频比例必须从已配置的比例中选择")
+	}
 	seen := map[string]bool{}
+	defaultResolutionFound := provider.DefaultVideoResolution == ""
 	for _, price := range provider.VideoPrices {
 		if info.VideoRequestSchema != nil && !info.VideoRequestSchema.AllowsResolution(price.Resolution) {
 			return errors.New("请选择当前视频模型支持的分辨率")
@@ -421,9 +436,13 @@ func validateProviderVideoSettings(provider model.AIProvider, info ai.ProviderTy
 			return errors.New("视频分辨率价格重复")
 		}
 		seen[key] = true
+		defaultResolutionFound = defaultResolutionFound || price.Resolution == provider.DefaultVideoResolution
 		if err := validateImageCallAmount(price.Amount); err != nil {
 			return errors.New("视频每秒价格必须为非负金额，最多四位小数且不超过 99999999.9999")
 		}
+	}
+	if !defaultResolutionFound {
+		return errors.New("默认视频分辨率必须从已配置价格的分辨率中选择")
 	}
 	return nil
 }

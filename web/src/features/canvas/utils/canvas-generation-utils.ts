@@ -110,7 +110,7 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
         ...(node?.metadata?.videoProviderId || currentConfig.videoProviderId ? { videoProviderId: node?.metadata?.videoProviderId || currentConfig.videoProviderId } : {}),
         ...(node?.metadata?.videoMode || currentConfig.videoMode ? { videoMode: node?.metadata?.videoMode || currentConfig.videoMode, sourceDraftTaskId: node?.metadata?.sourceDraftTaskId } : {}),
         videoSeconds: node?.metadata?.seconds || currentConfig.videoSeconds || defaults.videoSeconds,
-        videoSize: node?.metadata?.videoSize ?? currentConfig.videoSize ?? "",
+        videoSize: node?.metadata?.videoSize ?? (node?.type === CanvasNodeType.Config ? "" : currentConfig.videoSize ?? ""),
         generateAudio: node?.metadata?.generateAudio ?? currentConfig.generateAudio ?? "false",
         vquality: node?.metadata?.vquality !== undefined ? node.metadata.vquality : node?.type === CanvasNodeType.Config ? null : currentConfig.vquality,
         count: String(node?.metadata?.count || currentConfig.count || defaults.count),

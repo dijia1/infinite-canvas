@@ -57,7 +57,8 @@ export const useConfigStore = create<ConfigStore>()(
                     const status = await apiGet<AIStatus>("/api/settings");
                     set((state) => ({
                         status,
-                        config: reconcileProviderConfig(state.config, status),
+                        // Video defaults come from the current model settings. Node choices are stored separately.
+                        config: reconcileProviderConfig({ ...state.config, vquality: null, videoSize: "" }, status),
                     }));
                 } catch {
                     set({ status: null });

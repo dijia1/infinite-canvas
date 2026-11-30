@@ -1,6 +1,6 @@
 "use client";
 
-import { DeleteOutlined, EditOutlined, PlusOutlined, SaveOutlined } from "@ant-design/icons";
+import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, EditOutlined, PlusOutlined, SaveOutlined } from "@ant-design/icons";
 import { App, Button, Card, Drawer, Empty, Form, Input, Select, Space, Switch, Table, Tabs, Tag } from "antd";
 import { nanoid } from "nanoid";
 import { useEffect, useState } from "react";
@@ -26,6 +26,8 @@ export default function AdminSettingsPage() {
     const [drawerOpen, setDrawerOpen] = useState(false);
     const [form] = Form.useForm<ProviderFormValues>();
     const selectedType = Form.useWatch("type", form);
+    const videoPrices = Form.useWatch("videoPrices", form) || [];
+    const aspectRatios = Form.useWatch("aspectRatios", form) || [];
     const selectedProviderType = types.find((item) => item.id === selectedType);
     const fixedOptions = (key: string) => {
         const video = selectedProviderType?.videoRequestSchema;
@@ -111,6 +113,14 @@ export default function AdminSettingsPage() {
                 videoProviderId: current.ai.videoProviderId === id ? "" : current.ai.videoProviderId,
             },
         }));
+    };
+    const clearRemovedVideoDefaults = (changed: Partial<ProviderFormValues>, values: ProviderFormValues) => {
+        if (changed.videoPrices && values.defaultVideoResolution && !values.videoPrices?.some((item) => item?.resolution?.trim() === values.defaultVideoResolution)) {
+            form.setFieldValue("defaultVideoResolution", undefined);
+        }
+        if (changed.aspectRatios && values.defaultVideoAspectRatio && !values.aspectRatios?.some((ratio) => ratio?.trim() === values.defaultVideoAspectRatio)) {
+            form.setFieldValue("defaultVideoAspectRatio", undefined);
+        }
     };
     const save = async () => {
         if (!hasAdmin) return;
@@ -206,7 +216,7 @@ export default function AdminSettingsPage() {
                     </Button>
                 }
             >
-                <Form form={form} layout="vertical">
+                <Form form={form} layout="vertical" onValuesChange={clearRemovedVideoDefaults}>
                     <Form.Item name="id" hidden>
                         <Input />
                     </Form.Item>
@@ -214,7 +224,7 @@ export default function AdminSettingsPage() {
                         <Input placeholder="例如：豆包生产环境" />
                     </Form.Item>
                     <Form.Item label="供应商类型" name="type" rules={[{ required: true, message: "请选择供应商类型" }]}>
-                        <Select options={scopedTypes.map((item) => ({ value: item.id, label: item.name }))} onChange={() => form.setFieldsValue({ imagePrices: [], videoPrices: [], aspectRatios: [], fields: {}, config: "{}" })} />
+                        <Select options={scopedTypes.map((item) => ({ value: item.id, label: item.name }))} onChange={() => form.setFieldsValue({ imagePrices: [], videoPrices: [], aspectRatios: [], defaultVideoResolution: undefined, defaultVideoAspectRatio: undefined, fields: {}, config: "{}" })} />
                     </Form.Item>
                     <Form.Item label="启用" name="enabled" valuePropName="checked">
                         <Switch />
@@ -257,9 +267,9 @@ export default function AdminSettingsPage() {
                             )}
                         </Form.List>
                     ) : null}
-                    {types.find((item) => item.id === selectedType)?.capabilities.includes("video_generate") ? (
+                    {acceptsOpaqueAspectRatios ? (
                         <Form.List name="videoPrices">
-                            {(fields, { add, remove }) => (
+                            {(fields, { add, remove, move }) => (
                                 <Form.Item label="视频分辨率与单价（元/秒）" required extra="已添加的分辨率会在画布中开放；删除即停用该分辨率。">
                                     <Space direction="vertical" className="w-full" size="middle">
                                         {fields.map((field) => (
@@ -284,6 +294,7 @@ export default function AdminSettingsPage() {
                                                 >
                                                     <Input inputMode="decimal" placeholder="例如：0.1234" />
                                                 </Form.Item>
+                                                <MoveOptionButtons label="分辨率" position={field.name} count={fields.length} move={move} />
                                                 <Button danger type="text" icon={<DeleteOutlined />} onClick={() => remove(field.name)} aria-label="停用该分辨率" />
                                             </Space>
                                         ))}
@@ -297,7 +308,7 @@ export default function AdminSettingsPage() {
                     ) : null}
                     {supportsAspectRatios(types, selectedType) ? (
                         <Form.List name="aspectRatios">
-                            {(fields, { add, remove }) => (
+                            {(fields, { add, remove, move }) => (
                                 <Form.Item label="画布比例选项" extra="按上游支持的比例逐行配置。留空可保存，但模型会标记为待配置。">
                                     <Space direction="vertical" className="w-full">
                                         {fields.map((field) => (
@@ -321,6 +332,7 @@ export default function AdminSettingsPage() {
                                                 >
                                                     {fixedOptions("size") ? <Select options={fixedOptions("size")} placeholder="选择比例" /> : <Input placeholder={acceptsOpaqueAspectRatios ? "例如：portrait 或 16:9" : "例如：16:9"} />}
                                                 </Form.Item>
+                                                {acceptsOpaqueAspectRatios && <MoveOptionButtons label="比例" position={field.name} count={fields.length} move={move} />}
                                                 <Button danger type="text" icon={<DeleteOutlined />} onClick={() => remove(field.name)} aria-label="删除该比例" />
                                             </Space>
                                         ))}
@@ -333,6 +345,16 @@ export default function AdminSettingsPage() {
                         </Form.List>
                     ) : (
                         <p className="mb-6 text-sm text-gray-500">此模型不支持比例参数，请在提示词中描述画面比例。</p>
+                    )}
+                    {acceptsOpaqueAspectRatios && (
+                        <div className="grid grid-cols-2 gap-3">
+                            <Form.Item label="默认分辨率" name="defaultVideoResolution">
+                                <Select allowClear options={configuredOptions(videoPrices.map((item) => item?.resolution))} placeholder="自动选择" />
+                            </Form.Item>
+                            <Form.Item label="默认比例" name="defaultVideoAspectRatio">
+                                <Select allowClear options={configuredOptions(aspectRatios)} placeholder="自动选择" />
+                            </Form.Item>
+                        </div>
                     )}
                     {configFields.length > 0 ? (
                         configFields.map((field) => (
@@ -348,6 +370,19 @@ export default function AdminSettingsPage() {
                 </Form>
             </Drawer>
         </div>
+    );
+}
+
+function configuredOptions(values: Array<string | undefined>) {
+    return [...new Set(values.map((value) => value?.trim() || "").filter(Boolean))].map((value) => ({ value, label: value }));
+}
+
+function MoveOptionButtons({ label, position, count, move }: { label: string; position: number; count: number; move: (from: number, to: number) => void }) {
+    return (
+        <Space size={0}>
+            <Button type="text" icon={<ArrowUpOutlined />} title={`上移${label}`} aria-label={`上移${label}`} disabled={position === 0} onClick={() => move(position, position - 1)} />
+            <Button type="text" icon={<ArrowDownOutlined />} title={`下移${label}`} aria-label={`下移${label}`} disabled={position === count - 1} onClick={() => move(position, position + 1)} />
+        </Space>
     );
 }
 
