@@ -4,26 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/http/httptrace"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
-	"sync/atomic"
-	"syscall"
-	"time"
 
 	"github.com/basketikun/infinite-canvas/ai"
 )
 
 const maiziVideoBaseURL = "https://www.maizitech.ai/v1"
-
-var maiziVideoRequestID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
 type maiziVideoProvider struct {
 	config     maiziConfig
@@ -44,11 +35,7 @@ func newMaiziVideoProvider(raw json.RawMessage, definition maiziVideoModelDefini
 	if definition.Model != "" && config.Model != definition.Model {
 		return nil, maiziError{fmt.Sprintf("%s 模型名称必须为 %s", strings.TrimPrefix(definition.Name, "MaiziAI "), definition.Model)}
 	}
-	return &maiziVideoProvider{config: config, client: newMaiziVideoHTTPClient(), definition: definition}, nil
-}
-
-func newMaiziVideoHTTPClient() *http.Client {
-	return &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &maiziVideoProvider{config: config, client: newVideoHTTPClient(), definition: definition}, nil
 }
 
 func (p *maiziVideoProvider) CreateVideo(ctx context.Context, r ai.VideoRequest) (ai.VideoTask, error) {
@@ -199,38 +186,22 @@ func (p *maiziVideoProvider) request(ctx context.Context, method, path string, b
 	}
 	req.Header.Set("Authorization", "Bearer "+p.config.APIKey)
 	req.Header.Set("Content-Type", "application/json")
-	var gettingConn, gotConn, startedTLS atomic.Bool
+	var trace *videoSubmissionTrace
 	if create {
-		// The worker owns POST retries. A connection once obtained is enough to
-		// treat a later error as ambiguous, even if the write hook never ran.
-		req.GetBody = nil
-		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
-			GetConn:           func(string) { gettingConn.Store(true) },
-			GotConn:           func(httptrace.GotConnInfo) { gotConn.Store(true) },
-			TLSHandshakeStart: func() { startedTLS.Store(true) },
-		}))
+		req, trace = traceVideoSubmission(req)
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
-		if create && gettingConn.Load() && !gotConn.Load() {
-			if stage := maiziVideoPreSendRetryStage(err, startedTLS.Load()); stage != "" {
-				return ai.VideoTask{}, &ai.VideoSubmissionError{
-					Message: "未能连接 Maizi", RetryableBeforeSend: true, Stage: stage,
-				}
+		if stage := trace.retryStage(err); stage != "" {
+			return ai.VideoTask{}, &ai.VideoSubmissionError{
+				Message: "未能连接 Maizi", RetryableBeforeSend: true, Stage: stage,
 			}
 		}
 		return fail("视频供应商请求失败，提交结果可能不确定", true, "send_or_receive")
 	}
 	defer resp.Body.Close()
 	if create {
-		submissionResponse.HTTPStatus = resp.StatusCode
-		for _, header := range []string{"X-Request-ID", "X-Maizi-Request-ID", "X-Trace-ID", "Request-ID", "CF-Ray"} {
-			id := resp.Header.Get(header)
-			if maiziVideoRequestID.MatchString(id) && !strings.Contains(id, p.config.APIKey) {
-				submissionResponse.RequestID = id
-				break
-			}
-		}
+		submissionResponse = videoSubmissionResponse(resp, p.config.APIKey, "X-Maizi-Request-ID")
 	}
 	const limit = 1 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
@@ -326,7 +297,7 @@ func (p *maiziVideoProvider) request(ctx context.Context, method, path string, b
 		}
 		safeError = "视频供应商生成失败"
 		if json.Unmarshal(wire.Details, &detail) == nil && strings.TrimSpace(detail.Message) != "" {
-			safeError = safeMaiziReason(detail.Message, safeError, p.config.APIKey)
+			safeError = safeProviderReason(detail.Message, safeError, p.config.APIKey)
 		}
 	} else if wire.Error != "" {
 		safeError = "视频供应商生成失败"
@@ -335,29 +306,6 @@ func (p *maiziVideoProvider) request(ctx context.Context, method, path string, b
 		}
 	}
 	return ai.VideoTask{ID: id, Status: wire.Status, Progress: wire.Progress, ResultURLs: wire.ResultURLs, Cost: cost, Currency: wire.Currency, Error: safeError}, nil
-}
-
-func maiziVideoPreSendRetryStage(err error, startedTLS bool) string {
-	var dns *net.DNSError
-	if errors.As(err, &dns) {
-		if dns.Timeout() || dns.Temporary() {
-			return "dns"
-		}
-		return ""
-	}
-	var networkError net.Error
-	timeout := errors.As(err, &networkError) && networkError.Timeout()
-	if startedTLS {
-		if timeout {
-			return "tls"
-		}
-		return ""
-	}
-	if timeout || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) ||
-		errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) {
-		return "connect"
-	}
-	return ""
 }
 
 var _ ai.VideoGenerator = (*maiziVideoProvider)(nil)

@@ -290,8 +290,10 @@ func resolveVideoTaskInputs(ctx context.Context, user PortalUser, request Create
 		return result, safeMessageError{message: "视频生成需要 OSS 存储"}
 	}
 	maxVideoDuration := 15
+	minVideoDuration := 0
 	if schema != nil {
 		maxVideoDuration = schema.MaxReferenceVideoDuration
+		minVideoDuration = schema.MinReferenceVideoDuration
 	}
 	duration := 0.0
 	for group, ids := range [][]string{request.ImageMediaIDs, request.VideoMediaIDs} {
@@ -318,6 +320,9 @@ func resolveVideoTaskInputs(ctx context.Context, user PortalUser, request Create
 			if group == 1 {
 				if item.Duration <= 0 {
 					return result, safeMessageError{message: "参考视频缺少时长信息，请重新上传"}
+				}
+				if item.Duration < float64(minVideoDuration) {
+					return result, safeMessageError{message: fmt.Sprintf("每段参考视频至少需要 %d 秒", minVideoDuration)}
 				}
 				duration += item.Duration
 				if maxVideoDuration > 0 && duration > float64(maxVideoDuration)+0.000001 {

@@ -23,6 +23,7 @@ export type VideoRequestSchema = {
     maxReferenceImages: number;
     maxReferenceVideos: number;
     maxReferenceMedia?: number;
+    minReferenceVideoDuration?: number;
     maxReferenceVideoDuration: number;
     supportsAudio?: boolean;
     defaultGenerateAudio?: boolean;

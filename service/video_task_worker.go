@@ -19,7 +19,6 @@ import (
 )
 
 const videoPollInterval = 12 * time.Second
-const videoSubmitConnectionFailure = "生成失败，未能连接 Maizi"
 
 var videoSubmitRetryDelays = [...]time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second}
 
@@ -122,7 +121,7 @@ func processVideoTaskStep(ctx context.Context, item model.VideoGenerationTask, c
 		// saved. Polling starts with a fresh counter at that point.
 		attempt := item.Attempts + 1
 		if attempt > len(videoSubmitRetryDelays)+1 {
-			return failVideoTask(item, videoSubmitConnectionFailure)
+			return failVideoTask(item, "生成失败，未能连接视频供应商")
 		}
 		if err := repository.UpdateClaimedVideoTask(item, map[string]any{"status": "submitting", "attempts": attempt}); err != nil {
 			return err
@@ -154,7 +153,7 @@ func processVideoTaskStep(ctx context.Context, item model.VideoGenerationTask, c
 						return release(map[string]any{"status": "queued", "next_poll_at": retryAt})
 					}
 				}
-				return failVideoTask(item, videoSubmitConnectionFailure)
+				return failVideoTask(item, "生成失败，"+AuditErrorSummary(err, "未能连接视频供应商"))
 			}
 			if submission != nil && !submission.Uncertain {
 				return failVideoTask(item, AuditErrorSummary(err, "视频提交失败"))

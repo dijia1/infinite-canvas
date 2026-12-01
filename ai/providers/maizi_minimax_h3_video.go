@@ -44,7 +44,7 @@ func newMaiziMiniMaxH3VideoProvider(raw json.RawMessage) (ai.Provider, error) {
 	if config.APIKey == "" || config.Model == "" {
 		return nil, maiziError{"请填写 MiniMax H3 API Key 和模型名称"}
 	}
-	return &maiziMiniMaxH3VideoProvider{config: config, client: newMaiziVideoHTTPClient()}, nil
+	return &maiziMiniMaxH3VideoProvider{config: config, client: newVideoHTTPClient()}, nil
 }
 
 func (provider *maiziMiniMaxH3VideoProvider) CreateVideo(ctx context.Context, request ai.VideoRequest) (ai.VideoTask, error) {

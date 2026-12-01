@@ -164,7 +164,7 @@ func TestMaiziVideoSubmissionRetry(t *testing.T) {
 				}
 			case "failed":
 				if tc.reply == "rejected" && !strings.Contains(item.Error, "fixture rejection") ||
-					tc.reply == "" && (item.Error != videoSubmitConnectionFailure || item.Attempts != 4) {
+					tc.reply == "" && (item.Error != "生成失败，未能连接 Maizi" || item.Attempts != 4) {
 					t.Fatalf("unexpected final failure: %q attempts=%d", item.Error, item.Attempts)
 				}
 			case "uncertain":

@@ -627,7 +627,7 @@ func validateWorkflowRunInputs(ctx context.Context, user PortalUser, graph model
 			if err := validateVideoRequestCapabilities(request, provider, typeInfo); err != nil {
 				return workflowRunValidationError(err, "视频生成节点参数无效")
 			}
-			if err := validateWorkflowVideoReferenceDuration(ctx, graph, node.ID); err != nil {
+			if err := validateWorkflowVideoReferenceDuration(graph, node.ID, configuredVideoRequestSchema(provider, typeInfo)); err != nil {
 				return err
 			}
 		}
@@ -645,22 +645,9 @@ func workflowRunValidationError(err error, fallback string) error {
 	return workflowValidationError{message: fallback}
 }
 
-func validateWorkflowVideoReferenceDuration(_ context.Context, graph model.WorkflowGraph, targetNodeID string) error {
-	maxDuration := 15
-	for _, n := range graph.Nodes {
-		if n.ID == targetNodeID && n.Config != nil {
-			settings, err := AdminSettings()
-			if err != nil {
-				return err
-			}
-			if p, ok := findProvider(settings.AI, n.Config.ProviderID); ok {
-				if info, ok := ai.Type(p.Type); ok {
-					maxDuration = configuredVideoRequestSchema(p, info).MaxReferenceVideoDuration
-				}
-			}
-		}
-	}
-	if maxDuration == 0 {
+func validateWorkflowVideoReferenceDuration(graph model.WorkflowGraph, targetNodeID string, schema *ai.VideoRequestSchema) error {
+	minDuration, maxDuration := schema.MinReferenceVideoDuration, schema.MaxReferenceVideoDuration
+	if minDuration == 0 && maxDuration == 0 {
 		return nil
 	}
 	nodes := map[string]model.WorkflowNode{}
@@ -673,6 +660,7 @@ func validateWorkflowVideoReferenceDuration(_ context.Context, graph model.Workf
 			continue
 		}
 		source := nodes[connection.SourceNodeID]
+		var duration float64
 		switch source.Type {
 		case model.WorkflowNodeVideoInput:
 			media, found, err := repository.GetMedia(source.MediaID)
@@ -682,15 +670,21 @@ func validateWorkflowVideoReferenceDuration(_ context.Context, graph model.Workf
 			if !found {
 				return workflowValidationError{message: "视频输入素材不存在"}
 			}
-			total += media.Duration
+			duration = media.Duration
 		case model.WorkflowNodeVideoGeneration:
 			if source.Config == nil || source.Config.Seconds == nil {
 				return workflowValidationError{message: "上游视频节点参数无效"}
 			}
-			total += float64(*source.Config.Seconds)
+			duration = float64(*source.Config.Seconds)
+		default:
+			continue
 		}
+		if duration < float64(minDuration) {
+			return workflowValidationError{message: fmt.Sprintf("每段参考视频至少需要 %d 秒", minDuration)}
+		}
+		total += duration
 	}
-	if total > float64(maxDuration)+0.000001 {
+	if maxDuration > 0 && total > float64(maxDuration)+0.000001 {
 		return workflowValidationError{message: fmt.Sprintf("视频参考总时长不能超过 %d 秒", maxDuration)}
 	}
 	return nil

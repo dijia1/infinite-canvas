@@ -67,10 +67,10 @@ func (p *maiziProvider) safeSubmissionReason(message string, request ai.ImageReq
 	if mask != nil {
 		secrets = append(secrets, maiziImageReferenceValue(*mask, false))
 	}
-	return safeMaiziReason(message, "MaiziAI 图片请求失败，请检查供应商配置和请求参数", secrets...)
+	return safeProviderReason(message, "MaiziAI 图片请求失败，请检查供应商配置和请求参数", secrets...)
 }
 
-func safeMaiziReason(message, fallback string, secrets ...string) string {
+func safeProviderReason(message, fallback string, secrets ...string) string {
 	lower := strings.ToLower(message)
 	unsafe := strings.Contains(lower, "http://") || strings.Contains(lower, "https://") || strings.Contains(lower, "data:image/") || strings.Contains(lower, "authorization") || strings.Contains(lower, "bearer ")
 	for _, secret := range secrets {

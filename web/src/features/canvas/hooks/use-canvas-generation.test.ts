@@ -1312,3 +1312,26 @@ test("Flash mixed-reference limits run before canvas placeholders or submissions
         }
     }
 });
+
+test("APIMart rejects a clipped reference below two seconds before creating a video node", async () => {
+    const model = {
+        ...flashVideoModel,
+        id: "apimart",
+        type: "apimart-video-seedance-2-5",
+        videoRequestSchema: { ...flashVideoModel.videoRequestSchema!, minReferenceVideoDuration: 2, maxReferenceVideoDuration: 30 },
+    };
+    for (const duration of [1.99, 2]) {
+        const source = node("apimart-config", CanvasNodeType.Config, { generationMode: "video", videoProviderId: model.id });
+        const { controller, calls, nodesRef } = setup([source], [], {
+            effectiveConfig: { ...config, videoProviderId: model.id, vquality: "720p", videoSeconds: "5" },
+            getVideoModelStatus: () => ({ videoModels: [model] }),
+            hydrateGenerationContext: async () => ({ prompt: "视频", referenceImages: [], referenceVideos: [{ mediaId: "video-ref", duration }], textCount: 1, imageCount: 0 }),
+        });
+        await controller.generateNode(source.id, "video", "视频");
+        assert.equal(calls.video, duration === 2 ? 1 : 0);
+        if (duration < 2) {
+            assert.deepEqual(calls.errors, ["每段参考视频至少需要 2 秒"]);
+            assert.equal(nodesRef.current.length, 1);
+        }
+    }
+});

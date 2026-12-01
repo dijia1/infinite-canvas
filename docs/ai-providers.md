@@ -69,3 +69,13 @@ Flash 本地记录单价为 480p **0.40 元/秒**、720p **0.90 元/秒**，仍�
 - 提交回执接受 `id` 或 `task_id`。两个 ID 冲突时沿用提交结果待确认规则。
 
 [Maizi MAGI-2 接口文档](https://www.maizitech.xyz/docs/video-magi-2)
+
+## APIMart Seedance 2.5 视频
+
+在系统设置新增类型 `apimart-video-seedance-2-5`（Seedance 2.5（APIMart）），填写独立的 APIMart API Key、480p 和 720p 的人民币每秒记录单价，以及要开放的比例。模型固定为 `seedance-2.5`，默认 720p、16:9、5 秒和开启输出声音。两个供应商实例各自管理任务，按画布或自动化流程所选模型提交。
+
+- 普通文生视频、图片参考和视频参考使用 MP4，输出时长为 4–30 秒。最多 30 张图片及 10 段 MP4 参考视频，参考视频单段至少 2 秒，累计最多 30 秒。普通素材通过 OSS 签名链接按原顺序提交。只要有参考素材就声明 `omni_reference_task_type: reference`。真人脸素材需要先走 APIMart 私域素材库，首版未接入该素材库。
+- 创建时保存 `data[0].task_id`，查询完成后读取 `data.result.videos[].url` 中每条视频的首个地址，并通过已有后台队列转存 OSS。明确的拒绝显示脱敏原因。确认未发送的临时连接错误沿用 2、5、10 秒的重试排期，可能已发送的请求保留待核对状态。
+- 画布金额继续使用输出时长乘后台配置的每秒单价。APIMart 返回的 `data.cost` 按美元独立保存，可用于对账。APIMart 的账单规则还计入参考视频时长。
+
+[APIMart Seedance 2.5 文档](https://docs.apimart.ai/cn/api-reference/videos/seedance-2-5/generation)
