@@ -26,6 +26,15 @@ func (transport apimartTestTransport) RoundTrip(request *http.Request) (*http.Re
 }
 
 func TestAPIMartSeedance25CanvasTask(t *testing.T) {
+	testAPIMartCanvasTask(t, "apimart-video-seedance-2-5", "seedance-2.5", "720p", "16:9", "1.25", 2)
+}
+
+func TestAPIMartMagi2CanvasTask(t *testing.T) {
+	testAPIMartCanvasTask(t, "apimart-video-magi-2", "magi-2", "1080p", "9:16", "0.56", 1)
+}
+
+func testAPIMartCanvasTask(t *testing.T, providerType, upstreamModel, resolution, defaultRatio, unitPrice string, resolutionCount int) {
+	t.Helper()
 	previousConfig, previousTransport, previousDownload := config.Cfg, http.DefaultTransport, videoDownloadClient
 	previousSettings, err := repository.GetSettings()
 	if err != nil {
@@ -72,14 +81,18 @@ func TestAPIMartSeedance25CanvasTask(t *testing.T) {
 	config.Cfg.OSSRegion, config.Cfg.OSSBucket = "cn-test", "apimart-fixture"
 	config.Cfg.OSSInternalEndpoint, config.Cfg.OSSPublicEndpoint = oss.URL, oss.URL
 	config.Cfg.OSSAccessKeyID, config.Cfg.OSSAccessKeySecret, config.Cfg.OSSSignedURLTTL = "fixture", "fixture", "15m"
+	price := decimal.RequireFromString(unitPrice)
 	provider := model.AIProvider{
-		ID: "apimart-test", Type: "apimart-video-seedance-2-5", Name: "Seedance 2.5（APIMart）", Enabled: true,
-		Config: json.RawMessage(`{"apiKey":"apimart-fixture-key"}`), AspectRatios: []string{"9:16", "16:9"},
-		VideoPrices: []model.ImageResolutionPrice{{Resolution: "480p", Amount: decimal.NewFromInt(1)}, {Resolution: "720p", Amount: decimal.RequireFromString("1.25")}},
+		ID: "apimart-test", Type: providerType, Name: "APIMart " + upstreamModel, Enabled: true,
+		Config: json.RawMessage(`{"apiKey":"apimart-fixture-key"}`), AspectRatios: []string{"16:9", "9:16"},
+		VideoPrices: []model.ImageResolutionPrice{{Resolution: resolution, Amount: price}},
 	}
-	maizi := model.AIProvider{ID: "maizi-test", Type: "maizi-video-seedance-2-5", Name: "Maizi", Enabled: true,
-		Config: json.RawMessage(`{"apiKey":"maizi-fixture-key","model":"doubao-seedance-2.5"}`), AspectRatios: []string{"16:9"},
-		VideoPrices: []model.ImageResolutionPrice{{Resolution: "720p", Amount: decimal.NewFromInt(1)}},
+	if resolutionCount == 2 {
+		provider.VideoPrices = append(provider.VideoPrices, model.ImageResolutionPrice{Resolution: "480p", Amount: decimal.NewFromInt(1)})
+	}
+	maizi := model.AIProvider{ID: "maizi-test", Type: "maizi-video-magi-2", Name: "Maizi MAGI-2", Enabled: true,
+		Config: json.RawMessage(`{"apiKey":"maizi-fixture-key","model":"magi-2"}`), AspectRatios: []string{"16:9"},
+		VideoPrices: []model.ImageResolutionPrice{{Resolution: "1080p", Amount: decimal.NewFromInt(1)}},
 	}
 	settings := model.Settings{Revision: previousSettings.Revision, AI: model.AISettings{Providers: []model.AIProvider{maizi, provider}, VideoProviderID: maizi.ID}}
 	if _, err := SaveSettings(settings); err != nil {
@@ -90,25 +103,25 @@ func TestAPIMartSeedance25CanvasTask(t *testing.T) {
 		t.Fatalf("APIMart must be a separate selectable model: %+v %v", public, err)
 	}
 	schema := public.VideoModels[1].VideoRequestSchema
-	if schema.DefaultResolution != "720p" || schema.MinReferenceVideoDuration != 2 || schema.MaxReferenceVideoDuration != 30 || !schema.DefaultGenerateAudio || len(schema.Resolutions) != 2 {
+	if schema.DefaultResolution != resolution || schema.DefaultAspectRatio != defaultRatio || schema.DefaultDuration != 5 || schema.MinReferenceVideoDuration != 2 || schema.MaxReferenceVideoDuration != 30 || !schema.DefaultGenerateAudio || len(schema.Resolutions) != resolutionCount {
 		t.Fatalf("incorrect APIMart options: %+v", schema)
 	}
 	owner := PortalUser{UID: newID("apimart-owner")}
 	ctx := WithPortalUser(context.Background(), owner)
 	newMedia := func(key, contentType string, duration float64) string {
 		t.Helper()
-		item, err := repository.SaveMedia(model.Media{ID: newID("apimart-ref"), OwnerUID: owner.UID, ObjectKey: key, ContentType: contentType, Duration: duration, Bytes: 100})
+		item, err := repository.SaveMedia(model.Media{ID: newID("apimart-ref"), OwnerUID: owner.UID, ObjectKey: "images/" + owner.UID + "/" + key, ContentType: contentType, Duration: duration, Bytes: 100})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return item.ID
 	}
-	image := newMedia("images/apimart-ref.png", "image/png", 0)
-	short := newMedia("images/apimart-short.mp4", "video/mp4", 1.99)
-	two := newMedia("images/apimart-two.mp4", "video/mp4", 2)
-	long := newMedia("images/apimart-long.mp4", "video/mp4", 28)
+	image := newMedia("apimart-ref.png", "image/png", 0)
+	short := newMedia("apimart-short.mp4", "video/mp4", 1.99)
+	two := newMedia("apimart-two.mp4", "video/mp4", 2)
+	long := newMedia("apimart-long.mp4", "video/mp4", 28)
 	request := CreateVideoTaskRequest{
-		ClientRequestID: newID("apimart-request"), ProviderID: provider.ID, Prompt: "参考素材生成新视频", Seconds: 9, Size: "9:16", Resolution: "720p", ImageMediaIDs: []string{image},
+		ClientRequestID: newID("apimart-request"), ProviderID: provider.ID, Prompt: "参考素材生成新视频", Seconds: 9, Size: "9:16", Resolution: resolution, ImageMediaIDs: []string{image},
 	}
 	for _, fixture := range []struct {
 		ids     []string
@@ -137,6 +150,7 @@ func TestAPIMartSeedance25CanvasTask(t *testing.T) {
 				t.Fatal("wrong supplier key")
 			}
 			var payload struct {
+				Model     string   `json:"model"`
 				ImageURLs []string `json:"image_urls"`
 				VideoURLs []string `json:"video_urls"`
 				Mode      string   `json:"omni_reference_task_type"`
@@ -144,7 +158,7 @@ func TestAPIMartSeedance25CanvasTask(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 				return nil, err
 			}
-			if len(payload.ImageURLs) != 1 || len(payload.VideoURLs) != 2 || payload.Mode != "reference" || !strings.Contains(payload.ImageURLs[0], "apimart-ref.png?") || !strings.Contains(payload.VideoURLs[0], "apimart-two.mp4?") || !strings.Contains(payload.VideoURLs[1], "apimart-long.mp4?") {
+			if payload.Model != upstreamModel || len(payload.ImageURLs) != 1 || len(payload.VideoURLs) != 2 || payload.Mode != "reference" || !strings.Contains(payload.ImageURLs[0], "apimart-ref.png?") || !strings.Contains(payload.VideoURLs[0], "apimart-two.mp4?") || !strings.Contains(payload.VideoURLs[1], "apimart-long.mp4?") {
 				t.Fatal("signed references were missing or out of order")
 			}
 			body = []byte(`{"code":200,"data":[{"task_id":"task_APIMART_TEST","status":"submitted"}]}`)
@@ -164,7 +178,7 @@ func TestAPIMartSeedance25CanvasTask(t *testing.T) {
 	stepTime := time.Now().UTC()
 	for _, state := range []string{"running", "saving", "succeeded"} {
 		item, found, err := repository.ClaimNextVideoGenerationTask(stepTime)
-		if err != nil || !found || item.ID != view.ID || !item.Amount.Equal(decimal.RequireFromString("11.25")) {
+		if err != nil || !found || item.ID != view.ID || !item.Amount.Equal(price.Mul(decimal.NewFromInt(int64(request.Seconds)))) {
 			t.Fatalf("claim id=%s amount=%s found=%t err=%v", item.ID, item.Amount, found, err)
 		}
 		if err := processVideoTaskStep(ctx, item, stepTime); err != nil {

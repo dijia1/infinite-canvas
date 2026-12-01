@@ -10,12 +10,14 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/basketikun/infinite-canvas/ai"
 )
 
 const apimartVideoBaseURL = "https://api.apimart.ai/v1"
 const apimartSeedance25Model = "seedance-2.5"
+const apimartMagi2Model = "magi-2"
 
 var apimartSeedance25Schema = ai.VideoRequestSchema{
 	Resolutions:       []ai.ImageRequestFieldOption{{Value: "480p", Label: "480p"}, {Value: "720p", Label: "720p"}},
@@ -26,15 +28,31 @@ var apimartSeedance25Schema = ai.VideoRequestSchema{
 	SupportsAudio: true, DefaultGenerateAudio: true,
 }
 
-type apimartSeedance25Provider struct {
+var apimartMagi2Schema = ai.VideoRequestSchema{
+	Resolutions:       []ai.ImageRequestFieldOption{{Value: "1080p", Label: "1080p"}},
+	AspectRatios:      []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"},
+	DefaultResolution: "1080p", DefaultAspectRatio: "9:16",
+	MinDuration: 4, MaxDuration: 30, DefaultDuration: 5,
+	MaxReferenceImages: 10, MaxReferenceVideos: 5, MinReferenceVideoDuration: 2, MaxReferenceVideoDuration: 30,
+	SupportsAudio: true, DefaultGenerateAudio: true,
+}
+
+type apimartVideoProvider struct {
 	apiKey string
 	client *http.Client
+	model  string
+	schema *ai.VideoRequestSchema
 }
 
 func init() {
+	registerAPIMartVideo("apimart-video-seedance-2-5", "Seedance 2.5（APIMart）", apimartSeedance25Model, &apimartSeedance25Schema)
+	registerAPIMartVideo("apimart-video-magi-2", "MAGI-2（APIMart）", apimartMagi2Model, &apimartMagi2Schema)
+}
+
+func registerAPIMartVideo(id, name, model string, schema *ai.VideoRequestSchema) {
 	_ = ai.Register(ai.ProviderType{
-		ID: "apimart-video-seedance-2-5", Name: "Seedance 2.5（APIMart）",
-		Capabilities: []ai.Capability{ai.CapabilityVideoGenerate}, VideoRequestSchema: &apimartSeedance25Schema,
+		ID: id, Name: name,
+		Capabilities: []ai.Capability{ai.CapabilityVideoGenerate}, VideoRequestSchema: schema,
 		ConfigFields: []ai.ConfigField{{Key: "apiKey", Label: "API Key", Type: "password", Required: true}},
 		New: func(raw json.RawMessage) (ai.Provider, error) {
 			var config struct {
@@ -47,13 +65,13 @@ func init() {
 			if key == "" {
 				return nil, fmt.Errorf("请填写 APIMart API Key")
 			}
-			return &apimartSeedance25Provider{apiKey: key, client: newVideoHTTPClient()}, nil
+			return &apimartVideoProvider{apiKey: key, client: newVideoHTTPClient(), model: model, schema: schema}, nil
 		},
 	})
 }
 
-func (p *apimartSeedance25Provider) CreateVideo(ctx context.Context, request ai.VideoRequest) (ai.VideoTask, error) {
-	schema := apimartSeedance25Schema
+func (p *apimartVideoProvider) CreateVideo(ctx context.Context, request ai.VideoRequest) (ai.VideoTask, error) {
+	schema := p.schema
 	duration, err := strconv.Atoi(request.Seconds)
 	if err != nil || duration < schema.MinDuration || duration > schema.MaxDuration {
 		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "视频时长必须为 4 至 30 秒整数"}
@@ -64,8 +82,11 @@ func (p *apimartSeedance25Provider) CreateVideo(ctx context.Context, request ai.
 	if !schema.AllowsAspectRatio(request.Size) || !schema.AllowsResolution(request.Resolution) || strings.TrimSpace(request.Prompt) == "" {
 		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "请填写视频提示词并选择当前模型支持的比例和分辨率"}
 	}
+	if p.model == apimartMagi2Model && utf8.RuneCountInString(request.Prompt) > 15000 {
+		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "MAGI-2 提示词最多 15000 个字符"}
+	}
 	if len(request.ImageURLs) > schema.MaxReferenceImages || len(request.VideoURLs) > schema.MaxReferenceVideos || len(request.References) > 0 {
-		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "最多支持 30 张参考图和 10 段参考视频，素材须通过远端地址传入"}
+		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: fmt.Sprintf("最多支持 %d 张参考图和 %d 段参考视频，素材须通过远端地址传入", schema.MaxReferenceImages, schema.MaxReferenceVideos)}
 	}
 	for _, group := range [][]string{request.ImageURLs, request.VideoURLs} {
 		for _, address := range group {
@@ -79,17 +100,24 @@ func (p *apimartSeedance25Provider) CreateVideo(ctx context.Context, request ai.
 		Model         string   `json:"model"`
 		Prompt        string   `json:"prompt"`
 		Duration      int      `json:"duration"`
-		Size          string   `json:"size"`
+		Size          string   `json:"size,omitempty"`
+		AspectRatio   string   `json:"aspect_ratio,omitempty"`
 		Resolution    string   `json:"resolution"`
 		GenerateAudio bool     `json:"generate_audio"`
 		ImageURLs     []string `json:"image_urls,omitempty"`
 		VideoURLs     []string `json:"video_urls,omitempty"`
 		ReferenceType string   `json:"omni_reference_task_type,omitempty"`
-		OutputFormat  string   `json:"output_format"`
+		OutputFormat  string   `json:"output_format,omitempty"`
 	}{
-		Model: apimartSeedance25Model, Prompt: request.Prompt, Duration: duration, Size: request.Size,
+		Model: p.model, Prompt: request.Prompt, Duration: duration,
 		Resolution: request.Resolution, GenerateAudio: request.GenerateAudio, ImageURLs: request.ImageURLs,
-		VideoURLs: request.VideoURLs, OutputFormat: "mp4",
+		VideoURLs: request.VideoURLs,
+	}
+	if p.model == apimartMagi2Model {
+		payload.AspectRatio = request.Size
+	} else {
+		payload.Size = request.Size
+		payload.OutputFormat = "mp4"
 	}
 	if len(request.ImageURLs)+len(request.VideoURLs) > 0 {
 		payload.ReferenceType = "reference"
@@ -110,7 +138,7 @@ func (p *apimartSeedance25Provider) CreateVideo(ctx context.Context, request ai.
 	return ai.VideoTask{ID: receipt[0].TaskID, SubmissionResponse: response}, nil
 }
 
-func (p *apimartSeedance25Provider) GetVideo(ctx context.Context, id string) (ai.VideoTask, error) {
+func (p *apimartVideoProvider) GetVideo(ctx context.Context, id string) (ai.VideoTask, error) {
 	if !videoRequestID.MatchString(id) {
 		return ai.VideoTask{}, &ai.TaskQueryError{Kind: ai.TaskIssueUnknown, Message: "APIMart 任务 ID 无效"}
 	}
@@ -176,7 +204,7 @@ type apimartVideoEnvelope struct {
 	} `json:"error"`
 }
 
-func (p *apimartSeedance25Provider) request(ctx context.Context, method, path string, body []byte, prompt string) (apimartVideoEnvelope, ai.VideoSubmissionResponse, error) {
+func (p *apimartVideoProvider) request(ctx context.Context, method, path string, body []byte, prompt string) (apimartVideoEnvelope, ai.VideoSubmissionResponse, error) {
 	var response ai.VideoSubmissionResponse
 	create := method == http.MethodPost
 	fail := func(message, stage string, status int, uncertain bool) (apimartVideoEnvelope, ai.VideoSubmissionResponse, error) {
@@ -235,4 +263,4 @@ func apimartErrorMessage(message, fallback string, secrets ...string) string {
 	return safeProviderReason(message, fallback, secrets...)
 }
 
-var _ ai.VideoGenerator = (*apimartSeedance25Provider)(nil)
+var _ ai.VideoGenerator = (*apimartVideoProvider)(nil)

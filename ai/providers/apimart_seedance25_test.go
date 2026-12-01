@@ -14,8 +14,8 @@ import (
 	"github.com/basketikun/infinite-canvas/ai"
 )
 
-func apimartVideoTestProvider(transport roundTripperFunc) *apimartSeedance25Provider {
-	return &apimartSeedance25Provider{apiKey: "apimart-fixture-key", client: &http.Client{Transport: transport}}
+func apimartVideoTestProvider(transport roundTripperFunc) *apimartVideoProvider {
+	return &apimartVideoProvider{apiKey: "apimart-fixture-key", client: &http.Client{Transport: transport}, model: apimartSeedance25Model, schema: &apimartSeedance25Schema}
 }
 
 func TestAPIMartSeedance25Request(t *testing.T) {
