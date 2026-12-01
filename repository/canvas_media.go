@@ -35,16 +35,22 @@ func CanvasDocumentMediaIDs(document []byte) (map[string]struct{}, error) {
 		if node.Type != "image" && node.Type != "video" {
 			continue
 		}
-		raw, exists := node.Metadata["mediaId"]
-		if !exists || raw == nil {
-			continue
+		keys := []string{"mediaId"}
+		if node.Type == "video" {
+			keys = append(keys, "videoOriginalMediaId", "videoMutedMediaId")
 		}
-		id, ok := raw.(string)
-		if !ok {
-			return nil, ErrCanvasMediaInvalidDocument
-		}
-		if id = strings.TrimSpace(id); id != "" {
-			ids[id] = struct{}{}
+		for _, key := range keys {
+			raw := node.Metadata[key]
+			if raw == nil {
+				continue
+			}
+			id, ok := raw.(string)
+			if !ok {
+				return nil, ErrCanvasMediaInvalidDocument
+			}
+			if id = strings.TrimSpace(id); id != "" {
+				ids[id] = struct{}{}
+			}
 		}
 	}
 	return ids, nil
@@ -208,6 +214,26 @@ func applyCanvasMediaChanges(tx *gorm.DB, changes []canvasMediaChange) error {
 			_, isPublic := public[id]
 			if !found || item.CleanupStatus != model.MediaCleanupActive || (item.OwnerUID != change.ownerUID && !isPublic) {
 				if !change.unchanged[id] {
+					return ErrCanvasMediaUnavailable
+				}
+			}
+		}
+		for _, node := range change.afterNodes {
+			if node.Type != "video" {
+				continue
+			}
+			original := canvasReferenceString(node, "videoOriginalMediaId")
+			muted := canvasReferenceString(node, "videoMutedMediaId")
+			if original == "" && muted == "" {
+				continue
+			}
+			current := canvasReferenceString(node, "mediaId")
+			if original == muted || (current != original && current != muted) {
+				return ErrCanvasMediaUnavailable
+			}
+			for _, id := range []string{original, muted} {
+				item := media[id]
+				if id == "" || item.OwnerUID != change.ownerUID || item.ContentType != "video/mp4" || item.CleanupStatus != model.MediaCleanupActive {
 					return ErrCanvasMediaUnavailable
 				}
 			}

@@ -6,6 +6,11 @@ import { aiApiPath, apiRequestError, type ApiResponse } from "./request";
 export type VideoMediaAccess = { videoGeneration?: VideoGenerationSource; mediaId: string; url: string; previewUrl?: string; contentType: string; bytes: number; width: number; height: number; duration: number; expiresAt?: string };
 export type VideoUploadMetadata = Pick<VideoMediaAccess, "duration" | "width" | "height">;
 export type VideoTrimRange = { startMs: number; endMs: number };
+export type CanvasVideoMuteTask = {
+    status: "queued" | "submitting" | "processing" | "uncertain" | "succeeded" | "failed";
+    error?: string;
+    result?: Pick<VideoMediaAccess, "mediaId" | "bytes" | "width" | "height" | "duration">;
+};
 export class VideoMediaRequestError extends Error {}
 function data<T>(value: ApiResponse<T>): T {
     if (value.code !== 0 || !value.data) throw new VideoMediaRequestError(value.msg || "视频素材请求失败");
@@ -99,6 +104,18 @@ export async function trimVideoMedia(mediaId: string, range: VideoTrimRange, sig
         signal.throwIfAborted();
         throw new VideoMediaRequestError(apiRequestError(error, "截取视频失败，请稍后重试"));
     }
+}
+
+export async function getCanvasVideoMute(projectId: string, requestId: string, signal: AbortSignal): Promise<CanvasVideoMuteTask | null> {
+    const response = await axios.get<ApiResponse<CanvasVideoMuteTask>>(aiApiPath(`/canvas/projects/${encodeURIComponent(projectId)}/video-mute/${encodeURIComponent(requestId)}`), {
+        signal, timeout: 10_000, validateStatus: (status) => status === 200 || status === 404,
+    });
+    return response.status === 404 ? null : data(response.data);
+}
+
+export async function startCanvasVideoMute(projectId: string, requestId: string, input: { nodeId: string; mediaId: string }, signal: AbortSignal): Promise<CanvasVideoMuteTask> {
+    const response = await axios.post<ApiResponse<CanvasVideoMuteTask>>(aiApiPath(`/canvas/projects/${encodeURIComponent(projectId)}/video-mute/${encodeURIComponent(requestId)}`), input, { signal, timeout: 10_000 });
+    return data(response.data);
 }
 
 export async function getVideoDownloadAccess(mediaId: string, filename: string): Promise<VideoMediaAccess> {

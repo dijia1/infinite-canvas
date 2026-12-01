@@ -7,8 +7,12 @@ type CanvasProjectCopyOptions = {
 };
 
 export function createCanvasProjectCopy(source: CanvasProject, { id, title, now }: CanvasProjectCopyOptions): CanvasProject {
+    const copy = structuredClone(source);
+    for (const node of copy.nodes) {
+        if (node.metadata) delete node.metadata.videoMuteRequestId;
+    }
     return {
-        ...structuredClone(source),
+        ...copy,
         id,
         title,
         createdAt: now,

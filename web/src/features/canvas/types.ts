@@ -52,6 +52,10 @@ export type CanvasNodeMetadata = {
     videoTaskClientRequestId?: string;
     videoTaskStatus?: string;
     videoTaskProgress?: number;
+    videoMuteRequestId?: string;
+    videoOriginalMediaId?: string;
+    videoMutedMediaId?: string;
+    videoHasAudio?: boolean;
     duration?: number;
     videoSize?: string;
     generateAudio?: string;

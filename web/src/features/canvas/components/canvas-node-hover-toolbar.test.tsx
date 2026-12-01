@@ -11,7 +11,7 @@ function render(node: CanvasNodeData, imageReady = true, imageError?: string) {
     return renderToStaticMarkup(<CanvasNodeHoverToolbar node={node} imageReady={imageReady} imageError={imageError}
         viewport={{ x: 0, y: 0, k: 1 }} onKeep={noop} onLeave={noop} onEditText={noop}
         onDecreaseFont={noop} onIncreaseFont={noop} onGenerateImage={noop}
-        onUpload={noop} onDownload={noop} onCrop={noop} onTrimVideo={noop}
+        onUpload={noop} onDownload={noop} onCrop={noop} onTrimVideo={noop} onToggleVideoSound={noop}
         onViewImage={noop} onMask={noop} onRetry={noop} onDelete={noop} />);
 }
 const image: CanvasNodeData = { id: "image", type: CanvasNodeType.Image, title: "image", position: { x: 0, y: 0 }, width: 100, height: 100, metadata: { mediaId: "remote" } };
@@ -57,4 +57,13 @@ test("video downloads have a visible label while text editing remains available"
     const textMarkup = render({ ...image, type: CanvasNodeType.Text, metadata: { content: "text" } });
     assert.ok(textMarkup.includes('aria-label="编辑文本"'));
     assert.ok(textMarkup.includes('aria-label="用文本生图"'));
+});
+
+test("the card labels removal and restoration separately from playback mute", () => {
+    const video = { ...image, type: CanvasNodeType.Video };
+    assert.match(render(video), /aria-label="移除视频音轨"/);
+    assert.match(render(video), /<span>静音<\/span>/);
+    assert.match(render({ ...video, metadata: { mediaId: "media", videoMuteRequestId: "pending" } }), /disabled=""[^>]*aria-label="静音中"/);
+    assert.match(render({ ...video, metadata: { mediaId: "quiet", videoOriginalMediaId: "original", videoMutedMediaId: "quiet" } }), /aria-label="恢复声音"/);
+    assert.match(render({ ...video, metadata: { mediaId: "quiet", videoHasAudio: false } }), /disabled=""[^>]*aria-label="已静音"/);
 });

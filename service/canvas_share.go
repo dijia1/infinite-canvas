@@ -169,6 +169,9 @@ func canvasShareDocument(raw model.CanvasProjectDocument) (map[string]any, []str
 		}
 		metadata, _ := node["metadata"].(map[string]any)
 		mediaID, _ := metadata["mediaId"].(string)
+		if pending, _ := metadata["videoMuteRequestId"].(string); typeName == "video" && pending != "" {
+			return nil, nil, canvasProjectValidationError{message: "请等待视频静音完成后再分享"}
+		}
 		if typeName == "video" && (strings.TrimSpace(mediaID) == "" || metadata["status"] == "loading") {
 			return nil, nil, canvasProjectValidationError{message: "请先完成视频上传或生成，再分享画布"}
 		}
@@ -410,7 +413,7 @@ func rewriteCanvasShareMedia(document map[string]any, replacements map[string]st
 					delete(metadata, key)
 				}
 			}
-			for _, key := range []string{"storageKey", "content", "url", "previewUrl", "thumbnailUrl", "coverUrl", "access", "errorDetails"} {
+			for _, key := range []string{"storageKey", "content", "url", "previewUrl", "thumbnailUrl", "coverUrl", "access", "errorDetails", "videoOriginalMediaId", "videoMutedMediaId", "videoMuteRequestId"} {
 				delete(metadata, key)
 			}
 			metadata["status"] = "success"

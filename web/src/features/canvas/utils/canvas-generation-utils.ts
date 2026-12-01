@@ -30,6 +30,7 @@ export function replaceNodeWithUploadedVideo(node: CanvasNodeData, title: string
     const inputMetadata = withoutLegacyModel(node.metadata);
     // Uploaded replacements are inputs and must detach from both task observers.
     for (const key of ["generationMode", "generationType", "imageProviderName", "imageTaskId", "imageTaskClientRequestId", "videoProviderName", "videoTaskId", "videoTaskClientRequestId", "videoTaskStatus", "videoTaskProgress"] as const) delete inputMetadata[key];
+    for (const key of ["videoMuteRequestId", "videoOriginalMediaId", "videoMutedMediaId", "videoHasAudio"] as const) delete inputMetadata[key];
     return {
         ...node,
         type: CanvasNodeType.Video,

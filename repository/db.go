@@ -133,6 +133,7 @@ func MigrateDatabase() error {
 		&model.ImageGenerationTask{},
 		&model.ImageGenerationTaskInput{},
 		&model.VideoGenerationTask{},
+		&model.VideoMuteTask{},
 		&model.PrivateFolder{},
 		&model.PublicFolder{},
 		&model.PublicImage{},

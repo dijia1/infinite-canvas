@@ -92,6 +92,7 @@ import { useCanvasProjectOpen } from "../sync/use-canvas-project-open";
 import { useCanvasDocumentSync, type CanvasEditorDocument } from "../hooks/use-canvas-document-sync";
 import { useCanvasKeyboard } from "../hooks/use-canvas-keyboard";
 import { useCanvasHistory } from "../hooks/use-canvas-history";
+import { restoreCanvasVideoMuteMarkers, sameCanvasHistoryNodes, useCanvasVideoMute } from "../hooks/use-canvas-video-mute";
 import { useCanvasInteractions } from "../hooks/use-canvas-interactions";
 import { useCanvasGeneration } from "../hooks/use-canvas-generation";
 import { getCanvasRenderDetail } from "../media/canvas-media-policy";
@@ -506,7 +507,8 @@ function InfiniteCanvasPage() {
     const historySnapshot = useMemo<CanvasHistoryEntry>(() => ({ nodes, maskResources, connections, backgroundMode, showImageInfo }), [backgroundMode, connections, maskResources, nodes, showImageInfo]);
 
     const applyHistorySnapshot = useCallback((entry: CanvasHistoryEntry) => {
-        setNodes(entry.nodes);
+        const restoredNodes = restoreCanvasVideoMuteMarkers(entry.nodes, nodesRef.current);
+        setNodes(restoredNodes);
         setMaskResources(entry.maskResources);
         setConnections(entry.connections);
         setBackgroundMode(entry.backgroundMode);
@@ -514,14 +516,14 @@ function InfiniteCanvasPage() {
         setSelectedNodeIds(new Set());
         setSelectedConnectionId(null);
         setContextMenu(null);
-        return entry;
+        return restoredNodes === entry.nodes ? entry : { ...entry, nodes: restoredNodes };
     }, []);
 
     const { canUndo, canRedo, undo, redo, pause, resume, replaceBaseline, rebase, getRetainedHistory } = useCanvasHistory({
         snapshot: historySnapshot,
         applySnapshot: applyHistorySnapshot,
         isReady: documentReady,
-        isSameSnapshot: (left, right) => left.nodes === right.nodes && left.maskResources === right.maskResources && left.connections === right.connections && left.backgroundMode === right.backgroundMode && left.showImageInfo === right.showImageInfo,
+        isSameSnapshot: (left, right) => sameCanvasHistoryNodes(left.nodes, right.nodes) && left.maskResources === right.maskResources && left.connections === right.connections && left.backgroundMode === right.backgroundMode && left.showImageInfo === right.showImageInfo,
     });
 
     const editorDocument = useMemo<CanvasEditorDocument>(() => ({ nodes, connections, maskResources, backgroundMode, showImageInfo, viewport }), [nodes, connections, maskResources, backgroundMode, showImageInfo, viewport]);
@@ -529,6 +531,11 @@ function InfiniteCanvasPage() {
     const { pendingDocument, flushDocument, readPendingDocument, acceptDocumentBaseline } = useCanvasDocumentSync({
         projectId, syncScope, canonicalGeneration, isReady: documentReady && !isProjectReadonly,
         document: editorDocument, baseline: documentBaseline, getViewport: getLiveViewport,
+    });
+    const reportVideoMuteError = useCallback((error: string) => { void message.error(error); }, [message]);
+    const videoMute = useCanvasVideoMute({
+        nodes, setNodes, projectId, sessionScope: getVideoSessionScope(), isReady: documentReady && !isProjectReadonly,
+        getScope: getVideoSessionScope, flushDocument, onError: reportVideoMuteError,
     });
     const { state: projectOpen, retry: retryProjectOpen } = useCanvasProjectOpen(projectId, syncScope, hydrated && readyForCanvasMutations, readPendingDocument);
     const projectOccupied = projectOpen.status === "occupied";
@@ -881,7 +888,12 @@ function InfiniteCanvasPage() {
         hydrateGenerationContext: async (nodeId, prompt) => {
             const scope = getVideoSessionScope();
             const inputs = buildNodeGenerationInputs(nodeId, nodesRef.current, connectionsRef.current, maskResourcesRef.current);
-            if ([nodeId, ...inputs.map((input) => input.nodeId)].some((id) => localVideoUploadController.isPending(id))) throw new Error("参考视频尚未上传或校验完成，请等待完成或重试上传");
+            const inputIDs = new Set([nodeId, ...inputs.map((input) => input.nodeId)]);
+            if ([...inputIDs].some((id) => localVideoUploadController.isPending(id))) throw new Error("参考视频尚未上传或校验完成，请等待完成或重试上传");
+            const checkVideoSound = () => {
+                if (nodesRef.current.some((node) => inputIDs.has(node.id) && (node.metadata?.videoMuteRequestId || videoMute.isSwitching(node.id)))) throw new Error("请等待参考视频声音处理完成后再生成");
+            };
+            checkVideoSound();
             const context = await hydrateNodeGenerationContext(buildNodeGenerationContext(nodeId, nodesRef.current, connectionsRef.current, prompt, maskResourcesRef.current), (mediaId) => loadMediaImage(mediaId, () => resolveRemoteImage(mediaId)));
             if (scope !== getVideoSessionScope()) throw new Error("画布用户已切换");
             const source = nodesRef.current.find((node) => node.id === nodeId);
@@ -898,7 +910,10 @@ function InfiniteCanvasPage() {
                 setNodes((previous) => previous.map((node) => (node.id === reference.id ? { ...node, metadata: { ...node.metadata, mediaId: uploaded.mediaId } } : node)));
             }
             for (const reference of context.referenceVideos || []) {
-                if (reference.mediaId) continue;
+                if (reference.mediaId) {
+                    if (nodesRef.current.find((node) => node.id === reference.nodeId)?.metadata?.mediaId !== reference.mediaId) throw new Error("参考视频已更换，请重新发起生成");
+                    continue;
+                }
                 const url = await resolveMediaUrl(reference.storageKey, reference.url || "");
                 if (!url) throw new Error("参考视频本地文件已丢失，请重新上传");
                 if (scope !== getVideoSessionScope()) throw new Error("画布用户已切换");
@@ -910,6 +925,7 @@ function InfiniteCanvasPage() {
                 reference.duration = uploaded.duration;
                 setNodes((previous) => previous.map((node) => (node.id === reference.nodeId ? { ...node, metadata: { ...node.metadata, ...videoMetadata(uploaded) } } : node)));
             }
+            checkVideoSound();
             return context;
         },
         resolveImageUrl,
@@ -1834,10 +1850,13 @@ function InfiniteCanvasPage() {
     const downloadNodeImage = useCallback(
         async (node: CanvasNodeData) => {
             if (node.type === CanvasNodeType.Video) {
+                const current = nodesRef.current.find((item) => item.id === node.id);
+                if (!current) return;
+                if (current.metadata?.videoMuteRequestId || videoMute.isSwitching(node.id)) throw new Error("请等待视频声音处理完成后再下载");
                 if (videoDownloads.current.has(node.id)) return;
                 videoDownloads.current.add(node.id);
                 try {
-                    await downloadVideo(node.metadata?.mediaId, node.metadata?.content, `canvas-video-${node.id}.mp4`);
+                    await downloadVideo(current.metadata?.mediaId, current.metadata?.content, `canvas-video-${node.id}.mp4`);
                     message.success("已发起下载");
                 } finally {
                     videoDownloads.current.delete(node.id);
@@ -1847,7 +1866,7 @@ function InfiniteCanvasPage() {
             if (node.type !== CanvasNodeType.Image || !node.metadata) throw new Error("没有可下载的图片");
             await imageDownloads.queue.start(canvasImageDownloadTargets([node]));
         },
-        [imageDownloads.queue, message],
+        [imageDownloads.queue, message, videoMute.isSwitching],
     );
 
     const downloadSelectedImages = useCallback(
@@ -1899,7 +1918,14 @@ function InfiniteCanvasPage() {
                 if (file.type.startsWith("video/")) {
                     try {
                         const node = nodesRef.current.find((node) => node.id === target.nodeId);
-                        if (node && videoCanEditRef.current) void localVideoUploadController.start(node, file);
+                        if (node && videoCanEditRef.current) {
+                            if (node.metadata?.videoMuteRequestId) setNodes((current) => current.map((item) =>
+                                item.id === node.id && item.metadata?.videoMuteRequestId === node.metadata?.videoMuteRequestId
+                                    ? { ...item, metadata: { ...item.metadata, videoMuteRequestId: undefined } }
+                                    : item,
+                            ));
+                            void localVideoUploadController.start(node, file);
+                        }
                     } catch (error) { message.error(error instanceof Error ? error.message : "视频上传失败"); }
                     uploadTargetRef.current = null;
                     event.target.value = "";
@@ -2412,6 +2438,11 @@ function InfiniteCanvasPage() {
                         onDownload={(node) => void downloadNodeImage(node).catch((error) => message.error(error instanceof Error ? error.message : "下载失败"))}
                         onCrop={(node) => setCropNodeId(node.id)}
                         onTrimVideo={(node) => setVideoTrimNodeId(node.id)}
+                        onToggleVideoSound={(node) => {
+                            if (!localVideoUploadController.isPending(node.id)) void videoMute.toggle(node);
+                        }}
+                        videoMuteBusy={Boolean(toolbarNode && videoMute.switching.has(toolbarNode.id))}
+                        videoMuteUncertain={Boolean(toolbarNode?.metadata?.videoMuteRequestId && videoMute.uncertain.has(toolbarNode.metadata.videoMuteRequestId))}
                         onViewImage={(node) => setPreviewNodeId(node.id)}
                         onMask={(node) => setMaskNodeId(node.id)}
                         onRetry={handleCanvasNodeRetry}

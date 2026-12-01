@@ -41,6 +41,11 @@ func New() *gin.Engine {
 	v1.DELETE("/canvas/projects/:id", func(c *gin.Context) { handler.DeleteCanvasProject(c.Writer, c.Request, c.Param("id")) })
 	v1.GET("/canvas/share-recipients", gin.WrapF(handler.CanvasShareRecipients))
 	v1.POST("/canvas/projects/:id/share", func(c *gin.Context) { handler.ShareCanvasProject(c.Writer, c.Request, c.Param("id")) })
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		v1.Handle(method, "/canvas/projects/:id/video-mute/:request", func(c *gin.Context) {
+			handler.CanvasVideoMute(c.Writer, c.Request, c.Param("id"), c.Param("request"))
+		})
+	}
 	v1.GET("/workflows", gin.WrapF(handler.Workflows))
 	v1.POST("/workflows", gin.WrapF(handler.CreateWorkflow))
 	v1.GET("/workflows/:id/run-state", func(c *gin.Context) { handler.WorkflowRunState(c.Writer, c.Request, c.Param("id")) })

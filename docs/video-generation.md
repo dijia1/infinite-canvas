@@ -51,3 +51,11 @@ Canvas 和视频任务引用使用相同的有序 media 行锁；retention 与�
 ## 画布视频截取
 
 画布预览沿用素材播放地址。确认截取时，浏览器向 `POST /api/v1/media/:id/trim` 提交起止毫秒数。服务端验证素材权限和版本，从 OSS 读取原片，经 FFmpeg 导出带音轨的 MP4（原片有音轨时），把结果写入同一私有存储。画布引用新的素材 ID，截取结果沿用普通参考视频的生成规则。服务端运行镜像包含 FFmpeg 和 ffprobe。
+
+## 画布视频静音
+
+工具栏的「静音」为当前 MP4 移除音轨。「恢复声音」切回原素材，再次静音复用已生成的文件。画布保存两个素材 ID 并保护两份文件的引用，`mediaId` 表示当前使用的版本。播放、下载和生成参考只读取当前版本。分享只复制当前版本；接收方不会收到隐藏的另一版文件。
+
+启用时配置 `OSS_IMM_PROJECT`，使用与 `OSS_REGION` 同地域、已绑定 `OSS_BUCKET` 的 IMM 项目。应用凭据需要 OSS 异步处理、版本读写和媒体探测权限，以及 IMM `GetTask` 权限。IMM 服务角色需要在相应 OSS 路径读写。静音使用 OSS 内部版本复制和异步 `video/convert,f_mp4,vcodec_copy,an_1`，结果保存在私有路径，阿里云按 OSS 和 IMM 规则计费。参见 [OSS 转码权限及计费](https://help.aliyun.com/zh/oss/user-guide/video-transcoding)。
+
+客户端提交前保存节点的请求 ID，通过 `POST /api/v1/canvas/projects/:id/video-mute/:request` 建立任务，并通过同路径的 `GET` 查询。请求 ID 是幂等键。后台检查结果的版本、视频流和音频流后才发布媒体记录。提交结果不确定时，后台继续检查已预留的输出位置。画布只应用与当前节点和请求匹配的结果。失败、移除节点和未引用的新素材走已有的过期清理。

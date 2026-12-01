@@ -51,10 +51,14 @@ test("video download resolves stable media, prevents duplicate clicks and releas
     const requests: unknown[][] = [];
     const messages: string[] = [];
     const videoDownloads = { current: new Set<string>() };
+    const node = { id: "video", type: CanvasNodeType.Video, metadata: { mediaId: "video-media", videoMuteRequestId: undefined as string | undefined } };
+    const nodesRef = { current: [node] };
     let finish: (() => void) | undefined;
     const download = callback("downloadNodeImage", {
         CanvasNodeType,
         videoDownloads,
+        nodesRef,
+        videoMute: { isSwitching: () => false },
         message: { success: (text: string) => messages.push(text) },
         downloadVideo: async (id: string, content: unknown, filename: string) => {
             requests.push([id, content, filename]);
@@ -62,7 +66,6 @@ test("video download resolves stable media, prevents duplicate clicks and releas
             await new Promise<void>((resolve) => { finish = resolve; });
         },
     });
-    const node = { id: "video", type: CanvasNodeType.Video, metadata: { mediaId: "video-media" } };
     const pending = download(node);
     await download(node);
     assert.deepEqual(requests, [["video-media", undefined, "canvas-video-video.mp4"]]);
@@ -73,8 +76,11 @@ test("video download resolves stable media, prevents duplicate clicks and releas
     assert.deepEqual(messages, ["已发起下载"]);
     assert.equal(videoDownloads.current.size, 0);
     assert.equal("content" in node.metadata, false);
+    nodesRef.current = [{ ...node, metadata: { mediaId: "video-media", videoMuteRequestId: "pending" } }];
+    await assert.rejects(download(node), /等待视频声音处理/);
+    nodesRef.current = [{ ...node, metadata: { mediaId: "missing", videoMuteRequestId: undefined } }];
     for (let attempt = 0; attempt < 2; attempt++) {
-        await assert.rejects(download({ ...node, metadata: { mediaId: "missing" } }), /不可访问/);
+        await assert.rejects(download(node), /不可访问/);
         assert.equal(videoDownloads.current.size, 0);
     }
     assert.equal(requests.length, 3);

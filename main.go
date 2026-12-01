@@ -120,7 +120,7 @@ func run() (result error) {
 	if err != nil {
 		return err
 	}
-	for _, start := range []func(context.Context) (func(), error){service.StartImageTaskWorker, service.StartVideoTaskWorker, service.StartWorkflowScheduler} {
+	for _, start := range []func(context.Context) (func(), error){service.StartImageTaskWorker, service.StartVideoTaskWorker, service.StartVideoMuteWorker, service.StartWorkflowScheduler} {
 		if startup.Err() != nil {
 			return nil
 		}

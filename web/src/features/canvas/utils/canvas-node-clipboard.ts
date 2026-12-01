@@ -20,9 +20,10 @@ const stringFields = [
     "videoProviderId", "videoProviderName", "imageProviderType", "imageRequestSchemaVersion", "quality",
     "seconds", "videoSize", "generateAudio", "maskId", "sourceNodeId", "batchRootId", "primaryImageId",
     "storageKey", "mediaId", "publicImageId", "assetId", "mimeType",
+    "videoOriginalMediaId", "videoMutedMediaId",
 ] as const satisfies readonly (keyof CanvasNodeMetadata)[];
 const numberFields = ["fontSize", "count", "duration", "naturalWidth", "naturalHeight", "bytes"] as const satisfies readonly (keyof CanvasNodeMetadata)[];
-const booleanFields = ["freeResize", "isBatchRoot", "batchUsesReferenceImages", "imageBatchExpanded"] as const satisfies readonly (keyof CanvasNodeMetadata)[];
+const booleanFields = ["freeResize", "isBatchRoot", "batchUsesReferenceImages", "imageBatchExpanded", "videoHasAudio"] as const satisfies readonly (keyof CanvasNodeMetadata)[];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return Boolean(value && typeof value === "object" && !Array.isArray(value));
@@ -73,7 +74,7 @@ export function captureCanvasClipboard(
         const media = node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video;
         const noSavedReference = !meta?.mediaId && !meta?.publicImageId && !meta?.storageKey;
         if (media && (meta?.status === "loading" || isLocalImageUploadNode(node) ||
-            (node.type === CanvasNodeType.Video && isVideoUploadPending(node.id)) ||
+            (node.type === CanvasNodeType.Video && (isVideoUploadPending(node.id) || meta?.videoMuteRequestId)) ||
             (noSavedReference && (meta?.content || meta?.status === "error")))) {
             skipped++;
             continue;
