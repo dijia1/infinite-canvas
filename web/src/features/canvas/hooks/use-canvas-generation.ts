@@ -609,7 +609,15 @@ export function createCanvasGenerationController(initialOptions: CanvasGeneratio
                 const minDuration = schema?.minReferenceVideoDuration ?? 0;
                 if (minDuration > 0 && videos.some(({ duration }) => typeof duration === "number" && duration > 0 && duration < minDuration)) throw new Error(`每段参考视频至少需要 ${minDuration} 秒`);
                 const maxDuration = schema?.maxReferenceVideoDuration ?? 15;
-                if (maxDuration > 0 && videos.reduce((total, video) => total + (video.duration || 0), 0) > maxDuration) throw new Error(`参考视频累计不超过 ${maxDuration} 秒`);
+                const total = videos.reduce((seconds, video) => seconds + (video.duration || 0), 0);
+                if (maxDuration > 0 && total > maxDuration) throw new Error(`参考视频累计不超过 ${maxDuration} 秒`);
+                const range = schema?.referenceVideoTotalDuration;
+                if (range && videos.length > 0 && videos.every(({ duration }) => typeof duration === "number" && duration > 0)) {
+                    const roundingTolerance = 1e-9;
+                    if (total <= range.minExclusive + roundingTolerance || total >= range.maxExclusive - roundingTolerance) {
+                        throw new Error(`参考视频总时长须大于 ${range.minExclusive} 秒且小于 ${range.maxExclusive} 秒`);
+                    }
+                }
             } catch (error) {
                 options.message.error(error instanceof Error ? error.message : "视频参数无效");
                 return;

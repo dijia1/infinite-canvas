@@ -31,33 +31,53 @@ func TestVideoReferencesUseSavedDurationWithoutDownloading(t *testing.T) {
 	config.Cfg.OSSInternalEndpoint, config.Cfg.OSSPublicEndpoint = server.URL, server.URL
 	config.Cfg.OSSAccessKeyID, config.Cfg.OSSAccessKeySecret = "fake", "fake"
 	config.Cfg.OSSSignedURLTTL = "15m"
+	mini, ok := ai.Type("apimart-video-seedance-2-0-mini")
+	if !ok {
+		t.Fatal("APIMart Mini is missing")
+	}
 	for _, test := range []struct {
 		name      string
 		durations []float64
 		wantError string
+		schema    *ai.VideoRequestSchema
 	}{
-		{"at-limit", []float64{15}, ""},
-		{"combined-at-limit", []float64{7, 8}, ""},
-		{"over-limit", []float64{7, 8.1}, "不能超过 15 秒"},
-		{"missing-duration", []float64{0}, "请重新上传"},
+		{"at-limit", []float64{15}, "", nil},
+		{"combined-at-limit", []float64{7, 8}, "", nil},
+		{"over-limit", []float64{7, 8.1}, "不能超过 15 秒", nil},
+		{"missing-duration", []float64{0}, "请重新上传", nil},
+		{"mini-no-video", nil, "", mini.VideoRequestSchema},
+		{"mini-minimum-exclusive", []float64{0.6, 1.2}, "总时长须大于 1.8 秒且小于 15.2 秒", mini.VideoRequestSchema},
+		{"mini-combined-short-clips", []float64{0.61, 1.2}, "", mini.VideoRequestSchema},
+		{"mini-allowed-over-15", []float64{7.1, 8}, "", mini.VideoRequestSchema},
+		{"mini-maximum-exclusive", []float64{7.1, 8.1}, "总时长须大于 1.8 秒且小于 15.2 秒", mini.VideoRequestSchema},
+		{"mini-missing-duration", []float64{0, 3}, "请重新上传", mini.VideoRequestSchema},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			user := PortalUser{UID: newID("video-owner")}
 			input := CreateVideoTaskRequest{Prompt: "test", Seconds: 5}
+			graph := model.WorkflowGraph{}
 			for _, duration := range test.durations {
 				item := model.Media{ID: newID("video-ref"), OwnerUID: user.UID, ObjectKey: newID("video-input") + ".mp4", ContentType: "video/mp4", Duration: duration, Bytes: 80 << 20, Width: 720, Height: 1280}
 				if _, err := repository.SaveMedia(item); err != nil {
 					t.Fatal(err)
 				}
 				input.VideoMediaIDs = append(input.VideoMediaIDs, item.ID)
+				graph.Nodes = append(graph.Nodes, model.WorkflowNode{ID: item.ID, Type: model.WorkflowNodeVideoInput, MediaID: item.ID})
+				graph.Connections = append(graph.Connections, model.WorkflowConnection{SourceNodeID: item.ID, TargetNodeID: "generation"})
 			}
-			result, err := resolveVideoTaskInputs(context.Background(), user, input, nil)
+			result, err := resolveVideoTaskInputs(context.Background(), user, input, test.schema)
 			if test.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), test.wantError) {
 					t.Fatalf("expected %q, got %v", test.wantError, err)
 				}
 			} else if err != nil || len(result.VideoURLs) != len(input.VideoMediaIDs) {
 				t.Fatalf("resolve references: %+v %v", result, err)
+			}
+			if test.schema != nil {
+				err := validateWorkflowVideoReferenceDuration(graph, "generation", test.schema)
+				if (test.wantError == "" && err != nil) || (test.wantError != "" && (err == nil || !strings.Contains(err.Error(), test.wantError))) {
+					t.Fatalf("workflow expected %q, got %v", test.wantError, err)
+				}
 			}
 		})
 	}

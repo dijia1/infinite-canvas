@@ -220,21 +220,27 @@ type VideoSubmissionResponse struct {
 }
 
 type VideoRequestSchema struct {
-	SupportsDraft             bool                      `json:"supportsDraft,omitempty"`
-	Resolutions               []ImageRequestFieldOption `json:"resolutions"`
-	AspectRatios              []string                  `json:"aspectRatios"`
-	DefaultResolution         string                    `json:"defaultResolution,omitempty"`
-	DefaultAspectRatio        string                    `json:"defaultAspectRatio,omitempty"`
-	MinDuration               int                       `json:"minDuration"`
-	MaxDuration               int                       `json:"maxDuration"`
-	DefaultDuration           int                       `json:"defaultDuration"`
-	MaxReferenceImages        int                       `json:"maxReferenceImages"`
-	MaxReferenceVideos        int                       `json:"maxReferenceVideos"`
-	MaxReferenceMedia         int                       `json:"maxReferenceMedia,omitempty"`
-	MinReferenceVideoDuration int                       `json:"minReferenceVideoDuration,omitempty"`
-	MaxReferenceVideoDuration int                       `json:"maxReferenceVideoDuration"`
-	SupportsAudio             bool                      `json:"supportsAudio"`
-	DefaultGenerateAudio      bool                      `json:"defaultGenerateAudio,omitempty"`
+	SupportsDraft               bool                         `json:"supportsDraft,omitempty"`
+	Resolutions                 []ImageRequestFieldOption    `json:"resolutions"`
+	AspectRatios                []string                     `json:"aspectRatios"`
+	DefaultResolution           string                       `json:"defaultResolution,omitempty"`
+	DefaultAspectRatio          string                       `json:"defaultAspectRatio,omitempty"`
+	MinDuration                 int                          `json:"minDuration"`
+	MaxDuration                 int                          `json:"maxDuration"`
+	DefaultDuration             int                          `json:"defaultDuration"`
+	MaxReferenceImages          int                          `json:"maxReferenceImages"`
+	MaxReferenceVideos          int                          `json:"maxReferenceVideos"`
+	MaxReferenceMedia           int                          `json:"maxReferenceMedia,omitempty"`
+	MinReferenceVideoDuration   int                          `json:"minReferenceVideoDuration,omitempty"`
+	MaxReferenceVideoDuration   int                          `json:"maxReferenceVideoDuration"`
+	ReferenceVideoTotalDuration *VideoReferenceDurationRange `json:"referenceVideoTotalDuration,omitempty"`
+	SupportsAudio               bool                         `json:"supportsAudio"`
+	DefaultGenerateAudio        bool                         `json:"defaultGenerateAudio,omitempty"`
+}
+
+type VideoReferenceDurationRange struct {
+	MinExclusive float64 `json:"minExclusive"`
+	MaxExclusive float64 `json:"maxExclusive"`
 }
 
 // A nonempty definition limits the options administrators can enable. Older

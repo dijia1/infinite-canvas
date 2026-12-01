@@ -1335,3 +1335,36 @@ test("APIMart rejects a clipped reference below two seconds before creating a vi
         }
     }
 });
+
+test("APIMart Mini checks exclusive bounds on combined reference duration before submission", async () => {
+    const model = {
+        ...flashVideoModel,
+        id: "apimart-mini",
+        type: "apimart-video-seedance-2-0-mini",
+        videoRequestSchema: {
+            ...flashVideoModel.videoRequestSchema!,
+            maxReferenceVideoDuration: 0,
+            referenceVideoTotalDuration: { minExclusive: 1.8, maxExclusive: 15.2 },
+        },
+    };
+    for (const [durations, accepted] of [[[], true], [[0.6, 1.2], false], [[0.61, 1.2], true], [[7.1, 8], true], [[7.1, 8.1], false]] as const) {
+        const source = node("mini-config", CanvasNodeType.Config, { generationMode: "video", videoProviderId: model.id });
+        const { controller, calls, nodesRef } = setup([source], [], {
+            effectiveConfig: { ...config, videoProviderId: model.id, vquality: "720p", videoSeconds: "5" },
+            getVideoModelStatus: () => ({ videoModels: [model] }),
+            hydrateGenerationContext: async () => ({
+                prompt: "视频",
+                referenceImages: [],
+                referenceVideos: durations.map((duration, i) => ({ mediaId: `video-${i}`, duration })),
+                textCount: 1,
+                imageCount: 0,
+            }),
+        });
+        await controller.generateNode(source.id, "video", "视频");
+        assert.equal(calls.video, accepted ? 1 : 0);
+        if (!accepted) {
+            assert.deepEqual(calls.errors, ["参考视频总时长须大于 1.8 秒且小于 15.2 秒"]);
+            assert.equal(nodesRef.current.length, 1);
+        }
+    }
+});

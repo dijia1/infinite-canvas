@@ -16,8 +16,19 @@ import (
 )
 
 const apimartVideoBaseURL = "https://api.apimart.ai/v1"
+const apimartSeedance20MiniModel = "seedance-2.0-mini"
 const apimartSeedance25Model = "seedance-2.5"
 const apimartMagi2Model = "magi-2"
+
+var apimartSeedance20MiniSchema = ai.VideoRequestSchema{
+	Resolutions:       []ai.ImageRequestFieldOption{{Value: "480p", Label: "480p"}, {Value: "720p", Label: "720p"}},
+	AspectRatios:      []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive"},
+	DefaultResolution: "480p", DefaultAspectRatio: "9:16",
+	MinDuration: 4, MaxDuration: 15, DefaultDuration: 5,
+	MaxReferenceImages: 9, MaxReferenceVideos: 3,
+	ReferenceVideoTotalDuration: &ai.VideoReferenceDurationRange{MinExclusive: 1.8, MaxExclusive: 15.2},
+	SupportsAudio:               true, DefaultGenerateAudio: true,
+}
 
 var apimartSeedance25Schema = ai.VideoRequestSchema{
 	Resolutions:       []ai.ImageRequestFieldOption{{Value: "480p", Label: "480p"}, {Value: "720p", Label: "720p"}},
@@ -45,6 +56,7 @@ type apimartVideoProvider struct {
 }
 
 func init() {
+	registerAPIMartVideo("apimart-video-seedance-2-0-mini", "Seedance 2.0 Mini（APIMart）", apimartSeedance20MiniModel, &apimartSeedance20MiniSchema)
 	registerAPIMartVideo("apimart-video-seedance-2-5", "Seedance 2.5（APIMart）", apimartSeedance25Model, &apimartSeedance25Schema)
 	registerAPIMartVideo("apimart-video-magi-2", "MAGI-2（APIMart）", apimartMagi2Model, &apimartMagi2Schema)
 }
@@ -74,7 +86,7 @@ func (p *apimartVideoProvider) CreateVideo(ctx context.Context, request ai.Video
 	schema := p.schema
 	duration, err := strconv.Atoi(request.Seconds)
 	if err != nil || duration < schema.MinDuration || duration > schema.MaxDuration {
-		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "视频时长必须为 4 至 30 秒整数"}
+		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: fmt.Sprintf("视频时长必须为 %d 至 %d 秒整数", schema.MinDuration, schema.MaxDuration)}
 	}
 	if request.Mode != "" || request.DraftTaskID != "" {
 		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "当前模型只支持普通视频生成"}
@@ -109,17 +121,17 @@ func (p *apimartVideoProvider) CreateVideo(ctx context.Context, request ai.Video
 		ReferenceType string   `json:"omni_reference_task_type,omitempty"`
 		OutputFormat  string   `json:"output_format,omitempty"`
 	}{
-		Model: p.model, Prompt: request.Prompt, Duration: duration,
+		Model: p.model, Prompt: request.Prompt, Duration: duration, Size: request.Size,
 		Resolution: request.Resolution, GenerateAudio: request.GenerateAudio, ImageURLs: request.ImageURLs,
 		VideoURLs: request.VideoURLs,
 	}
 	if p.model == apimartMagi2Model {
-		payload.AspectRatio = request.Size
-	} else {
-		payload.Size = request.Size
+		payload.Size, payload.AspectRatio = "", request.Size
+	}
+	if p.model == apimartSeedance25Model {
 		payload.OutputFormat = "mp4"
 	}
-	if len(request.ImageURLs)+len(request.VideoURLs) > 0 {
+	if p.model != apimartSeedance20MiniModel && len(request.ImageURLs)+len(request.VideoURLs) > 0 {
 		payload.ReferenceType = "reference"
 	}
 	body, _ := json.Marshal(payload)

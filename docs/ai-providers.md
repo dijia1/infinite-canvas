@@ -89,3 +89,12 @@ Flash 本地记录单价为 480p **0.40 元/秒**、720p **0.90 元/秒**，仍�
 - 画布按输出时长乘后台配置的单价记录人民币金额，APIMart 返回的实际美元费用单独保存。
 
 [APIMart MAGI-2 文档](https://docs.apimart.ai/cn/api-reference/videos/magi-2/generation)
+
+## APIMart Seedance 2.0 Mini 视频
+
+在系统设置添加 `apimart-video-seedance-2-0-mini`（Seedance 2.0 Mini（APIMart）），填写现有 APIMart API Key 和要开放的分辨率、人民币每秒记录单价及比例。上游模型固定为 `seedance-2.0-mini`，支持 480p 和 720p，默认 480p、9:16、5 秒和开启输出声音，输出时长为 4–15 秒整数。
+
+- 支持文生视频、参考图和参考视频混用。最多 9 张图和 3 段 MP4。使用参考视频时，累计时长须大于 1.8 秒且小于 15.2 秒，画布和工作流都在提交前检查。请求使用 OSS 签名链接，分别填入 `image_urls` 和 `video_urls`。
+- 画布金额按后台配置的单价乘输出时长记录，APIMart 返回的美元金额单独保存。有参考视频时，APIMart 按参考和输出总秒数乘参考视频费率扣费。
+
+[APIMart Seedance 2.0 文档](https://docs.apimart.ai/cn/api-reference/videos/seedance-2-0/generation)

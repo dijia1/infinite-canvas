@@ -10,7 +10,21 @@ import (
 	"time"
 
 	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss"
+	"github.com/basketikun/infinite-canvas/ai"
 )
+
+func validateVideoReferenceTotalDuration(schema *ai.VideoRequestSchema, total float64, hasReferences bool) error {
+	if !hasReferences || schema == nil || schema.ReferenceVideoTotalDuration == nil {
+		return nil
+	}
+	limits := schema.ReferenceVideoTotalDuration
+	// Treat sums that differ from a boundary only by floating-point rounding as equal.
+	const roundingTolerance = 1e-9
+	if total <= limits.MinExclusive+roundingTolerance || total >= limits.MaxExclusive-roundingTolerance {
+		return safeMessageError{message: fmt.Sprintf("参考视频总时长须大于 %g 秒且小于 %g 秒", limits.MinExclusive, limits.MaxExclusive)}
+	}
+	return nil
+}
 
 func putGeneratedVideo(ctx context.Context, store imageStore, key string, reader io.Reader, size int64) (imageObjectMetadata, error) {
 	if size == 0 || size > maxVideoBytes {

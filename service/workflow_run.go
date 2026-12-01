@@ -647,7 +647,7 @@ func workflowRunValidationError(err error, fallback string) error {
 
 func validateWorkflowVideoReferenceDuration(graph model.WorkflowGraph, targetNodeID string, schema *ai.VideoRequestSchema) error {
 	minDuration, maxDuration := schema.MinReferenceVideoDuration, schema.MaxReferenceVideoDuration
-	if minDuration == 0 && maxDuration == 0 {
+	if minDuration == 0 && maxDuration == 0 && schema.ReferenceVideoTotalDuration == nil {
 		return nil
 	}
 	nodes := map[string]model.WorkflowNode{}
@@ -655,6 +655,7 @@ func validateWorkflowVideoReferenceDuration(graph model.WorkflowGraph, targetNod
 		nodes[node.ID] = node
 	}
 	total := 0.0
+	hasReferences := false
 	for _, connection := range graph.Connections {
 		if connection.TargetNodeID != targetNodeID {
 			continue
@@ -679,6 +680,10 @@ func validateWorkflowVideoReferenceDuration(graph model.WorkflowGraph, targetNod
 		default:
 			continue
 		}
+		hasReferences = true
+		if schema.ReferenceVideoTotalDuration != nil && duration <= 0 {
+			return workflowValidationError{message: "参考视频缺少时长信息，请重新上传"}
+		}
 		if duration < float64(minDuration) {
 			return workflowValidationError{message: fmt.Sprintf("每段参考视频至少需要 %d 秒", minDuration)}
 		}
@@ -686,6 +691,9 @@ func validateWorkflowVideoReferenceDuration(graph model.WorkflowGraph, targetNod
 	}
 	if maxDuration > 0 && total > float64(maxDuration)+0.000001 {
 		return workflowValidationError{message: fmt.Sprintf("视频参考总时长不能超过 %d 秒", maxDuration)}
+	}
+	if err := validateVideoReferenceTotalDuration(schema, total, hasReferences); err != nil {
+		return workflowValidationError{message: err.Error()}
 	}
 	return nil
 }

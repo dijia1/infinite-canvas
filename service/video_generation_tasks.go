@@ -340,7 +340,7 @@ func resolveVideoTaskInputs(ctx context.Context, user PortalUser, request Create
 			}
 		}
 	}
-	return result, nil
+	return result, validateVideoReferenceTotalDuration(schema, duration, len(request.VideoMediaIDs) > 0)
 }
 
 func GetVideoGenerationTaskByClient(ctx context.Context, client string) (VideoTaskView, error) {
