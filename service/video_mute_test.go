@@ -1,16 +1,18 @@
 package service
 
 import (
+	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,12 +37,13 @@ func muteTestDocument(t *testing.T, metadata map[string]any) []byte {
 	return out
 }
 
-func TestCanvasVideoMuteRecoversLostCloudResponseAndRetainsBothVersions(t *testing.T) {
+func TestCanvasVideoMuteRecoversLostUploadResponseAndRetainsBothVersions(t *testing.T) {
+	original := makeMuteTestVideo(t)
 	ctx := context.Background()
 	owner := PortalUser{UID: "video-mute-owner"}
 	source := model.Media{
-		ID: "video-mute-source", OwnerUID: owner.UID, Source: model.MediaSourceUpload, ObjectKey: "source.mp4",
-		ObjectVersionID: "v1", ObjectETag: `"fixture-etag"`, ContentType: "video/mp4", Bytes: 1000,
+		ID: "video-mute-source", OwnerUID: owner.UID, Source: model.MediaSourceUpload, ObjectKey: owner.UID + ".mp4",
+		ObjectVersionID: "v1", ObjectETag: `"fixture-etag"`, ContentType: "video/mp4", Bytes: int64(len(original)),
 		Width: 320, Height: 180, Duration: 3, Title: "原视频",
 	}
 	const projectID = "video-mute-project"
@@ -51,56 +54,7 @@ func TestCanvasVideoMuteRecoversLostCloudResponseAndRetainsBothVersions(t *testi
 	}
 	saveTestCanvasProject(t, projectID, owner.UID, pending)
 
-	var submissions atomic.Int32
-	var hasOutput atomic.Bool
-	var sourceInput, targetOutput string
-	ossServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("ETag", source.ObjectETag)
-		w.Header().Set("x-oss-version-id", "v1")
-		switch {
-		case r.Method == http.MethodHead && (r.URL.Path == "/test/source.mp4" || r.URL.Path == sourceInput || (hasOutput.Load() && r.URL.Path == targetOutput)):
-			w.Header().Set("Content-Type", "video/mp4")
-			w.Header().Set("Content-Length", "900")
-		case r.Method == http.MethodGet && r.URL.Query().Get("x-oss-process") == "video/info":
-			if r.URL.Query().Get("versionId") != "v1" || r.Header.Get("If-Match") != source.ObjectETag {
-				t.Error("media probe must use the recorded version")
-			}
-			audio := "[]"
-			if r.URL.Path == "/test/source.mp4" {
-				audio = `[{"CodecName":"aac"},{"CodecName":"aac"}]`
-			}
-			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(w, `{"Duration":3,"VideoWidth":320,"VideoHeight":180,"VideoStreams":[{"CodecName":"h264"}],"AudioStreams":%s}`, audio)
-		case r.Method == http.MethodPut && r.URL.Path == sourceInput:
-			if r.Header.Get("x-oss-copy-source") != "/test/source.mp4?versionId=v1" ||
-				r.Header.Get("x-oss-copy-source-if-match") != source.ObjectETag || r.Header.Get("x-oss-object-acl") != "private" {
-				t.Errorf("copy must read the recorded version and write a private object")
-			}
-			fmt.Fprint(w, `<CopyObjectResult><ETag>"fixture-etag"</ETag><LastModified>2026-11-01T00:00:00.000Z</LastModified></CopyObjectResult>`)
-		case r.Method == http.MethodPost && r.URL.Path == sourceInput:
-			submissions.Add(1)
-			body, _ := io.ReadAll(io.LimitReader(r.Body, 65536))
-			want := "video/convert,f_mp4,vcodec_copy,an_1|sys/saveas,b_dGVzdA,o_" + base64.RawURLEncoding.EncodeToString([]byte(strings.TrimPrefix(targetOutput, "/test/")))
-			if !strings.Contains(string(body), want) {
-				t.Errorf("unexpected transform form %q", body)
-			}
-			hasOutput.Store(true)
-			// Simulate OSS completing the job while the caller loses its receipt.
-			w.WriteHeader(http.StatusBadGateway)
-		case r.Method == http.MethodGet && r.URL.Query().Has("versions"):
-			fmt.Fprint(w, `<ListVersionsResult><IsTruncated>false</IsTruncated></ListVersionsResult>`)
-		case r.Method == http.MethodDelete:
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	t.Cleanup(ossServer.Close)
-	previous := config.Cfg
-	t.Cleanup(func() { config.Cfg = previous })
-	config.Cfg.MediaStorage, config.Cfg.OSSRegion, config.Cfg.OSSBucket = "oss", "cn-test", "test"
-	config.Cfg.OSSInternalEndpoint, config.Cfg.OSSPublicEndpoint = ossServer.URL, ossServer.URL
-	config.Cfg.OSSAccessKeyID, config.Cfg.OSSAccessKeySecret, config.Cfg.OSSSignedURLTTL, config.Cfg.OSSIMMProject = "fixture", "fixture", "15m", "test-imm"
+	store := setupMuteTestStore(t, source.ObjectKey, original, true)
 
 	input := VideoMuteInput{NodeID: "video-node", MediaID: source.ID}
 	if _, err := StartCanvasVideoMute(ctx, owner, projectID, uuid.NewString(), input); err == nil {
@@ -121,24 +75,25 @@ func TestCanvasVideoMuteRecoversLostCloudResponseAndRetainsBothVersions(t *testi
 		if err != nil || !found || task.ID != requestID {
 			t.Fatalf("claim: %+v %t %v", task, found, err)
 		}
-		sourceInput, targetOutput = "/test/"+task.SourceKey, "/test/"+task.TargetKey
-		if err := processVideoMuteStep(ctx, task, func(model.VideoMuteTask) (string, error) {
-			t.Fatal("OSS did not return a cloud task ID")
-			return "", nil
-		}); err != nil {
+		if err := processVideoMuteTask(ctx, task); err != nil {
 			t.Fatal(err)
 		}
 	}
 	runStep()
 	view, err := GetCanvasVideoMute(ctx, owner, projectID, requestID)
-	if err != nil || view.Status != "uncertain" {
+	if err != nil || view.Status != "processing" {
 		t.Fatalf("lost reply: %+v %v", view, err)
 	}
 	runStep()
 	view, err = GetCanvasVideoMute(ctx, owner, projectID, requestID)
-	if err != nil || view.Status != "succeeded" || view.Result == nil || view.Result.MediaID == source.ID || view.Result.Duration != 3 || submissions.Load() != 1 {
-		t.Fatalf("result: %+v %v, submissions=%d", view, err, submissions.Load())
+	writes, output := store.result()
+	if err != nil || view.Status != "succeeded" || view.Result == nil || view.Result.MediaID == source.ID || view.Result.Duration != 3 || writes != 1 {
+		t.Fatalf("result: %+v %v, uploads=%d", view, err, writes)
 	}
+	if view.Result.Width != source.Width || view.Result.Height != source.Height {
+		t.Fatalf("unexpected video size: %+v", view.Result)
+	}
+	assertMutedTestVideo(t, original, output)
 	muted := view.Result.MediaID
 	for index, current := range []string{muted, source.ID, muted} {
 		document := muteTestDocument(t, map[string]any{"mediaId": current, "videoOriginalMediaId": source.ID, "videoMutedMediaId": muted})
@@ -183,5 +138,190 @@ func TestCanvasVideoMuteShareUsesOnlyActiveVersion(t *testing.T) {
 	doc = muteTestDocument(t, map[string]any{"mediaId": "audible", "videoMuteRequestId": uuid.NewString()})
 	if _, _, err := canvasShareDocument(doc); err == nil {
 		t.Fatal("cannot share while the video mute is pending")
+	}
+}
+
+type muteTestStore struct {
+	mu     sync.Mutex
+	writes int
+	output []byte
+}
+
+func (store *muteTestStore) result() (int, []byte) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	return store.writes, store.output
+}
+
+func setupMuteTestStore(t *testing.T, sourceKey string, original []byte, loseWriteResponse bool) *muteTestStore {
+	t.Helper()
+	store := &muteTestStore{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		const etag = `"fixture-etag"`
+		w.Header().Set("ETag", etag)
+		w.Header().Set("x-oss-version-id", "v1")
+		isSource := r.URL.Path == "/test/"+sourceKey
+		switch r.Method {
+		case http.MethodHead, http.MethodGet:
+			data := store.output
+			if isSource {
+				data = original
+			}
+			if len(data) == 0 {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			if r.Method == http.MethodGet && (r.URL.Query().Get("versionId") != "v1" || r.Header.Get("If-Match") != etag) {
+				t.Error("reads must use the bound version")
+				w.WriteHeader(http.StatusPreconditionFailed)
+				return
+			}
+			w.Header().Set("Content-Type", "video/mp4")
+			http.ServeContent(w, r, "video.mp4", time.Time{}, bytes.NewReader(data))
+		case http.MethodPut:
+			if isSource || r.Header.Get("x-oss-object-acl") != "private" {
+				t.Error("the result must be a separate private object")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			data, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			store.writes++
+			store.output = data
+			if loseWriteResponse {
+				w.WriteHeader(http.StatusBadGateway)
+			}
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	t.Cleanup(server.Close)
+	previous := config.Cfg
+	t.Cleanup(func() { config.Cfg = previous })
+	config.Cfg.MediaStorage, config.Cfg.OSSRegion, config.Cfg.OSSBucket = "oss", "cn-test", "test"
+	config.Cfg.OSSInternalEndpoint, config.Cfg.OSSPublicEndpoint = server.URL, server.URL
+	config.Cfg.OSSAccessKeyID, config.Cfg.OSSAccessKeySecret, config.Cfg.OSSSignedURLTTL = "fixture", "fixture", "15m"
+	return store
+}
+
+func makeMuteTestVideo(t *testing.T) []byte {
+	t.Helper()
+	for _, tool := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is provided by the production image", tool)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "source.mp4")
+	args := []string{
+		"-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25",
+		"-f", "lavfi", "-i", "sine=frequency=440", "-f", "lavfi", "-i", "sine=frequency=660",
+		"-t", "3", "-map", "0:v:0", "-map", "1:a:0", "-map", "2:a:0", "-c:v", "libx264", "-c:a", "aac", path,
+	}
+	if output, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
+		t.Fatalf("make two-track MP4: %v %s", err, output)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return content
+}
+
+func assertMutedTestVideo(t *testing.T, original, muted []byte) {
+	t.Helper()
+	writeVideo := func(name string, content []byte) string {
+		path := filepath.Join(t.TempDir(), name+".mp4")
+		if err := os.WriteFile(path, content, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	originalPath := writeVideo("source", original)
+	mutedPath := writeVideo("muted", muted)
+	audioTracks := func(path string) int {
+		output, err := exec.Command("ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", path).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(bytes.Fields(output))
+	}
+	videoHash := func(path string) string {
+		output, err := exec.Command("ffmpeg", "-nostdin", "-v", "error", "-i", path, "-map", "0:V:0", "-c:v", "copy", "-f", "streamhash", "-").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(output))
+	}
+	if audioTracks(originalPath) != 2 || audioTracks(mutedPath) != 0 || videoHash(originalPath) != videoHash(mutedPath) {
+		t.Fatal("muting must remove both audio tracks and preserve the encoded video")
+	}
+}
+
+func TestCanvasVideoMuteLeavesSilentOrInvalidSourcesUntouched(t *testing.T) {
+	original := makeMuteTestVideo(t)
+	dir := t.TempDir()
+	sourcePath, silentPath := filepath.Join(dir, "source.mp4"), filepath.Join(dir, "silent.mp4")
+	if err := os.WriteFile(sourcePath, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeVideoAudio(context.Background(), sourcePath, silentPath); err != nil {
+		t.Fatal(err)
+	}
+	silent, err := os.ReadFile(silentPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, check := range []struct {
+		name   string
+		video  []byte
+		status string
+	}{
+		{"silent", silent, "succeeded"},
+		{"invalid", []byte("invalid MP4"), "failed"},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			ctx := context.Background()
+			owner := PortalUser{UID: "video-mute-" + check.name}
+			source := model.Media{
+				ID: owner.UID + "-source", OwnerUID: owner.UID, Source: model.MediaSourceUpload, ObjectKey: owner.UID + ".mp4",
+				ObjectVersionID: "v1", ObjectETag: `"fixture-etag"`, ContentType: "video/mp4", Bytes: int64(len(check.video)),
+				Width: 320, Height: 180, Duration: 3, Title: "原视频",
+			}
+			store := setupMuteTestStore(t, source.ObjectKey, check.video, false)
+			if _, err := repository.SaveMedia(source); err != nil {
+				t.Fatal(err)
+			}
+			projectID := owner.UID + "-project"
+			requestID := uuid.NewString()
+			saveTestCanvasProject(t, projectID, owner.UID, muteTestDocument(t, map[string]any{"mediaId": source.ID, "videoMuteRequestId": requestID}))
+			if _, err := StartCanvasVideoMute(ctx, owner, projectID, requestID, VideoMuteInput{NodeID: "video-node", MediaID: source.ID}); err != nil {
+				t.Fatal(err)
+			}
+			task, found, err := repository.ClaimVideoMuteTask(ctx, time.Now().UTC())
+			if err != nil || !found || task.ID != requestID {
+				t.Fatalf("claim: %+v %t %v", task, found, err)
+			}
+			if err := processVideoMuteTask(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			view, err := GetCanvasVideoMute(ctx, owner, projectID, requestID)
+			writes, _ := store.result()
+			if err != nil || view.Status != check.status || writes != 0 {
+				t.Fatalf("unexpected result: %+v %v uploads=%d", view, err, writes)
+			}
+			if check.status == "succeeded" && (view.Result == nil || view.Result.MediaID != source.ID) {
+				t.Fatal("silent videos must reuse the original")
+			}
+			if check.status == "failed" && (view.Error == "" || view.Result != nil) {
+				t.Fatal("invalid videos must fail without publishing a result")
+			}
+		})
 	}
 }

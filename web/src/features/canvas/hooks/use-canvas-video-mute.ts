@@ -66,7 +66,6 @@ export function useCanvasVideoMute({ nodes, setNodes, projectId, sessionScope, i
     onError: (error: string) => void;
 }) {
     const [switching, setSwitching] = useState<ReadonlySet<string>>(new Set());
-    const [uncertain, setUncertain] = useState<ReadonlySet<string>>(new Set());
     const switches = useRef(new Set<string>());
     const pendingKey = JSON.stringify(nodes.flatMap((node) => {
         const { videoMuteRequestId, mediaId } = node.metadata ?? {};
@@ -96,12 +95,6 @@ export function useCanvasVideoMute({ nodes, setNodes, projectId, sessionScope, i
                     if (node.id !== nodeId || node.metadata?.mediaId !== mediaId || node.metadata.videoMuteRequestId !== requestId) return node;
                     return result ? applyCanvasVideoMuteResult(node, result) : { ...node, metadata: { ...node.metadata, videoMuteRequestId: undefined } };
                 }));
-                setUncertain((previous) => {
-                    if (!previous.has(requestId)) return previous;
-                    const next = new Set(previous);
-                    next.delete(requestId);
-                    return next;
-                });
                 if (error) onError(error);
             };
             const run = async () => {
@@ -127,8 +120,7 @@ export function useCanvasVideoMute({ nodes, setNodes, projectId, sessionScope, i
                         finish(undefined, task.error ?? "视频静音失败，请重试");
                         return;
                     }
-                    if (task.status === "uncertain") setUncertain((previous) => previous.has(requestId) ? previous : new Set(previous).add(requestId));
-                    schedule(run, task.status === "uncertain" ? 12_000 : 3500);
+                    schedule(run, 3500);
                 } catch (error) {
                     if (!current()) return;
                     if (error instanceof VideoMediaRequestError && error.message !== "操作失败") {
@@ -181,5 +173,5 @@ export function useCanvasVideoMute({ nodes, setNodes, projectId, sessionScope, i
     }, [getScope, isReady, onError, projectId, sessionScope, setNodes]);
 
     const isSwitching = useCallback((id: string) => switches.current.has(id), []);
-    return { toggle, switching, uncertain, isSwitching };
+    return { toggle, switching, isSwitching };
 }

@@ -5,19 +5,22 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss"
+	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss/retry"
 	"github.com/basketikun/infinite-canvas/config"
 	"github.com/basketikun/infinite-canvas/model"
 	"github.com/basketikun/infinite-canvas/repository"
 	"github.com/google/uuid"
 )
 
-const videoMutePollInterval = 5 * time.Second
+const videoMuteStorageRetries = 2
 
 type VideoMuteInput struct {
 	NodeID  string `json:"nodeId"`
@@ -53,9 +56,8 @@ func StartCanvasVideoMute(ctx context.Context, user PortalUser, projectID, reque
 		return VideoMuteView{}, err
 	}
 	if !found {
-		immProject := strings.TrimSpace(config.Cfg.OSSIMMProject)
-		if immProject == "" || config.Cfg.MediaStorage != "oss" {
-			return VideoMuteView{}, safeMessageError{message: "视频静音尚未配置，请联系管理员"}
+		if !strings.EqualFold(config.Cfg.MediaStorage, "oss") {
+			return VideoMuteView{}, safeMessageError{message: "视频静音需要 OSS 存储"}
 		}
 		// The saved marker authorizes this particular node and survives a lost response.
 		var document struct {
@@ -95,9 +97,8 @@ func StartCanvasVideoMute(ctx context.Context, user PortalUser, projectID, reque
 		now := time.Now().UTC()
 		task, err = repository.CreateVideoMuteTask(ctx, model.VideoMuteTask{
 			ID: requestID, OwnerUID: user.UID, ProjectID: project.ID, NodeID: input.NodeID, SourceMediaID: input.MediaID,
-			SourceKey:  privateImageObjectKey(user.UID, model.MediaSourceUpload, "mp4", now),
-			TargetKey:  privateImageObjectKey(user.UID, model.MediaSourceUpload, "mp4", now),
-			IMMProject: immProject, Status: "queued", NextPollAt: now, CreatedAt: now,
+			TargetKey: privateImageObjectKey(user.UID, model.MediaSourceUpload, "mp4", now),
+			Status:    "queued", NextPollAt: now, CreatedAt: now,
 		})
 		if err != nil {
 			return VideoMuteView{}, err
@@ -122,8 +123,12 @@ func GetCanvasVideoMute(ctx context.Context, user PortalUser, projectID, request
 
 func canvasVideoMuteView(task model.VideoMuteTask) (VideoMuteView, error) {
 	view := VideoMuteView{Status: task.Status, Error: task.Error}
-	if task.Status != "succeeded" {
+	switch task.Status {
+	case "queued", "failed":
 		return view, nil
+	case "succeeded":
+	default:
+		return VideoMuteView{Status: "processing"}, nil
 	}
 	item, found, err := repository.GetMedia(task.ResultMediaID)
 	if err != nil {
@@ -137,24 +142,15 @@ func canvasVideoMuteView(task model.VideoMuteTask) (VideoMuteView, error) {
 }
 
 func StartVideoMuteWorker(parent context.Context) (func(), error) {
-	if strings.TrimSpace(config.Cfg.OSSIMMProject) == "" || config.Cfg.MediaStorage != "oss" {
+	if !strings.EqualFold(config.Cfg.MediaStorage, "oss") {
 		return func() {}, nil
 	}
 	ctx, cancel := context.WithCancel(parent)
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		for ctx.Err() == nil && !workersStopping() {
-			task, found, err := repository.ClaimVideoMuteTask(ctx, time.Now().UTC())
-			if err == nil && found {
-				step, stop := context.WithTimeout(parent, 20*time.Second)
-				err = processVideoMuteStep(step, task, queryVideoMute)
-				stop()
-				if err == nil {
-					continue
-				}
-			}
-			if err != nil && ctx.Err() == nil {
-				log.Printf("video mute task step failed task_id=%s category=%s", task.ID, TaskErrorCategory(err))
+			if processNextVideoMuteTask(ctx) {
+				continue
 			}
 			if !waitForImageTask(ctx, time.Second) {
 				return
@@ -164,107 +160,143 @@ func StartVideoMuteWorker(parent context.Context) (func(), error) {
 	return func() { cancel(); wg.Wait() }, nil
 }
 
-func processVideoMuteStep(ctx context.Context, task model.VideoMuteTask, lookup func(model.VideoMuteTask) (string, error)) error {
-	update := func(status, message string, delay time.Duration, cloudID, resultID string, media *model.Media) error {
-		return repository.UpdateVideoMuteTask(ctx, task, map[string]any{
-			"status": status, "error": message, "next_poll_at": time.Now().UTC().Add(delay),
-			"cloud_task_id": cloudID, "result_media_id": resultID, "claim_id": "", "lease_until": nil,
-		}, media)
+func processNextVideoMuteTask(ctx context.Context) bool {
+	select {
+	case videoProcessingSlots <- struct{}{}:
+		defer func() { <-videoProcessingSlots }()
+	default:
+		return false
 	}
-	fail := func(message string) error { return update("failed", message, 0, task.CloudTaskID, "", nil) }
-	retryLookup := func() error {
-		if time.Since(task.CreatedAt) >= 23*time.Hour {
-			return fail("静音结果等待超时，请重试")
+	task, found, err := repository.ClaimVideoMuteTask(ctx, time.Now().UTC())
+	if err == nil && found {
+		step, stop := context.WithTimeout(ctx, 45*time.Second)
+		defer stop()
+		err = processVideoMuteTask(step, task)
+	}
+	if err != nil && ctx.Err() == nil {
+		log.Printf("video mute task failed task_id=%s category=%s", task.ID, TaskErrorCategory(err))
+	}
+	return found && err == nil
+}
+
+func processVideoMuteTask(ctx context.Context, task model.VideoMuteTask) error {
+	update := func(changes map[string]any, media *model.Media) error {
+		save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		changes["claim_id"], changes["lease_until"] = "", nil
+		return repository.UpdateVideoMuteTask(save, task, changes, media)
+	}
+	fail := func(message string) error {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return ctx.Err()
 		}
-		if task.CloudTaskID == "" || time.Since(task.CreatedAt) >= 30*time.Minute {
-			return update("uncertain", "静音结果待确认，系统会继续检查原任务", time.Minute, task.CloudTaskID, "", nil)
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			message = "视频静音处理超时，请重试"
 		}
-		return update("processing", "", videoMutePollInterval, task.CloudTaskID, "", nil)
+		return update(map[string]any{"status": "failed", "error": message}, nil)
+	}
+	storageFailure := func(stage, message string, err error) error {
+		log.Printf("video mute storage failed task_id=%s stage=%s category=%s", task.ID, stage, TaskErrorCategory(err))
+		if task.StorageRetries >= videoMuteStorageRetries || errors.Is(ctx.Err(), context.Canceled) {
+			return fail(message)
+		}
+		return update(map[string]any{
+			"status": "processing", "error": "", "storage_retries": task.StorageRetries + 1,
+			"next_poll_at": time.Now().UTC().Add(3 * time.Second),
+		}, nil)
+	}
+
+	source, found, err := repository.GetMedia(task.SourceMediaID)
+	if err != nil {
+		return err
+	}
+	if !found || source.OwnerUID != task.OwnerUID || source.CleanupStatus != model.MediaCleanupActive {
+		return fail("原视频已不可用")
 	}
 	storage, err := newImageStore()
 	if err != nil {
-		return err
+		return storageFailure("init", "无法访问视频存储，请联系管理员", err)
 	}
 	store := storage.(*ossImageStore) // The worker starts only with OSS storage.
-	if task.Status == "queued" {
-		source, found, err := repository.GetMedia(task.SourceMediaID)
-		if err != nil {
-			return err
+	dir, err := os.MkdirTemp("", "canvas-video-mute-")
+	if err != nil {
+		log.Printf("video mute workspace failed task_id=%s category=%s", task.ID, TaskErrorCategory(err))
+		return fail("无法创建静音文件，请重试")
+	}
+	defer os.RemoveAll(dir)
+
+	mutedPath := filepath.Join(dir, "muted.mp4")
+	// A previous worker may have uploaded the object before saving the result.
+	output, err := store.Head(ctx, task.TargetKey)
+	switch {
+	case err == nil:
+		if !validMutedVideoObject(output) {
+			return fail("静音文件大小或版本无效")
 		}
-		if !found || source.OwnerUID != task.OwnerUID || source.CleanupStatus != model.MediaCleanupActive {
-			return fail("原视频已不可用")
+		target := model.Media{ObjectKey: task.TargetKey, ObjectVersionID: output.VersionID, ObjectETag: output.ETag}
+		if err := downloadVideoSource(ctx, store, target, mutedPath); err != nil {
+			return storageFailure("read_result", "无法读取静音文件，请重试", err)
 		}
+	case isMissingImageObjectError(err):
 		source, err = bindMediaVersion(ctx, store, source)
 		if err != nil {
-			log.Printf("video mute source failed task_id=%s category=%s", task.ID, TaskErrorCategory(err))
+			log.Printf("video mute source version failed task_id=%s category=%s", task.ID, TaskErrorCategory(err))
 			return fail("无法读取原视频")
 		}
-		probe, err := store.probeMuteVideo(ctx, source.ObjectKey, source.ObjectVersionID, source.ObjectETag)
+		sourcePath := filepath.Join(dir, "source.mp4")
+		if err := downloadVideoSource(ctx, store, source, sourcePath); err != nil {
+			log.Printf("video mute source download failed task_id=%s category=%s", task.ID, TaskErrorCategory(err))
+			return fail("无法读取原视频")
+		}
+		hasAudio, err := videoFileHasAudio(ctx, sourcePath)
 		if err != nil {
-			log.Printf("video mute probe failed task_id=%s category=%s", task.ID, TaskErrorCategory(err))
-			return fail("无法读取原视频音轨，请检查视频或联系管理员")
+			return fail("无法读取原视频音轨，请检查视频")
 		}
-		if len(probe.AudioStreams) == 0 {
-			return update("succeeded", "", 0, "", source.ID, nil)
-		}
-		if _, err := store.CopyVersion(ctx, source.ObjectKey, source.ObjectVersionID, source.ObjectETag, task.SourceKey); err != nil {
-			log.Printf("video mute source copy failed task_id=%s category=%s", task.ID, TaskErrorCategory(err))
-			return fail("准备原视频失败，请重试")
-		}
-		if err := repository.UpdateVideoMuteTask(ctx, task, map[string]any{"status": "submitting"}, nil); err != nil {
-			return err
-		}
-		cloudID, err := store.submitVideoMute(ctx, task)
-		if err != nil {
-			log.Printf("video mute submit failed task_id=%s category=%s", task.ID, TaskErrorCategory(err))
-			var rejected *oss.ServiceError
-			if errors.As(err, &rejected) && rejected.StatusCode >= 400 && rejected.StatusCode < 500 && rejected.StatusCode != http.StatusRequestTimeout {
-				return fail("阿里云拒绝静音请求，请检查素材或联系管理员")
+		if !hasAudio {
+			if _, err := probeTrimVideo(ctx, sourcePath); err != nil {
+				return fail("无法读取原视频画面，请检查视频")
 			}
-			return retryLookup()
+			return update(map[string]any{"status": "succeeded", "error": "", "result_media_id": source.ID}, nil)
 		}
-		return update("processing", "", videoMutePollInterval, cloudID, "", nil)
+		if err := removeVideoAudio(ctx, sourcePath, mutedPath); err != nil {
+			log.Printf("video mute ffmpeg failed task_id=%s category=%s", task.ID, TaskErrorCategory(err))
+			return fail("视频静音失败，请检查视频后重试")
+		}
+	default:
+		return storageFailure("check_result", "无法确认静音文件，请重试", err)
 	}
-	if task.CloudTaskID != "" {
-		state, err := lookup(task)
+
+	probe, err := probeTrimVideo(ctx, mutedPath)
+	if err != nil {
+		return fail("静音文件无法播放")
+	}
+	hasAudio, err := videoFileHasAudio(ctx, mutedPath)
+	if err != nil || hasAudio {
+		return fail("无法确认静音文件已移除音轨")
+	}
+	if output.VersionID == "" {
+		file, err := os.Open(mutedPath)
 		if err != nil {
-			log.Printf("video mute lookup failed task_id=%s category=%s", task.ID, TaskErrorCategory(err))
-			return retryLookup()
+			return fail("无法读取静音文件")
 		}
-		switch state {
-		case "Failed":
-			return fail("阿里云处理视频失败，请重试")
-		case "Succeeded":
-		default:
-			return retryLookup()
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil || info.Size() <= 0 || info.Size() > maxVideoBytes {
+			return fail("静音文件为空或超过 100 MB")
+		}
+		// Retrying after checking the reserved key avoids duplicate writes on a lost receipt.
+		output, err = store.putVideoFile(ctx, task.TargetKey, file, info.Size(), func(opts *oss.Options) {
+			opts.Retryer = retry.NopRetryer{}
+			opts.RetryMaxAttempts = oss.Ptr(1)
+		})
+		if err != nil {
+			return storageFailure("upload", "保存静音文件失败，请重试", err)
+		}
+		if !validMutedVideoObject(output) || output.Bytes != info.Size() {
+			return fail("静音文件大小或版本无效")
 		}
 	}
-	output, err := store.Head(ctx, task.TargetKey)
-	if err != nil {
-		if !isMissingImageObjectError(err) {
-			log.Printf("video mute output lookup failed task_id=%s category=%s", task.ID, TaskErrorCategory(err))
-		}
-		return retryLookup()
-	}
-	if output.Bytes <= 0 || output.Bytes > maxVideoBytes || output.VersionID == "" || output.ETag == "" {
-		return fail("静音文件大小或版本无效")
-	}
-	probe, err := store.probeMuteVideo(ctx, task.TargetKey, output.VersionID, output.ETag)
-	if err != nil {
-		if errors.Is(err, errMuteVideoInvalid) {
-			return fail("静音文件无法播放")
-		}
-		log.Printf("video mute result probe failed task_id=%s category=%s", task.ID, TaskErrorCategory(err))
-		return retryLookup()
-	}
-	if len(probe.AudioStreams) != 0 {
-		return fail("结果仍有音轨，已保留原视频")
-	}
-	source, _, err := repository.GetMedia(task.SourceMediaID)
-	if err != nil {
-		return err
-	}
-	title := strings.TrimSuffix(source.Title, ".mp4")
+	title := strings.TrimSpace(strings.TrimSuffix(source.Title, ".mp4"))
 	if title == "" {
 		title = "视频"
 	}
@@ -273,12 +305,27 @@ func processVideoMuteStep(ctx context.Context, task model.VideoMuteTask, lookup 
 	item := model.Media{
 		ID: newID("media"), OwnerUID: task.OwnerUID, Source: model.MediaSourceUpload,
 		ObjectKey: task.TargetKey, ObjectVersionID: output.VersionID, ObjectETag: output.ETag,
-		ContentType: "video/mp4", Bytes: output.Bytes, Width: probe.VideoWidth, Height: probe.VideoHeight, Duration: probe.Duration,
+		ContentType: "video/mp4", Bytes: output.Bytes, Width: probe.Width, Height: probe.Height, Duration: probe.Duration,
 		Filename: title + ".mp4", Title: title, CreatedAt: now(), ExpiresAt: &expiresAt,
 	}
-	if err := update("succeeded", "", 0, task.CloudTaskID, item.ID, &item); err != nil {
-		return err
-	}
-	cleanupReservedMediaObject(ctx, store, task.SourceKey)
-	return nil
+	return update(map[string]any{"status": "succeeded", "error": "", "result_media_id": item.ID}, &item)
+}
+
+func validMutedVideoObject(metadata imageObjectMetadata) bool {
+	return metadata.Bytes > 0 && metadata.Bytes <= maxVideoBytes && metadata.VersionID != "" && metadata.ETag != ""
+}
+
+func videoFileHasAudio(ctx context.Context, path string) (bool, error) {
+	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov",
+		"-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", path)
+	cmd.Env = []string{}
+	output, err := cmd.Output()
+	return strings.TrimSpace(string(output)) != "", err
+}
+
+func removeVideoAudio(ctx context.Context, original, muted string) error {
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
+		"-format_whitelist", "mov", "-i", original, "-map", "0:V:0", "-c:v", "copy", "-an", "-movflags", "+faststart", muted)
+	cmd.Env = []string{}
+	return cmd.Run()
 }

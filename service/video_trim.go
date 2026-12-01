@@ -24,8 +24,8 @@ type VideoTrimInput struct {
 	EndMS   int64 `json:"endMs"`
 }
 
-// Limit concurrent transcodes so they cannot starve the API or generation workers.
-var videoTrimSlots = make(chan struct{}, 2)
+// Limit concurrent video processing so it cannot starve the API or generation workers.
+var videoProcessingSlots = make(chan struct{}, 2)
 
 func TrimVideo(ctx context.Context, user PortalUser, id string, input VideoTrimInput) (MediaAccess, error) {
 	if input.StartMS < 0 || input.EndMS <= input.StartMS {
@@ -60,8 +60,8 @@ func TrimVideo(ctx context.Context, user PortalUser, id string, input VideoTrimI
 		return MediaAccess{}, safeMessageError{message: "视频截取需要 OSS 存储"}
 	}
 	select {
-	case videoTrimSlots <- struct{}{}:
-		defer func() { <-videoTrimSlots }()
+	case videoProcessingSlots <- struct{}{}:
+		defer func() { <-videoProcessingSlots }()
 	default:
 		return MediaAccess{}, safeMessageError{message: "视频截取繁忙，请稍后重试"}
 	}
@@ -79,7 +79,7 @@ func TrimVideo(ctx context.Context, user PortalUser, id string, input VideoTrimI
 	defer os.RemoveAll(dir)
 
 	original := filepath.Join(dir, "source")
-	if err := downloadTrimSource(ctx, store, source, original); err != nil {
+	if err := downloadVideoSource(ctx, store, source, original); err != nil {
 		return MediaAccess{}, videoTrimFailure(ctx, id, "download", err, "无法读取原视频")
 	}
 	probe, err := probeTrimVideo(ctx, original)
@@ -146,7 +146,7 @@ func TrimVideo(ctx context.Context, user PortalUser, id string, input VideoTrimI
 	return access, nil
 }
 
-func downloadTrimSource(ctx context.Context, store *ossImageStore, source model.Media, path string) error {
+func downloadVideoSource(ctx context.Context, store *ossImageStore, source model.Media, path string) error {
 	object, err := store.internal.GetObject(ctx, &oss.GetObjectRequest{
 		Bucket: oss.Ptr(store.bucket), Key: oss.Ptr(source.ObjectKey),
 		VersionId: oss.Ptr(source.ObjectVersionID), IfMatch: oss.Ptr(source.ObjectETag),

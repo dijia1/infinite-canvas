@@ -7,7 +7,7 @@ export type VideoMediaAccess = { videoGeneration?: VideoGenerationSource; mediaI
 export type VideoUploadMetadata = Pick<VideoMediaAccess, "duration" | "width" | "height">;
 export type VideoTrimRange = { startMs: number; endMs: number };
 export type CanvasVideoMuteTask = {
-    status: "queued" | "submitting" | "processing" | "uncertain" | "succeeded" | "failed";
+    status: "queued" | "processing" | "succeeded" | "failed";
     error?: string;
     result?: Pick<VideoMediaAccess, "mediaId" | "bytes" | "width" | "height" | "duration">;
 };

@@ -13,7 +13,6 @@ type CanvasNodeHoverToolbarProps = {
     imageError?: string;
     downloadBusy?: boolean;
     videoMuteBusy?: boolean;
-    videoMuteUncertain?: boolean;
     onKeep: (nodeId: string) => void;
     onLeave: () => void;
     onEditText: (node: CanvasNodeData) => void;
@@ -38,7 +37,6 @@ export function CanvasNodeHoverToolbar({
     imageError,
     downloadBusy = false,
     videoMuteBusy = false,
-    videoMuteUncertain = false,
     onKeep,
     onLeave,
     onEditText,
@@ -68,7 +66,7 @@ export function CanvasNodeHoverToolbar({
     const videoSilent = node.metadata?.videoHasAudio === false || (Boolean(node.metadata?.videoMutedMediaId) && node.metadata?.mediaId === node.metadata?.videoMutedMediaId);
     const canRestoreSound = videoSilent && Boolean(node.metadata?.videoOriginalMediaId);
     const videoSoundLabel = pendingVideoMute
-        ? (videoMuteUncertain ? "静音待确认" : videoMuteBusy ? "切换中" : "静音中")
+        ? (videoMuteBusy ? "切换中" : "静音中")
         : videoSilent ? (canRestoreSound ? "恢复声音" : "已静音") : "静音";
     const isText = node.type === CanvasNodeType.Text;
     const retryingLocalUpload = node.metadata?.localUploadState === "failed";

@@ -64,9 +64,9 @@ func putGeneratedVideo(ctx context.Context, store imageStore, key string, reader
 	return target.putVideoFile(ctx, key, upload, length)
 }
 
-func (store *ossImageStore) putVideoFile(ctx context.Context, key string, file *os.File, length int64) (imageObjectMetadata, error) {
+func (store *ossImageStore) putVideoFile(ctx context.Context, key string, file *os.File, length int64, options ...func(*oss.Options)) (imageObjectMetadata, error) {
 	request := &oss.PutObjectRequest{Bucket: oss.Ptr(store.bucket), Key: oss.Ptr(key), Body: io.NewSectionReader(file, 0, length), ContentLength: oss.Ptr(length), ContentType: oss.Ptr("video/mp4"), Acl: oss.ObjectACLPrivate}
-	result, err := store.internal.PutObject(ctx, request)
+	result, err := store.internal.PutObject(ctx, request, options...)
 	if err != nil {
 		return imageObjectMetadata{}, err
 	}

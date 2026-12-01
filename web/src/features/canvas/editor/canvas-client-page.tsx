@@ -2442,7 +2442,6 @@ function InfiniteCanvasPage() {
                             if (!localVideoUploadController.isPending(node.id)) void videoMute.toggle(node);
                         }}
                         videoMuteBusy={Boolean(toolbarNode && videoMute.switching.has(toolbarNode.id))}
-                        videoMuteUncertain={Boolean(toolbarNode?.metadata?.videoMuteRequestId && videoMute.uncertain.has(toolbarNode.metadata.videoMuteRequestId))}
                         onViewImage={(node) => setPreviewNodeId(node.id)}
                         onMask={(node) => setMaskNodeId(node.id)}
                         onRetry={handleCanvasNodeRetry}

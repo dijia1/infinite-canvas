@@ -21,7 +21,6 @@ type Config struct {
 	MediaStorage                   string  `env:"MEDIA_STORAGE" envDefault:"local"`
 	MediaLocalDir                  string  `env:"MEDIA_LOCAL_DIR" envDefault:"data/media"`
 	OSSRegion                      string  `env:"OSS_REGION"`
-	OSSIMMProject                  string  `env:"OSS_IMM_PROJECT"`
 	OSSBucket                      string  `env:"OSS_BUCKET"`
 	OSSInternalEndpoint            string  `env:"OSS_INTERNAL_ENDPOINT"`
 	OSSPublicEndpoint              string  `env:"OSS_PUBLIC_ENDPOINT"`

@@ -37,14 +37,10 @@ func CreateVideoMuteTask(ctx context.Context, task model.VideoMuteTask) (model.V
 		if created.RowsAffected == 0 {
 			return tx.Take(&task, "id = ? AND owner_uid = ? AND project_id = ?", task.ID, task.OwnerUID, task.ProjectID).Error
 		}
-		intents := make([]model.MediaUploadIntent, 0, 2)
-		for _, key := range []string{task.SourceKey, task.TargetKey} {
-			intents = append(intents, model.MediaUploadIntent{
-				ID: uuid.NewString(), OwnerUID: task.OwnerUID, ObjectKey: key, Intent: InternalMediaUploadIntent,
-				CreatedAt: task.CreatedAt.Format(time.RFC3339Nano), ExpiresAt: task.CreatedAt.Add(24 * time.Hour).Format(time.RFC3339Nano),
-			})
-		}
-		return tx.Create(&intents).Error
+		return tx.Create(&model.MediaUploadIntent{
+			ID: uuid.NewString(), OwnerUID: task.OwnerUID, ObjectKey: task.TargetKey, Intent: InternalMediaUploadIntent,
+			CreatedAt: task.CreatedAt.Format(time.RFC3339Nano), ExpiresAt: task.CreatedAt.Add(24 * time.Hour).Format(time.RFC3339Nano),
+		}).Error
 	})
 	return task, err
 }
@@ -56,6 +52,7 @@ func ClaimVideoMuteTask(ctx context.Context, now time.Time) (model.VideoMuteTask
 	}
 	var task model.VideoMuteTask
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Nonterminal jobs from the previous implementation can be resumed using the reserved output key.
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
 			Where("status IN ? AND next_poll_at <= ? AND (lease_until IS NULL OR lease_until <= ?)", []string{"queued", "submitting", "processing", "uncertain"}, now, now).
 			Order("next_poll_at").Take(&task).Error
@@ -63,8 +60,8 @@ func ClaimVideoMuteTask(ctx context.Context, now time.Time) (model.VideoMuteTask
 			return err
 		}
 		lease := now.Add(time.Minute)
-		task.ClaimID, task.LeaseUntil = uuid.NewString(), &lease
-		return tx.Model(&task).Updates(map[string]any{"claim_id": task.ClaimID, "lease_until": lease}).Error
+		task.ClaimID, task.LeaseUntil, task.Status = uuid.NewString(), &lease, "processing"
+		return tx.Model(&task).Updates(map[string]any{"claim_id": task.ClaimID, "lease_until": lease, "status": task.Status}).Error
 	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return task, false, nil

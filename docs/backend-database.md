@@ -14,6 +14,7 @@
 | `media_upload_intents` | 浏览器直传媒体存储前的短期上传意图，以及确认后的媒体引用。 |
 | `image_generation_tasks` | 异步图片生成任务、供应商请求快照、状态、进度、结果媒体和计费记录。 |
 | `video_generation_tasks` | 异步视频任务、原供应商任务、等待截止时间、失败次数和结果媒体。 |
+| `video_mute_tasks` | 画布静音任务、原素材、预留的输出对象、处理租约、存储重试次数和结果素材。 |
 | `private_folders` | 按用户隔离的私人素材文件夹。 |
 | `public_folders` | 全体用户可读取的公共素材文件夹。 |
 | `public_images` | 对公共素材的媒体引用、目录、标题和上传者。 |
