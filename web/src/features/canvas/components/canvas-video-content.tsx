@@ -5,6 +5,7 @@ import { useCanvasStore } from "../stores/use-canvas-store";
 import { CanvasVideoControls, type CanvasVideoElement } from "./canvas-video-controls";
 
 import type { VideoGenerationSource } from "@/services/api/video";
+import { useConfigStore } from "@/stores/use-config-store";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 
 type FinalVideoAction = (nodeId: string, source: VideoGenerationSource, mediaId: string) => void | Promise<void>;
@@ -65,14 +66,21 @@ function VideoFinalActionButton({ nodeId, mediaId, source, onGenerate, label = "
         mounted.current = true;
         return () => { mounted.current = false; };
     }, []);
+    const schema = useConfigStore((state) => state.status?.videoModels?.find(model => model.id === source.providerId)?.videoRequestSchema);
+    let blocked = "";
+    if (source.expiresAt && Date.parse(source.expiresAt) <= Date.now()) {
+        blocked = "APIMart 样片已过期，请重新生成 480p 样片";
+    } else if (schema?.finalOnlyResolution && !schema.resolutions.some(option => option.value === schema.finalOnlyResolution)) {
+        blocked = "请先为 APIMart 配置 1080p 单价";
+    }
     return <>
         <button
             type="button"
-            disabled={busy}
+            disabled={busy || Boolean(blocked)}
             className="cursor-pointer whitespace-nowrap rounded border border-white/25 px-2 py-1 disabled:opacity-50"
             style={theme ? { background: theme.node.fill, borderColor: theme.node.stroke, color: theme.node.text } : undefined}
             onClick={async () => {
-                if (pending.current) return;
+                if (pending.current || blocked) return;
                 pending.current = true;
                 setBusy(true);
                 setError("");
@@ -86,7 +94,7 @@ function VideoFinalActionButton({ nodeId, mediaId, source, onGenerate, label = "
                 }
             }}
         >{busy ? "处理中…" : label}</button>
-        {error ? <span role="alert" className={`order-last w-full break-words ${theme ? "text-red-500" : "text-red-300"}`}>{error}</span> : null}
+        {(error || blocked) ? <span role="alert" className={`order-last w-full break-words ${theme ? "text-red-500" : "text-red-300"}`}>{error || blocked}</span> : null}
     </>;
 }
 

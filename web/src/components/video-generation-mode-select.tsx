@@ -2,6 +2,7 @@
 
 import { Segmented } from "antd";
 import type { AiConfig } from "@/lib/ai-config";
+import { videoResolutionOptions } from "@/lib/video-config";
 import { useConfigStore } from "@/stores/use-config-store";
 
 export function VideoGenerationModeSelect({ config, readOnly, onChange }: { config: AiConfig; readOnly?: boolean; onChange: (mode: "draft" | undefined) => void }) {
@@ -18,7 +19,7 @@ export function VideoGenerationModeSelect({ config, readOnly, onChange }: { conf
                 value={config.videoMode || "normal"}
                 options={[
                     { value: "normal", label: "普通生成" },
-                    { value: "draft", label: "生成样片" },
+                    { value: "draft", label: "生成样片", disabled: !videoResolutionOptions(schema, "draft").length },
                 ]}
                 onChange={(v) => onChange(v === "draft" ? "draft" : undefined)}
             />

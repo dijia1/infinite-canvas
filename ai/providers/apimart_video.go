@@ -31,12 +31,12 @@ var apimartSeedance20MiniSchema = ai.VideoRequestSchema{
 }
 
 var apimartSeedance25Schema = ai.VideoRequestSchema{
-	Resolutions:       []ai.ImageRequestFieldOption{{Value: "480p", Label: "480p"}, {Value: "720p", Label: "720p"}},
+	Resolutions:       []ai.ImageRequestFieldOption{{Value: "480p", Label: "480p"}, {Value: "720p", Label: "720p"}, {Value: "1080p", Label: "1080p"}},
 	AspectRatios:      []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive"},
 	DefaultResolution: "720p", DefaultAspectRatio: "16:9",
 	MinDuration: 4, MaxDuration: 30, DefaultDuration: 5,
 	MaxReferenceImages: 30, MaxReferenceVideos: 10, MinReferenceVideoDuration: 2, MaxReferenceVideoDuration: 30,
-	SupportsAudio: true, DefaultGenerateAudio: true,
+	SupportsAudio: true, DefaultGenerateAudio: true, SupportsDraft: true, FinalOnlyResolution: "1080p",
 }
 
 var apimartMagi2Schema = ai.VideoRequestSchema{
@@ -84,12 +84,37 @@ func registerAPIMartVideo(id, name, model string, schema *ai.VideoRequestSchema)
 
 func (p *apimartVideoProvider) CreateVideo(ctx context.Context, request ai.VideoRequest) (ai.VideoTask, error) {
 	schema := p.schema
+	if request.Mode != "" && !schema.SupportsDraft {
+		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "当前模型只支持普通视频生成"}
+	}
+	switch request.Mode {
+	case "final":
+		if request.Resolution != "1080p" || !videoRequestID.MatchString(request.DraftTaskID) {
+			return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "正式片需要有效的 APIMart 样片任务和 1080p 分辨率"}
+		}
+		// APIMart inherits generation parameters from the draft. Including any
+		// of those fields in the final request causes a synchronous rejection.
+		body, _ := json.Marshal(map[string]string{
+			"model": p.model, "draft_task_id": request.DraftTaskID, "resolution": "1080p", "output_format": "mp4",
+		})
+		return p.submitVideo(ctx, body, "")
+	case "draft":
+		if request.Resolution != "480p" {
+			return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "样片必须使用 480p"}
+		}
+	case "":
+		if schema.IsFinalOnlyResolution(request.Resolution) {
+			return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "1080p 仅用于从样片生成正式片"}
+		}
+	default:
+		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "视频生成模式无效"}
+	}
+	if request.DraftTaskID != "" {
+		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "只有正式片可以引用样片任务"}
+	}
 	duration, err := strconv.Atoi(request.Seconds)
 	if err != nil || duration < schema.MinDuration || duration > schema.MaxDuration {
 		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: fmt.Sprintf("视频时长必须为 %d 至 %d 秒整数", schema.MinDuration, schema.MaxDuration)}
-	}
-	if request.Mode != "" || request.DraftTaskID != "" {
-		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "当前模型只支持普通视频生成"}
 	}
 	if !schema.AllowsAspectRatio(request.Size) || !schema.AllowsResolution(request.Resolution) || strings.TrimSpace(request.Prompt) == "" {
 		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "请填写视频提示词并选择当前模型支持的比例和分辨率"}
@@ -120,10 +145,11 @@ func (p *apimartVideoProvider) CreateVideo(ctx context.Context, request ai.Video
 		VideoURLs     []string `json:"video_urls,omitempty"`
 		ReferenceType string   `json:"omni_reference_task_type,omitempty"`
 		OutputFormat  string   `json:"output_format,omitempty"`
+		Draft         bool     `json:"draft,omitempty"`
 	}{
 		Model: p.model, Prompt: request.Prompt, Duration: duration, Size: request.Size,
 		Resolution: request.Resolution, GenerateAudio: request.GenerateAudio, ImageURLs: request.ImageURLs,
-		VideoURLs: request.VideoURLs,
+		VideoURLs: request.VideoURLs, Draft: request.Mode == "draft",
 	}
 	if p.model == apimartMagi2Model {
 		payload.Size, payload.AspectRatio = "", request.Size
@@ -135,7 +161,11 @@ func (p *apimartVideoProvider) CreateVideo(ctx context.Context, request ai.Video
 		payload.ReferenceType = "reference"
 	}
 	body, _ := json.Marshal(payload)
-	wire, response, err := p.request(ctx, http.MethodPost, "/videos/generations", body, request.Prompt)
+	return p.submitVideo(ctx, body, request.Prompt)
+}
+
+func (p *apimartVideoProvider) submitVideo(ctx context.Context, body []byte, prompt string) (ai.VideoTask, error) {
+	wire, response, err := p.request(ctx, http.MethodPost, "/videos/generations", body, prompt)
 	if err != nil {
 		return ai.VideoTask{}, err
 	}

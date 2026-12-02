@@ -128,8 +128,9 @@ func CreateVideoGenerationTask(ctx context.Context, request CreateVideoTaskReque
 		}
 		return videoGenerationTaskView(ctx, user, previous)
 	}
+	var sourceDraft model.VideoGenerationTask
 	if request.Mode == "final" {
-		request, _, err = resolveDraftVideoRequest(user, request)
+		request, sourceDraft, err = resolveDraftVideoRequest(user, request)
 		if err != nil {
 			return VideoTaskView{}, err
 		}
@@ -144,6 +145,9 @@ func CreateVideoGenerationTask(ctx context.Context, request CreateVideoTaskReque
 	provider, found := findProvider(settings.AI, request.ProviderID)
 	if !found || !providerAvailable(settings.AI, request.ProviderID, ai.CapabilityVideoGenerate) {
 		return VideoTaskView{}, safeMessageError{message: "视频模型不可用"}
+	}
+	if request.Mode == "final" && provider.Type != sourceDraft.ProviderType {
+		return VideoTaskView{}, safeMessageError{message: "原供应商类型已更改，请重新生成样片"}
 	}
 	request.ProviderID = provider.ID
 	providerType, found := ai.Type(provider.Type)
@@ -190,11 +194,18 @@ func validateVideoRequestCapabilities(request CreateVideoTaskRequest, provider m
 	if request.Mode != "" && !schema.SupportsDraft {
 		return safeMessageError{message: "当前模型不支持样片或正式片"}
 	}
+	if request.Mode == "" && schema.IsFinalOnlyResolution(request.Resolution) {
+		return safeMessageError{message: "1080p 仅用于从样片生成正式片"}
+	}
 	if request.Mode == "draft" && request.Resolution != "480p" {
 		return safeMessageError{message: "样片必须使用 480p"}
 	}
 	if request.Mode == "final" && request.Resolution != "1080p" {
 		return safeMessageError{message: "正式片必须使用 1080p"}
+	}
+	if request.Mode == "final" && schema.IsFinalOnlyResolution(request.Resolution) &&
+		(len(schema.Resolutions) == 0 || !schema.AllowsResolution(request.Resolution)) {
+		return safeMessageError{message: "请先为 APIMart 配置 1080p 单价"}
 	}
 	if request.Seconds < schema.MinDuration || request.Seconds > schema.MaxDuration {
 		return safeMessageError{message: "请选择当前模型支持的视频时长"}

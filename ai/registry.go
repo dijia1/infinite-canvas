@@ -221,6 +221,7 @@ type VideoSubmissionResponse struct {
 
 type VideoRequestSchema struct {
 	SupportsDraft               bool                         `json:"supportsDraft,omitempty"`
+	FinalOnlyResolution         string                       `json:"finalOnlyResolution,omitempty"`
 	Resolutions                 []ImageRequestFieldOption    `json:"resolutions"`
 	AspectRatios                []string                     `json:"aspectRatios"`
 	DefaultResolution           string                       `json:"defaultResolution,omitempty"`
@@ -255,6 +256,10 @@ func (s VideoRequestSchema) AllowsResolution(value string) bool {
 		}
 	}
 	return false
+}
+
+func (s VideoRequestSchema) IsFinalOnlyResolution(value string) bool {
+	return s.FinalOnlyResolution != "" && s.FinalOnlyResolution == value
 }
 
 func (s VideoRequestSchema) AllowsAspectRatio(value string) bool {

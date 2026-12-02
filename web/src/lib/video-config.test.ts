@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { defaultAiConfig, normalizePersistedAiConfig } from "./ai-config";
-import { reconcileVideoConfig, videoDurationOptions, videoSupportsAudio } from "./video-config";
+import { reconcileVideoConfig, videoDurationOptions, videoResolutionOptions, videoSupportsAudio } from "./video-config";
 import type { VideoModelStatus } from "./video-config";
 import { flashVideoModel } from "@/test-utils/flash-video";
 
@@ -141,4 +141,17 @@ test("MAGI-2 defaults to 1080p with output audio and preserves a saved mute choi
     assert.equal(reconcileVideoConfig(defaultAiConfig, models).generateAudio, "true");
     assert.equal(reconcileVideoConfig({ ...selected, generateAudio: "false" }, models).generateAudio, "false");
     assert.deepEqual(videoDurationOptions(schema).map(({ value }) => value), Array.from({ length: 27 }, (_, index) => String(index + 4)));
+});
+
+test("APIMart reserves 1080p for formal generation while Maizi can keep it in ordinary mode", () => {
+    const schema = {
+        supportsDraft: true, finalOnlyResolution: "1080p", defaultResolution: "720p",
+        resolutions: ["480p", "720p", "1080p"].map(value => ({ value, label: value, price: "1" })),
+        aspectRatios: ["9:16"], minDuration: 4, maxDuration: 30, defaultDuration: 5,
+        maxReferenceImages: 30, maxReferenceVideos: 10, maxReferenceVideoDuration: 30,
+    };
+    assert.deepEqual(videoResolutionOptions(schema).map(v => v.value), ["480p", "720p"]);
+    assert.deepEqual(videoResolutionOptions(schema, "draft").map(v => v.value), ["480p"]);
+    assert.deepEqual(videoResolutionOptions(schema, "final").map(v => v.value), ["1080p"]);
+    assert.deepEqual(videoResolutionOptions({ ...schema, finalOnlyResolution: undefined }).map(v => v.value), ["480p", "720p", "1080p"]);
 });

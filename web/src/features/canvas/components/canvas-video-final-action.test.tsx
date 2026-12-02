@@ -19,6 +19,7 @@ function setup(loadAccess = async (id: string) => access(id), onGenerateFinal?: 
         "../media/video-resource-manager": { createVideoResourceManager: () => resources.manager },
         "../stores/use-canvas-store": { useCanvasStore: () => undefined },
         "./canvas-video-controls": {},
+        "@/stores/use-config-store": { useConfigStore: () => undefined },
     }, { document: { addEventListener() {}, removeEventListener() {} } });
     const render = (mediaId = "draft") => h.render(() => components.CanvasVideoFinalAction({ nodeId: mediaId, mediaId, theme: canvasThemes.dark }));
     const close = () => { h.unmount(); resources.manager.dispose(); };
@@ -121,5 +122,25 @@ test("player footer remains enabled by default for workflows and is removable wi
     assert.equal(oneElement(clean, "video").props.ref, player.props.ref);
     assert.equal(oneElement(clean, "video").props.src, player.props.src);
     assert.equal(oneElement(clean, "video").props.controls, true);
+    s.close();
+});
+
+test("an expired APIMart sample leaves its video available and blocks creating a new formal job", async () => {
+    let submitted = false;
+    const expired = { ...draft, expiresAt: "2000-01-01T00:00:00Z" };
+    const s = setup(async id => access(id, expired), () => { submitted = true; });
+    s.render();
+    await flushAsync();
+    const action = s.render() as TestElement;
+    s.h.unmount();
+    const buttonHooks = hookHarness();
+    Object.assign(s.react, buttonHooks.hooks);
+    const Button = action.type as (props: typeof action.props) => unknown;
+    const rendered = buttonHooks.render(() => Button(action.props));
+    const button = oneElement(rendered, "button");
+    assert.equal(button.props.disabled, true);
+    assert.match(String(oneElement(rendered, "span").props.children), /样片已过期/);
+    await button.props.onClick();
+    assert.equal(submitted, false);
     s.close();
 });

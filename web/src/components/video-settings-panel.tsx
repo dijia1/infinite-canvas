@@ -6,14 +6,15 @@ import { CanvasSettingsSelect } from "@/components/canvas-settings-select";
 import { ImageSettingsTheme } from "@/components/image-settings-panel";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import { resolveSelectedModel } from "@/lib/model-selection";
-import { videoDurationOptions, videoSupportsAudio } from "@/lib/video-config";
+import { videoDurationOptions, videoResolutionOptions, videoSupportsAudio } from "@/lib/video-config";
 import { useConfigStore, type AiConfig } from "@/stores/use-config-store";
 
 type Props = { config: AiConfig; onConfigChange: (key: "vquality" | "videoSize" | "videoSeconds" | "generateAudio" | "videoMode", value: string) => void; theme: CanvasTheme; showTitle?: boolean; className?: string };
 export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = true, className = "w-[320px] space-y-4" }: Props) {
     const status = useConfigStore((state) => state.status);
     const schema = resolveSelectedModel(status?.videoModels, config.videoProviderId, status?.defaultVideoModelId)?.videoRequestSchema;
-    const invalid = Boolean(schema && (!schema.resolutions.some((r) => r.value === config.vquality) || !schema.aspectRatios.includes(config.videoSize || "")));
+    const resolutions = videoResolutionOptions(schema, config.videoMode);
+    const invalid = Boolean(schema && (!resolutions.some((r) => r.value === config.vquality) || !schema.aspectRatios.includes(config.videoSize || "")));
     const durationOptions = videoDurationOptions(schema);
     return (
         <ImageSettingsTheme theme={theme}>
@@ -27,7 +28,7 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
                         disabled={Boolean(config.videoMode)}
                         value={config.videoMode === "draft" ? "480p" : config.videoMode === "final" ? "1080p" : config.vquality || undefined}
                         placeholder="请选择分辨率"
-                        options={schema?.resolutions.map((r) => ({ value: r.value, label: `${r.label} · ¥${r.price}/秒` }))}
+                        options={resolutions.map((r) => ({ value: r.value, label: `${r.label} · ¥${r.price}/秒` }))}
                         onChange={(v) => onConfigChange("vquality", v)}
                     />
                 </label>

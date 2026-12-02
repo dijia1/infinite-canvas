@@ -367,10 +367,13 @@ func configuredVideoRequestSchema(provider model.AIProvider, info ai.ProviderTyp
 	if provider.DefaultVideoAspectRatio != "" && len(schema.AspectRatios) > 0 && schema.AllowsAspectRatio(provider.DefaultVideoAspectRatio) {
 		schema.DefaultAspectRatio = provider.DefaultVideoAspectRatio
 	}
-	if schema.DefaultResolution != "" && (len(schema.Resolutions) == 0 || !schema.AllowsResolution(schema.DefaultResolution)) {
+	if schema.DefaultResolution != "" && (len(schema.Resolutions) == 0 || !schema.AllowsResolution(schema.DefaultResolution) || schema.IsFinalOnlyResolution(schema.DefaultResolution)) {
 		schema.DefaultResolution = ""
-		if len(schema.Resolutions) > 0 {
-			schema.DefaultResolution = schema.Resolutions[0].Value
+		for _, resolution := range schema.Resolutions {
+			if !schema.IsFinalOnlyResolution(resolution.Value) {
+				schema.DefaultResolution = resolution.Value
+				break
+			}
 		}
 	}
 	if schema.DefaultAspectRatio != "" && (len(schema.AspectRatios) == 0 || !schema.AllowsAspectRatio(schema.DefaultAspectRatio)) {
@@ -440,6 +443,9 @@ func validateProviderVideoSettings(provider model.AIProvider, info ai.ProviderTy
 		if err := validateImageCallAmount(price.Amount); err != nil {
 			return errors.New("视频每秒价格必须为非负金额，最多四位小数且不超过 99999999.9999")
 		}
+	}
+	if info.VideoRequestSchema != nil && info.VideoRequestSchema.IsFinalOnlyResolution(provider.DefaultVideoResolution) {
+		return errors.New("正式片专用分辨率不能设为默认分辨率")
 	}
 	if !defaultResolutionFound {
 		return errors.New("默认视频分辨率必须从已配置价格的分辨率中选择")

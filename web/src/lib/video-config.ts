@@ -3,6 +3,13 @@ import { resolveSelectedModel, type AIModelChoice, type VideoRequestSchema } fro
 
 export type VideoModelStatus = { videoModels?: AIModelChoice[]; defaultVideoModelId?: string };
 
+export function videoResolutionOptions(schema: VideoRequestSchema | undefined, mode?: AiConfig["videoMode"]) {
+    const options = schema?.resolutions ?? [];
+    if (mode === "draft") return options.filter(({ value }) => value === "480p");
+    if (mode === "final") return options.filter(({ value }) => value === "1080p");
+    return options.filter(({ value }) => value !== schema?.finalOnlyResolution);
+}
+
 export function videoDurationOptions(schema: VideoRequestSchema | undefined) {
     const minDuration = schema?.minDuration ?? 4;
     const maxDuration = schema?.maxDuration ?? 15;
@@ -28,7 +35,7 @@ export function reconcileVideoConfig(config: AiConfig, status: VideoModelStatus 
     const schema = model?.videoRequestSchema;
     const videoMode = schema?.supportsDraft ? config.videoMode : undefined;
     const sourceDraftTaskId = videoMode === "final" ? config.sourceDraftTaskId : undefined;
-    const options = (schema?.resolutions || []).filter((r) => (videoMode === "draft" ? r.value === "480p" : videoMode === "final" ? r.value === "1080p" : true));
+    const options = videoResolutionOptions(schema, videoMode);
     const aspectRatios = schema?.aspectRatios || [];
     const changedModel = Boolean(model && config.videoProviderId && model.id !== config.videoProviderId);
     const defaultResolution = options.find(option => option.value === schema?.defaultResolution)?.value ?? options[0]?.value ?? null;

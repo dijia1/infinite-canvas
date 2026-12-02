@@ -11,15 +11,32 @@ import (
 	"github.com/google/uuid"
 )
 
+const apimartSeedance25ProviderType = "apimart-video-seedance-2-5"
+
+func videoDraftExpiresAt(task model.VideoGenerationTask) *time.Time {
+	if task.ProviderType != apimartSeedance25ProviderType {
+		return nil
+	}
+	// Local creation precedes APIMart submission, so this cutoff is conservative.
+	expires := task.CreatedAt.Add(72 * time.Hour)
+	return &expires
+}
+
+func supportsVideoDraft(typeID string) bool {
+	info, ok := ai.Type(typeID)
+	return ok && info.VideoRequestSchema != nil && info.VideoRequestSchema.SupportsDraft
+}
+
 // Only the local task identity is exposed. Supplier IDs and credentials stay on the server.
 type VideoGenerationSource struct {
-	TaskID        string    `json:"taskId"`
-	ProviderID    string    `json:"providerId"`
-	Mode          string    `json:"mode"`
-	CreatedAt     time.Time `json:"createdAt"`
-	Seconds       int       `json:"seconds"`
-	Size          string    `json:"size"`
-	GenerateAudio bool      `json:"generateAudio"`
+	TaskID        string     `json:"taskId"`
+	ProviderID    string     `json:"providerId"`
+	Mode          string     `json:"mode"`
+	CreatedAt     time.Time  `json:"createdAt"`
+	ExpiresAt     *time.Time `json:"expiresAt,omitempty"`
+	Seconds       int        `json:"seconds"`
+	Size          string     `json:"size"`
+	GenerateAudio bool       `json:"generateAudio"`
 }
 
 func mediaVideoGenerationSource(media model.Media) (*VideoGenerationSource, error) {
@@ -30,14 +47,18 @@ func mediaVideoGenerationSource(media model.Media) (*VideoGenerationSource, erro
 	if err != nil {
 		return nil, err
 	}
-	if !found || task.ProviderType != "maizi-video-seedance-2-5" || task.Status != "succeeded" {
+	if !found || !supportsVideoDraft(task.ProviderType) || task.Status != "succeeded" {
 		return nil, nil
 	}
 	var request CreateVideoTaskRequest
 	if err = json.Unmarshal([]byte(task.RequestJSON), &request); err != nil {
 		return nil, err
 	}
-	return &VideoGenerationSource{TaskID: task.ID, ProviderID: task.ProviderID, Mode: request.Mode, CreatedAt: task.CreatedAt, Seconds: request.Seconds, Size: request.Size, GenerateAudio: request.GenerateAudio}, nil
+	result := &VideoGenerationSource{TaskID: task.ID, ProviderID: task.ProviderID, Mode: request.Mode, CreatedAt: task.CreatedAt, Seconds: request.Seconds, Size: request.Size, GenerateAudio: request.GenerateAudio}
+	if request.Mode == "draft" {
+		result.ExpiresAt = videoDraftExpiresAt(task)
+	}
+	return result, nil
 }
 
 func resolveDraftVideoRequest(user PortalUser, request CreateVideoTaskRequest) (CreateVideoTaskRequest, model.VideoGenerationTask, error) {
@@ -45,7 +66,7 @@ func resolveDraftVideoRequest(user PortalUser, request CreateVideoTaskRequest) (
 	if err != nil {
 		return request, source, err
 	}
-	if !found || source.Status != "succeeded" || source.ProviderType != "maizi-video-seedance-2-5" {
+	if !found || source.Status != "succeeded" || !supportsVideoDraft(source.ProviderType) {
 		return request, source, safeMessageError{message: "请选择本人已完成的 Seedance 2.5 样片"}
 	}
 	var original CreateVideoTaskRequest
@@ -55,8 +76,16 @@ func resolveDraftVideoRequest(user PortalUser, request CreateVideoTaskRequest) (
 	if original.Mode != "draft" {
 		return request, source, safeMessageError{message: "来源视频不是样片"}
 	}
-	if _, err = uuid.Parse(source.ProviderTaskID); err != nil {
+	if source.ProviderTaskID == "" {
 		return request, source, safeMessageError{message: "样片缺少有效的供应商任务记录"}
+	}
+	if source.ProviderType == "maizi-video-seedance-2-5" {
+		if _, err = uuid.Parse(source.ProviderTaskID); err != nil {
+			return request, source, safeMessageError{message: "样片缺少有效的供应商任务记录"}
+		}
+	}
+	if expires := videoDraftExpiresAt(source); expires != nil && !time.Now().Before(*expires) {
+		return request, source, safeMessageError{message: "APIMart 样片已过期，请重新生成 480p 样片"}
 	}
 	if request.ProviderID != "" && request.ProviderID != source.ProviderID {
 		return request, source, safeMessageError{message: "正式片必须使用样片的原供应商"}
@@ -111,9 +140,12 @@ func validateWorkflowDraftSource(ctx context.Context, graph model.WorkflowGraph,
 			return workflowValidationError{message: "来源样片不存在"}
 		}
 		user, _ := PortalUserFromContext(ctx)
-		req, _, err := resolveDraftVideoRequest(user, CreateVideoTaskRequest{Mode: "final", SourceDraftTaskID: media.GenerationTaskID, ProviderID: provider.ID})
+		req, sample, err := resolveDraftVideoRequest(user, CreateVideoTaskRequest{Mode: "final", SourceDraftTaskID: media.GenerationTaskID, ProviderID: provider.ID})
 		if err != nil {
 			return err
+		}
+		if provider.Type != sample.ProviderType {
+			return workflowValidationError{message: "原供应商类型已更改，请重新生成样片"}
 		}
 		return validateVideoRequestCapabilities(req, provider, info)
 	}

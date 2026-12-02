@@ -6,6 +6,7 @@ import (
 	"github.com/basketikun/infinite-canvas/model"
 	"github.com/basketikun/infinite-canvas/repository"
 	"github.com/shopspring/decimal"
+	"strings"
 	"testing"
 	"time"
 )
@@ -146,5 +147,95 @@ func TestCreateFormalVideoTaskSnapshotsAndReplaysWithoutMediaResolution(t *testi
 	req.SourceDraftTaskID = "different"
 	if _, err = CreateVideoGenerationTask(ctx, req); err != ErrGenerationRequestConflict {
 		t.Fatalf("conflict = %v", err)
+	}
+}
+
+func TestAPIMartFinalTaskInheritsOwnedDraftAndRejectsExpiredSources(t *testing.T) {
+	previous, err := AdminSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := saveGenerationSettingsForTest(t, previous); err != nil {
+			t.Error(err)
+		}
+	})
+	provider := model.AIProvider{ID: newID("apimart"), Name: "APIMart Seedance 2.5", Type: apimartSeedance25ProviderType, Enabled: true,
+		Config: json.RawMessage(`{"apiKey":"fixture"}`), AspectRatios: []string{"9:16"},
+		VideoPrices: []model.ImageResolutionPrice{{Resolution: "720p", Amount: decimal.NewFromInt(2)}, {Resolution: "1080p", Amount: decimal.NewFromInt(3)}},
+	}
+	settings := previous
+	settings.AI = model.AISettings{Providers: []model.AIProvider{provider}, VideoProviderID: provider.ID}
+	if _, err := SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	db, _ := repository.DB()
+	owner := PortalUser{UID: newID("owner")}
+	raw, _ := json.Marshal(CreateVideoTaskRequest{Mode: "draft", Prompt: "reviewed", Seconds: 4, Size: "9:16", Resolution: "480p", GenerateAudio: true, VideoMediaIDs: []string{"no-longer-readable"}})
+	sample := model.VideoGenerationTask{ID: newID("sample"), OwnerUID: owner.UID, ClientRequestID: newID("sample-client"), ProviderID: provider.ID, ProviderType: provider.Type,
+		Status: "succeeded", ProviderTaskID: "task_APIMART_DRAFT", RequestJSON: string(raw), CreatedAt: time.Now().UTC().Add(-24 * time.Hour)}
+	if err := db.Create(&sample).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		db.Where("actor_uid = ?", owner.UID).Delete(&model.OperationLog{})
+		db.Where("owner_uid = ?", owner.UID).Delete(&model.VideoGenerationTask{})
+	})
+	access, err := mediaVideoGenerationSource(model.Media{OwnerUID: owner.UID, GenerationTaskID: sample.ID})
+	if err != nil || access == nil || access.Mode != "draft" || access.ExpiresAt == nil || access.ExpiresAt.Sub(access.CreatedAt) != 72*time.Hour {
+		t.Fatalf("draft metadata = %+v %v", access, err)
+	}
+	ctx := WithPortalUser(context.Background(), owner)
+	media, err := repository.SaveMedia(model.Media{ID: newID("draft-media"), OwnerUID: owner.UID, GenerationTaskID: sample.ID,
+		Source: model.MediaSourceGenerated, ObjectKey: newID("draft-object") + ".mp4", ContentType: "video/mp4", Duration: 4, Bytes: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Delete(&model.Media{}, "id = ?", media.ID) })
+	sourceInput := model.WorkflowNode{ID: "source", Type: model.WorkflowNodeVideoInput, MediaID: media.ID}
+	finalStep := model.WorkflowNode{ID: "formal", Type: model.WorkflowNodeVideoGeneration, Config: &model.WorkflowNodeConfig{ProviderID: provider.ID, VideoMode: "final"}}
+	graph := model.WorkflowGraph{Nodes: []model.WorkflowNode{sourceInput, finalStep},
+		Connections: []model.WorkflowConnection{{SourceNodeID: sourceInput.ID, TargetNodeID: finalStep.ID}}}
+	if err := validateWorkflowDraftSource(ctx, graph, finalStep); err != nil {
+		t.Fatalf("workflow did not accept the owned APIMart draft: %v", err)
+	}
+	request := CreateVideoTaskRequest{Mode: "final", SourceDraftTaskID: sample.ID, ClientRequestID: newID("final")}
+	view, err := CreateVideoGenerationTask(ctx, request)
+	if err != nil || view.Status != "queued" {
+		t.Fatalf("create formal task = %+v %v", view, err)
+	}
+	task, found, err := repository.GetVideoGenerationTask(view.ID, owner.UID)
+	if err != nil || !found || !task.Amount.Equal(decimal.NewFromInt(12)) {
+		t.Fatalf("formal billing snapshot = %+v %v", task.Amount, err)
+	}
+	var persisted CreateVideoTaskRequest
+	if err := json.Unmarshal([]byte(task.RequestJSON), &persisted); err != nil {
+		t.Fatal(err)
+	}
+	upstream, err := resolveVideoTaskInputs(ctx, owner, persisted, nil)
+	if err != nil || upstream.DraftTaskID != sample.ProviderTaskID || upstream.Prompt != "" || len(upstream.VideoURLs) != 0 ||
+		persisted.Prompt != "reviewed" || persisted.Size != "9:16" || !persisted.GenerateAudio {
+		t.Fatalf("formal inheritance = %+v %+v %v", persisted, upstream, err)
+	}
+	other := WithPortalUser(context.Background(), PortalUser{UID: "other-owner"})
+	if _, err := CreateVideoGenerationTask(other, request); err == nil {
+		t.Fatal("accepted a draft owned by another user")
+	}
+	if _, err := CreateVideoGenerationTask(ctx, CreateVideoTaskRequest{ProviderID: provider.ID, ClientRequestID: newID("normal"), Prompt: "normal", Seconds: 4, Size: "9:16", Resolution: "1080p"}); err == nil || !strings.Contains(err.Error(), "仅用于") {
+		t.Fatalf("unexpected normal 1080p validation = %v", err)
+	}
+	if err := db.Model(&sample).Update("created_at", time.Now().UTC().Add(-73*time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if replay, err := CreateVideoGenerationTask(ctx, request); err != nil || replay.ID != view.ID {
+		t.Fatalf("could not recover original final task after draft expiry: %+v %v", replay, err)
+	}
+	if err := validateWorkflowDraftSource(ctx, graph, finalStep); err == nil || !strings.Contains(err.Error(), "已过期") {
+		t.Fatalf("workflow expiry validation = %v", err)
+	}
+	request.ClientRequestID = newID("expired")
+	if _, err := CreateVideoGenerationTask(ctx, request); err == nil || !strings.Contains(err.Error(), "已过期") {
+		t.Fatalf("unexpected expired draft validation = %v", err)
 	}
 }

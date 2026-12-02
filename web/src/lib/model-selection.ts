@@ -13,6 +13,7 @@ export function resolveSelectedModel<T extends AIModelChoice>(models: T[] | unde
 
 export type VideoRequestSchema = {
     supportsDraft?: boolean;
+    finalOnlyResolution?: string;
     resolutions: { value: string; label: string; price: string }[];
     aspectRatios: string[];
     defaultResolution?: string;

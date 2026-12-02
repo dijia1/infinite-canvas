@@ -349,7 +349,7 @@ export default function AdminSettingsPage() {
                     {acceptsOpaqueAspectRatios && (
                         <div className="grid grid-cols-2 gap-3">
                             <Form.Item label="默认分辨率" name="defaultVideoResolution">
-                                <Select allowClear options={configuredOptions(videoPrices.map((item) => item?.resolution))} placeholder="自动选择" />
+                                <Select allowClear options={configuredOptions(videoPrices.map((item) => item?.resolution).filter(value => value !== selectedProviderType?.videoRequestSchema?.finalOnlyResolution))} placeholder="自动选择" />
                             </Form.Item>
                             <Form.Item label="默认比例" name="defaultVideoAspectRatio">
                                 <Select allowClear options={configuredOptions(aspectRatios)} placeholder="自动选择" />

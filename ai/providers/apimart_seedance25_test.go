@@ -145,3 +145,65 @@ func TestAPIMartSeedance25TaskResponses(t *testing.T) {
 		}
 	}
 }
+
+func TestAPIMartSeedance25DraftAndFinalPayloads(t *testing.T) {
+	ctx := context.Background()
+	for _, fixture := range []struct {
+		request ai.VideoRequest
+		body    string
+	}{
+		{
+			request: ai.VideoRequest{Mode: "draft", Prompt: "draft", Seconds: "4", Size: "9:16", Resolution: "480p", GenerateAudio: true, ImageURLs: []string{"https://media.example/reference.png"}},
+			body:    `{"model":"seedance-2.5","prompt":"draft","duration":4,"size":"9:16","resolution":"480p","generate_audio":true,"image_urls":["https://media.example/reference.png"],"omni_reference_task_type":"reference","output_format":"mp4","draft":true}`,
+		},
+		{
+			request: ai.VideoRequest{Mode: "final", DraftTaskID: "task_01ABC", Resolution: "1080p", Prompt: "inherited", Seconds: "4", Size: "9:16", GenerateAudio: true, VideoURLs: []string{"https://media.example/reference.mp4"}},
+			body:    `{"model":"seedance-2.5","draft_task_id":"task_01ABC","resolution":"1080p","output_format":"mp4"}`,
+		},
+	} {
+		t.Run(fixture.request.Mode, func(t *testing.T) {
+			provider := apimartVideoTestProvider(func(r *http.Request) (*http.Response, error) {
+				var actual, expected map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&actual); err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal([]byte(fixture.body), &expected); err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(actual, expected) {
+					t.Fatalf("sent payload %v, expected %v", actual, expected)
+				}
+				return videoResponse(200, `{"code":200,"data":[{"task_id":"task_01NEXT"}]}`), nil
+			})
+			if task, err := provider.CreateVideo(ctx, fixture.request); err != nil || task.ID != "task_01NEXT" {
+				t.Fatalf("submission = %+v %v", task, err)
+			}
+		})
+	}
+}
+
+func TestAPIMartDraftModesRejectUnsupportedRequestsBeforeSending(t *testing.T) {
+	provider := apimartVideoTestProvider(func(r *http.Request) (*http.Response, error) {
+		t.Fatal("unexpected APIMart submission")
+		return nil, nil
+	})
+	for _, request := range []ai.VideoRequest{
+		{Mode: "draft", Resolution: "720p"},
+		{Mode: "draft", Resolution: "480p", DraftTaskID: "task_draft"},
+		{Mode: "final", Resolution: "4k", DraftTaskID: "task_draft"},
+		{Mode: "final", Resolution: "1080p", DraftTaskID: "task/invalid"},
+		{Resolution: "1080p"},
+	} {
+		if _, err := provider.CreateVideo(context.Background(), request); err == nil {
+			t.Fatalf("accepted %+v", request)
+		}
+	}
+	for _, schema := range []*ai.VideoRequestSchema{&apimartSeedance20MiniSchema, &apimartMagi2Schema} {
+		provider.schema = schema
+		for _, mode := range []string{"draft", "final"} {
+			if _, err := provider.CreateVideo(context.Background(), ai.VideoRequest{Mode: mode, Resolution: "1080p", DraftTaskID: "task_draft"}); err == nil {
+				t.Fatalf("accepted %s on model without draft capability", mode)
+			}
+		}
+	}
+}

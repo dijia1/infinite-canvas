@@ -36,6 +36,7 @@ test("editable video starts from the play control and restores native controls i
         react: { ...h.hooks, useLayoutEffect: h.hooks.useEffect, createContext: () => ({}), useContext: () => null },
         "../media/video-resource-manager": {},
         "../stores/use-canvas-store": {},
+        "@/stores/use-config-store": { useConfigStore: () => undefined },
         "./canvas-video-controls": { CanvasVideoControls: Controls },
     }, { document });
     const render = () => h.render(() => Video({ nodeId: "v", legacyURL: "/clip.mp4", draggable: true }), tree => {
@@ -74,6 +75,7 @@ test("metadata read before editing permission is delivered when layout updates b
         react: { ...h.hooks, useLayoutEffect: h.hooks.useEffect, createContext: () => ({}), useContext: () => resources },
         "../media/video-resource-manager": { createVideoResourceManager: () => resources.manager },
         "../stores/use-canvas-store": { useCanvasStore: () => undefined },
+        "@/stores/use-config-store": { useConfigStore: () => undefined },
         "./canvas-video-controls": {},
     }, { document: { addEventListener() {}, removeEventListener() {} } });
     const render = (enabled: boolean) => h.render(() => Video({ nodeId: "v", mediaId: "media", onDimensions: enabled ? value => sizes.push(value) : undefined }));
@@ -110,6 +112,7 @@ test("missing generated-video dimensions are read from the cached poster without
         react: { ...h.hooks, useLayoutEffect: h.hooks.useEffect, createContext: () => ({}), useContext: () => resources },
         "../media/video-resource-manager": { createVideoResourceManager: () => resources.manager },
         "../stores/use-canvas-store": { useCanvasStore: () => undefined },
+        "@/stores/use-config-store": { useConfigStore: () => undefined },
         "./canvas-video-controls": {},
     }, { Image: PosterImage, document: { addEventListener() {}, removeEventListener() {} } });
     const render = () => h.render(() => Video({ nodeId: "v", mediaId: "generated", onDimensions: value => sizes.push(value) }));
