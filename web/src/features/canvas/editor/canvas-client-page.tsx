@@ -13,7 +13,7 @@ import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, use
 import type { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ImageIcon, Images, List, Plus, Redo2, Settings2, Trash2, Undo2, Upload, Video } from "lucide-react";
-import { ImageDownloadProgress, useImageDownloads } from "@/components/image-download-progress";
+import { DownloadProgress, useImageDownloads, useVideoDownloads } from "@/components/image-download-progress";
 
 import { getImageGenerationTask, getImageGenerationTaskByClientRequest, resumeImageGenerationTask, requestEdit, requestGeneration, uploadUserImage } from "@/services/api/image";
 import { importCanvasPublicImages } from "@/services/api/canvas-projects";
@@ -51,7 +51,7 @@ import { buildGenerationConfig, getInputSummary, replaceNodeWithUploadedVideo, r
 import { hiddenBatchNodeIds } from "../utils/canvas-graph-utils";
 import { buildConnectionPathData, getConnectionCurve } from "../utils/canvas-connection-geometry";
 import { isCanvasConnectionNearViewport, shouldRenderCanvasConnection } from "../utils/canvas-connection-visibility";
-import { canvasImageDownloadTargets, selectedDownloadableImageNodes } from "../utils/canvas-download-utils";
+import { canvasImageDownloadTargets, canvasVideoDownloadSelection, selectedDownloadableImageNodes } from "../utils/canvas-download-utils";
 import { collectDroppedImageFiles, collectDroppedMediaFiles, importDroppedImageFiles, layoutDroppedImageGrid } from "../utils/canvas-file-drop";
 import { createPublicImageImportController } from "../utils/canvas-public-image-import";
 import { fitNodeSize, nodeSizeFromRatio, videoNodeSize, fitVideoNode } from "../utils/canvas-node-size";
@@ -245,7 +245,9 @@ function InfiniteCanvasPage() {
     const readyForCanvasMutations = useCanvasStore((state) => state.readyForCanvasMutations);
     const canonicalGeneration = useCanvasStore((state) => state.canonicalGeneration);
     const syncScope = useCanvasStore((state) => state.syncScope);
-    const imageDownloads = useImageDownloads(JSON.stringify([syncScope, projectId]));
+    const downloadScope = JSON.stringify([syncScope, projectId]);
+    const imageDownloads = useImageDownloads(downloadScope);
+    const videoBatchDownloads = useVideoDownloads(downloadScope);
     const createProject = useCanvasStore((state) => state.createProject);
     const renameProject = useCanvasStore((state) => state.renameProject);
     const deleteProjects = useCanvasStore((state) => state.deleteProjects);
@@ -1102,11 +1104,14 @@ function InfiniteCanvasPage() {
     const angleImageSource = angleNode ? canvasImageSource(angleNode) : "";
     const previewImageSource = previewNode ? canvasImageSource(previewNode) : "";
     const hasMultipleSelectedNodes = selectedNodeIds.size > 1;
-    const contextMenuImageNodes = useMemo(() => {
-        if (!contextMenu) return [];
-        const ids = selectedNodeIds.has(contextMenu.nodeId) ? selectedNodeIds : new Set([contextMenu.nodeId]);
-        return selectedDownloadableImageNodes(nodes, ids);
-    }, [contextMenu, nodes, selectedNodeIds]);
+    const contextMenuNodeIds = useMemo(() => {
+        if (!contextMenu) return null;
+        return selectedNodeIds.has(contextMenu.nodeId) ? selectedNodeIds : new Set([contextMenu.nodeId]);
+    }, [contextMenu, selectedNodeIds]);
+    const contextMenuImageNodes = useMemo(() => contextMenuNodeIds ? selectedDownloadableImageNodes(nodes, contextMenuNodeIds) : [], [nodes, contextMenuNodeIds]);
+    const contextMenuVideoSelection = useMemo(() => contextMenuNodeIds ? canvasVideoDownloadSelection(nodes, contextMenuNodeIds,
+        (id) => videoMute.switching.has(id) || localVideoUploadController.isPending(id)) : null,
+        [contextMenuNodeIds, localVideoUploadController, nodes, videoMute.switching]);
     const activeNodeId = hasMultipleSelectedNodes ? null : hoveredNodeId || (selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null);
     const debugSelectedNode = activeNodeId ? nodeById.get(activeNodeId) || null : null;
     const batchChildCountById = useMemo(() => {
@@ -1874,6 +1879,16 @@ function InfiniteCanvasPage() {
         [imageDownloads.queue],
     );
 
+    const downloadSelectedVideos = useCallback((ids: ReadonlySet<string>) => {
+        const { targets, skipped } = canvasVideoDownloadSelection(nodesRef.current, ids,
+            (id) => videoMute.isSwitching(id) || localVideoUploadController.isPending(id));
+        if (!targets.length) {
+            void message.warning("没有可下载的视频，请等待视频就绪后重试");
+            return;
+        }
+        return videoBatchDownloads.queue.start(targets, skipped);
+    }, [localVideoUploadController, message, videoBatchDownloads.queue, videoMute.isSwitching]);
+
     const cropImageNode = useCallback(async (node: CanvasNodeData, crop: ImageCropRect, source: string) => {
         if (!source) return;
         const cropped = await cropDataUrl(source, crop);
@@ -2493,10 +2508,22 @@ function InfiniteCanvasPage() {
                             void downloadSelectedImages(contextMenuImageNodes);
                             setContextMenu(null);
                         }}
+                        videoDownload={contextMenuNodeIds && contextMenuVideoSelection &&
+                            contextMenuVideoSelection.targets.length + contextMenuVideoSelection.skipped > 1 ? {
+                            count: contextMenuVideoSelection.targets.length,
+                            busy: videoBatchDownloads.busy,
+                            onSelect: () => {
+                                void downloadSelectedVideos(contextMenuNodeIds);
+                                setContextMenu(null);
+                            },
+                        } : undefined}
                     />
                 ) : null}
 
-                <ImageDownloadProgress queue={imageDownloads.queue} />
+                <div className="pointer-events-none absolute bottom-24 right-4 z-[75] flex w-72 max-w-[calc(100%-2rem)] flex-col gap-2">
+                    <DownloadProgress queue={imageDownloads.queue} kind="image" className="pointer-events-auto w-full" />
+                    <DownloadProgress queue={videoBatchDownloads.queue} kind="video" className="pointer-events-auto w-full" />
+                </div>
 
                 <input ref={imageInputRef} type="file" accept="image/*,video/*" className="hidden" onChange={handleImageInputChange} />
 

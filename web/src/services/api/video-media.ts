@@ -118,6 +118,6 @@ export async function startCanvasVideoMute(projectId: string, requestId: string,
     return data(response.data);
 }
 
-export async function getVideoDownloadAccess(mediaId: string, filename: string): Promise<VideoMediaAccess> {
-    return data((await axios.get<ApiResponse<VideoMediaAccess>>(aiApiPath(`/media/${encodeURIComponent(mediaId)}/access`), { params: { download: "1", filename }, timeout: 20_000 })).data);
+export async function getVideoDownloadAccess(mediaId: string, filename: string, signal?: AbortSignal): Promise<VideoMediaAccess> {
+    return data((await axios.get<ApiResponse<VideoMediaAccess>>(aiApiPath(`/media/${encodeURIComponent(mediaId)}/access`), { params: { download: "1", filename }, timeout: 20_000, signal })).data);
 }

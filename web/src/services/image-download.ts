@@ -1,19 +1,12 @@
 import { saveAs } from "file-saver";
 import { appApiPath } from "@/lib/app-path";
 import { fetchPublicImageAccess } from "./api/public-images";
+import { createDownloadQueue, type DownloadQueueTiming } from "./download-queue";
 import { imageBlobFromResponse } from "./image-blob";
 import { getImageBlob, imageStorageKeyForMedia, loadMediaImage, mediaIdFromImageStorageKey, resolveRemoteImage } from "./image-storage";
 
 export type ImageDownloadTarget = { filename: string; mediaId?: string; storageKey?: string; url?: string; publicImageId?: string; mimeType?: string };
-export type ImageDownloadState = {
-    phase: "reading" | "waiting" | "completed" | "cancelled";
-    total: number;
-    processed: number;
-    issued: number;
-    failed: number;
-    currentFilename?: string;
-    error?: string;
-};
+export type { DownloadState as ImageDownloadState } from "./download-queue";
 
 export async function readImageDownload(target: ImageDownloadTarget, signal: AbortSignal): Promise<Blob> {
     if (target.storageKey) {
@@ -45,72 +38,16 @@ function imageDownloadFilename(target: ImageDownloadTarget, blob: Blob) {
     return `${target.filename}.${extension}`;
 }
 
-function waitForDownload(ms: number, signal: AbortSignal) {
-    signal.throwIfAborted();
-    return new Promise<void>((resolve, reject) => {
-        const abort = () => { clearTimeout(timer); reject(signal.reason); };
-        const timer = setTimeout(() => { signal.removeEventListener("abort", abort); resolve(); }, ms);
-        signal.addEventListener("abort", abort, { once: true });
-    });
-}
-
-export function createImageDownloadQueue({ read = readImageDownload, save = saveAs, now = () => performance.now(), wait = waitForDownload }: {
+export function createImageDownloadQueue({ read = readImageDownload, save = saveAs, ...timing }: DownloadQueueTiming & {
     read?: (target: ImageDownloadTarget, signal: AbortSignal) => Promise<Blob>;
     save?: (blob: Blob, filename: string) => void;
-    now?: () => number;
-    wait?: (ms: number, signal: AbortSignal) => Promise<void>;
 } = {}) {
-    let state: ImageDownloadState | null = null;
-    let controller: AbortController | null = null;
-    let lastIssued = -Infinity;
-    let failedTargets: ImageDownloadTarget[] = [];
-    const listeners = new Set<() => void>();
-    const notify = () => listeners.forEach(listener => listener());
-    const publish = (patch: Partial<ImageDownloadState>) => { state = { ...state!, ...patch }; notify(); };
-
-    const start = async (targets: readonly ImageDownloadTarget[]) => {
-        if (controller || !targets.length) return false;
-        const snapshot = targets.map(target => ({ ...target }));
-        const current = new AbortController(); controller = current; failedTargets = [];
-        state = { phase: "reading", total: snapshot.length, processed: 0, issued: 0, failed: 0 }; notify();
-        try {
-            for (const target of snapshot) {
-                current.signal.throwIfAborted();
-                publish({ phase: "reading", currentFilename: target.filename });
-                try {
-                    const blob = await read(target, current.signal);
-                    current.signal.throwIfAborted();
-                    const filename = imageDownloadFilename(target, blob);
-                    publish({ phase: "waiting" });
-                    // Serial reads alone do not pace cached images. Delay the actual
-                    // browser save, including retries and consecutive batches.
-                    const remaining = 200 - (now() - lastIssued);
-                    if (remaining > 0) await wait(Math.ceil(remaining) + 1, current.signal);
-                    current.signal.throwIfAborted();
-                    save(blob, filename); lastIssued = now();
-                    publish({ processed: state!.processed + 1, issued: state!.issued + 1 });
-                } catch (error) {
-                    if (current.signal.aborted) throw error;
-                    failedTargets.push(target);
-                    publish({ processed: state!.processed + 1, failed: state!.failed + 1, error: `${target.filename}：${error instanceof Error ? error.message : "图片读取失败"}` });
-                }
-            }
-            controller = null; publish({ phase: "completed", currentFilename: undefined });
-        } catch (error) {
-            controller = null;
-            if (!current.signal.aborted) throw error;
-            publish({ phase: "cancelled", currentFilename: undefined });
-        }
-        return true;
-    };
-    return {
-        start,
-        retry: () => start(failedTargets),
-        cancel: () => controller?.abort(),
-        dismiss: () => { if (!controller) { state = null; failedTargets = []; notify(); } },
-        getSnapshot: () => state,
-        isBusy: () => controller !== null,
-        subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    };
+    return createDownloadQueue(async (target: ImageDownloadTarget, signal) => {
+        const blob = await read(target, signal);
+        signal.throwIfAborted();
+        const filename = imageDownloadFilename(target, blob);
+        return () => save(blob, filename);
+    }, "图片读取失败", timing);
 }
+
 export type ImageDownloadQueue = ReturnType<typeof createImageDownloadQueue>;

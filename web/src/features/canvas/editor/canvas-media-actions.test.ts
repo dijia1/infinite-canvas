@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
-import { CanvasNodeType } from "../types";
-import { canvasImageDownloadTargets } from "../utils/canvas-download-utils";
+import { CanvasNodeType, type CanvasNodeData, type CanvasNodeMetadata } from "../types";
+import { canvasImageDownloadTargets, canvasVideoDownloadSelection } from "../utils/canvas-download-utils";
 
 function callback(name: string, dependencies: Record<string, unknown>) {
     const source = ts.createSourceFile("canvas.tsx", readFileSync(new URL("./canvas-client-page.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -85,4 +85,48 @@ test("video download resolves stable media, prevents duplicate clicks and releas
     }
     assert.equal(requests.length, 3);
     assert.equal(messages.length, 1);
+});
+
+test("batch download captures the active video versions and skips selected videos that are not ready", async () => {
+    const video = (id: string, metadata?: CanvasNodeMetadata): CanvasNodeData => ({
+        id, metadata, type: CanvasNodeType.Video, title: id, position: { x: 0, y: 0 }, width: 100, height: 100,
+    });
+    const muted = video("muted", { mediaId: "muted-file", videoMutedMediaId: "muted-file", videoOriginalMediaId: "source" });
+    const restored = video("restored", { mediaId: "source-2", videoOriginalMediaId: "source-2", videoMutedMediaId: "muted-2" });
+    const nodesRef = { current: [
+        muted, restored, video("generating", { status: "loading", mediaId: "previous" }),
+        video("uploading", { mediaId: "replaced", localUploadState: "verifying" }),
+        video("checking-upload", { content: "blob:test/pending-upload" }),
+        video("muting", { mediaId: "source-3", videoMuteRequestId: "pending" }),
+        video("switching", { mediaId: "source-4" }), video("empty"),
+        video("ready-local", { content: "blob:test/local" }),
+        video("unselected", { mediaId: "unused" }),
+        { ...video("image", { mediaId: "not-a-video" }), type: CanvasNodeType.Image },
+    ] };
+    const selected = new Set(nodesRef.current.filter(node => node.id !== "unselected").map(node => node.id));
+    const batches: unknown[] = [];
+    const warnings: string[] = [];
+    const download = callback("downloadSelectedVideos", {
+        canvasVideoDownloadSelection, nodesRef,
+        videoMute: { isSwitching: (id: string) => id === "switching" },
+        localVideoUploadController: { isPending: (id: string) => id === "checking-upload" },
+        message: { warning: (text: string) => warnings.push(text) },
+        videoBatchDownloads: { queue: { start: async (targets: unknown, skipped: number) => { batches.push({ targets, skipped }); } } },
+    });
+
+    await download(selected);
+    muted.metadata!.mediaId = "source";
+    restored.metadata!.mediaId = "muted-2";
+    selected.clear();
+    assert.deepEqual(batches, [{
+        targets: [
+            { mediaId: "muted-file", localURL: undefined, filename: "canvas-video-muted.mp4" },
+            { mediaId: "source-2", localURL: undefined, filename: "canvas-video-restored.mp4" },
+            { mediaId: undefined, localURL: "blob:test/local", filename: "canvas-video-ready-local.mp4" },
+        ],
+        skipped: 6,
+    }]);
+    await download(new Set(["muting", "empty"]));
+    assert.equal(batches.length, 1);
+    assert.equal(warnings.length, 1);
 });

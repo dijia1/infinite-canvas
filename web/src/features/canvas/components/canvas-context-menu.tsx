@@ -8,7 +8,7 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 import type { ContextMenuState } from "../types";
 
-export function CanvasNodeContextMenu({ menu, onClose, onDuplicate, onDelete, downloadCount = 0, downloadBusy = false, onDownloadSelected }: { menu: ContextMenuState; onClose: () => void; onDuplicate: () => void; onDelete: () => void; downloadCount?: number; downloadBusy?: boolean; onDownloadSelected?: () => void }) {
+export function CanvasNodeContextMenu({ menu, onClose, onDuplicate, onDelete, downloadCount = 0, downloadBusy = false, onDownloadSelected, videoDownload }: { menu: ContextMenuState; onClose: () => void; onDuplicate: () => void; onDelete: () => void; downloadCount?: number; downloadBusy?: boolean; onDownloadSelected?: () => void; videoDownload?: { count: number; busy: boolean; onSelect: () => void } }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
 
     useEffect(() => {
@@ -28,6 +28,12 @@ export function CanvasNodeContextMenu({ menu, onClose, onDuplicate, onDelete, do
             onPointerDown={(event) => event.stopPropagation()}
         >
             {downloadCount > 1 ? <MenuButton icon={<Download className="size-4" />} label={downloadBusy ? "正在下载图片…" : `下载选中图片（${downloadCount}）`} disabled={downloadBusy} onClick={onDownloadSelected} /> : null}
+            {videoDownload ? <MenuButton
+                icon={<Download className="size-4" />}
+                label={videoDownload.busy ? "正在下载视频…" : videoDownload.count ? `下载选中视频（${videoDownload.count}）` : "没有可下载的视频"}
+                disabled={videoDownload.busy || videoDownload.count === 0}
+                onClick={videoDownload.onSelect}
+            /> : null}
             <MenuButton icon={<Plus className="size-4" />} label="Duplicate" onClick={onDuplicate} />
             <MenuButton icon={<Trash2 className="size-4" />} label="Delete" onClick={onDelete} danger />
         </div>

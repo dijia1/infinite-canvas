@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { sourceModule } from "@/test-utils/source-component";
+import { createDownloadQueue } from "./download-queue";
 import { imageBlobFromResponse } from "./image-blob";
 import type { readImageDownload } from "./image-download";
 
@@ -10,6 +11,7 @@ function reader() {
     let remoteBlob: Blob | null = original;
     const module = sourceModule<{ readImageDownload: typeof readImageDownload }>(new URL("./image-download.ts", import.meta.url), {
         "file-saver": { saveAs() {} }, "@/lib/app-path": { appApiPath: (url: string) => url }, "./image-blob": { imageBlobFromResponse },
+        "./download-queue": { createDownloadQueue },
         "./api/public-images": { fetchPublicImageAccess: async (id: string, signal: AbortSignal) => { assert.ok(signal); calls.push(`public:${id}`); return { mediaId: "public-media", url: "public-original" }; } },
         "./image-storage": {
             getImageBlob: async (key: string) => key === "local-original" ? original : key.endsWith(":original") ? remoteBlob : null,
