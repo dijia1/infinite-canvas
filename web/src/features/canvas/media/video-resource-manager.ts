@@ -20,7 +20,7 @@ type Entry = {
     expiry?: ReturnType<typeof setTimeout>;
 };
 type Options = {
-    loadAccess?: (id: string, signal: AbortSignal) => Promise<VideoMediaAccess>;
+    loadAccess?: (id: string, signal: AbortSignal, refresh?: boolean) => Promise<VideoMediaAccess>;
     loadPoster?: (url: string, signal: AbortSignal) => Promise<Blob>;
     cachePoster?: typeof loadMediaThumbnailBlob;
     createURL?: (blob: Blob) => string;
@@ -109,7 +109,7 @@ export function createVideoResourceManager(options: Options = {}) {
             try {
                 let value: VideoMediaAccess;
                 try {
-                    value = await loadAccess(entry.id, controller.signal);
+                    value = await loadAccess(entry.id, controller.signal, Boolean(failedURL));
                 } catch (error) {
                     if (failedURL || controller.signal.aborted || !axios.isAxiosError(error) || (error.response && ![408, 429].includes(error.response.status) && error.response.status < 500)) throw error;
                     await new Promise<void>((resolve, reject) => {
@@ -124,7 +124,7 @@ export function createVideoResourceManager(options: Options = {}) {
                         controller.signal.addEventListener("abort", abort, { once: true });
                         if (controller.signal.aborted) abort();
                     });
-                    value = await loadAccess(entry.id, controller.signal);
+                    value = await loadAccess(entry.id, controller.signal, Boolean(failedURL));
                 }
                 if (!valid(entry) || controller.signal.aborted) throw aborted();
                 entry.access = value;

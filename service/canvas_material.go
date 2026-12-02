@@ -135,6 +135,49 @@ func ListCanvasMaterials(ctx context.Context, scope repository.CanvasScope) ([]C
 	return items, nil
 }
 
+// CanvasGraphMediaAccess signs the current document's media with a single
+// scope check and document read. Sidebar-only uploads use their own access flow.
+func CanvasGraphMediaAccess(ctx context.Context, scope repository.CanvasScope) (map[string]MediaAccess, error) {
+	project, err := GetSharedCanvas(scope)
+	if err != nil {
+		return nil, err
+	}
+	refs, public, err := repository.CanvasVisibleMaterialIDs(project.Document)
+	if err != nil {
+		return nil, err
+	}
+	ids, publicIDs := canvasMediaIDLists(refs, public)
+	media, publicImages, err := repository.ListCanvasMaterialMedia(scope, ids, publicIDs)
+	if err != nil {
+		return nil, err
+	}
+	items := make(map[string]MediaAccess, len(media)+len(publicImages))
+	if len(media)+len(publicImages) == 0 {
+		return items, nil
+	}
+	store, err := newImageStore()
+	if err != nil {
+		return nil, err
+	}
+	add := func(id string, item model.Media) {
+		access, err := scopedCanvasMediaAccess(ctx, scope, store, item, id, false, "")
+		if err != nil {
+			log.Printf("canvas graph media unavailable project_id=%q media_id=%q error_type=%T", scope.ProjectID, item.ID, err)
+			return
+		}
+		items[id] = access
+	}
+	for _, item := range media {
+		add(item.ID, item)
+	}
+	for _, image := range publicImages {
+		if image.Media.ID != "" {
+			add("public:"+image.ID, image.Media)
+		}
+	}
+	return items, ctx.Err()
+}
+
 func currentCanvasMaterial(scope repository.CanvasScope, id string) (model.Media, error) {
 	project, err := GetSharedCanvas(scope)
 	if err != nil {
@@ -184,7 +227,7 @@ func scopedCanvasMediaAccess(ctx context.Context, scope repository.CanvasScope, 
 		}
 		access, err = videoDownloadAccess(ctx, store, item, filename)
 	} else {
-		access, err = mediaAccess(ctx, store, item)
+		access, err = signMediaAccess(ctx, store, item)
 	}
 	if err != nil {
 		return MediaAccess{}, err
@@ -199,7 +242,6 @@ func scopedCanvasMediaAccess(ctx context.Context, scope repository.CanvasScope, 
 			access.URL += "?download=1&filename=" + url.QueryEscape(filename)
 		}
 	}
-	access.VideoGeneration = nil
 	return access, nil
 }
 

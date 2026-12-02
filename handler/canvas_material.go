@@ -17,6 +17,8 @@ func sharedCanvasMaterialRequest(w http.ResponseWriter, r *http.Request, scope r
 	var result any = struct{}{}
 	var err error
 	switch action {
+	case "graph-media-access":
+		result, err = service.CanvasGraphMediaAccess(ctx, scope)
 	case "materials":
 		result, err = service.ListCanvasMaterials(ctx, scope)
 	case "material-access":

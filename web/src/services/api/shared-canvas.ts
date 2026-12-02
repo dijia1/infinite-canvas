@@ -51,10 +51,32 @@ export function canvasMaterialURL(url: string) {
     return url.startsWith("/api/") ? appApiPath(url) : url;
 }
 
+function normalizeCanvasMediaAccess(access: VideoMediaAccess): VideoMediaAccess {
+    return { ...access, url: canvasMaterialURL(access.url), previewUrl: access.previewUrl ? canvasMaterialURL(access.previewUrl) : undefined };
+}
+
+export async function fetchCanvasGraphMedia(scope: CanvasScope, signal?: AbortSignal) {
+    const items = await apiGet<Record<string, VideoMediaAccess>>(`${canvasPath(scope)}/media-access`, undefined, { timeout: 20_000, signal });
+    return new Map(Object.entries(items).map(([id, access]) => [id, normalizeCanvasMediaAccess(access)]));
+}
+
+// Refresh in the foreground before the earliest signed URL expires. Local
+// storage returns a zero expiry for URLs that are authorized at request time.
+export function canvasGraphMediaRefreshDelay(items: ReadonlyMap<string, VideoMediaAccess> | undefined, updatedAt: number, now = Date.now()) {
+    let earliest = Infinity;
+    for (const access of items?.values() ?? []) {
+        const expires = Date.parse(access.expiresAt || "");
+        if (expires > 0) earliest = Math.min(earliest, expires);
+    }
+    if (!Number.isFinite(earliest)) return false;
+    const advance = Math.min(60_000, Math.max(0, earliest - updatedAt) / 2);
+    return Math.max(5_000, earliest - advance - now);
+}
+
 export async function canvasMaterialAccess(scope: CanvasScope, id: string, download = false, signal?: AbortSignal, filename?: string) {
     const path = `${canvasPath(scope)}/materials/${encodeURIComponent(id)}/access`;
     const access = await apiGet<VideoMediaAccess>(path, download ? { download: "1", filename } : undefined, { timeout: 20_000, signal });
-    return { ...access, url: canvasMaterialURL(access.url), previewUrl: access.previewUrl ? canvasMaterialURL(access.previewUrl) : undefined };
+    return normalizeCanvasMediaAccess(access);
 }
 
 export async function uploadCanvasMaterial(scope: CanvasScope, file: File, onProgress: (percent: number) => void) {
@@ -65,6 +87,7 @@ export async function uploadCanvasMaterial(scope: CanvasScope, file: File, onPro
         filename: file.name, contentType: file.type, bytes: file.size,
     });
     if (intent.mode === "proxy") {
+        if (isVideo) throw new Error("视频上传需要 OSS 存储");
         const form = new FormData();
         form.append("image", file);
         return apiPost<{ mediaId: string }>(`${path}/image`, form, 60_000);

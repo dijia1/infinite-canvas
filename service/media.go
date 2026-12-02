@@ -548,6 +548,18 @@ func isMissingImageObjectError(err error) bool {
 }
 
 func mediaAccess(ctx context.Context, store imageStore, item model.Media) (MediaAccess, error) {
+	access, err := signMediaAccess(ctx, store, item)
+	if err != nil {
+		return MediaAccess{}, err
+	}
+	access.VideoGeneration, err = mediaVideoGenerationSource(item)
+	if err != nil {
+		return MediaAccess{}, err
+	}
+	return access, nil
+}
+
+func signMediaAccess(ctx context.Context, store imageStore, item model.Media) (MediaAccess, error) {
 	sign := func(process string) (string, time.Time, error) { return store.SignedURL(ctx, item.ObjectKey, process) }
 	if versioned, ok := store.(mediaVersionStore); ok {
 		bound, err := bindMediaVersion(ctx, versioned, item)
@@ -583,11 +595,7 @@ func mediaAccess(ctx context.Context, store imageStore, item model.Media) (Media
 			previewURL = ""
 		}
 	}
-	generation, err := mediaVideoGenerationSource(item)
-	if err != nil {
-		return MediaAccess{}, err
-	}
-	return MediaAccess{VideoGeneration: generation, Duration: item.Duration, MediaID: item.ID, URL: url, PreviewURL: previewURL, ExpiresAt: expiresAt, MediaExpiresAt: item.ExpiresAt, ContentType: item.ContentType, Bytes: item.Bytes, Width: item.Width, Height: item.Height}, nil
+	return MediaAccess{Duration: item.Duration, MediaID: item.ID, URL: url, PreviewURL: previewURL, ExpiresAt: expiresAt, MediaExpiresAt: item.ExpiresAt, ContentType: item.ContentType, Bytes: item.Bytes, Width: item.Width, Height: item.Height}, nil
 }
 
 func OpenLocalMedia(ctx context.Context, user PortalUser, id string) (result io.ReadCloser, contentType string, resultErr error) {

@@ -6,12 +6,14 @@ import { Alert, App, Button, Dropdown, Spin } from "antd";
 import { Download, Eye, Image, Images, Video } from "lucide-react";
 import Link from "next/link";
 import { saveAs } from "file-saver";
+import { CanvasReadyImage } from "@/components/canvas-ready-image";
 import { canvasNodeSelectionColor } from "@/components/canvas-node-primitives";
 import { appPath } from "@/lib/app-path";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
-import { canvasMaterialAccess, canvasRevisionKey, fetchCanvasRevision, fetchSharedCanvas, isCanvasAccessRevoked, type CanvasScope } from "@/services/api/shared-canvas";
+import { canvasGraphMediaRefreshDelay, canvasMaterialAccess, canvasRevisionKey, fetchCanvasGraphMedia, fetchCanvasRevision, fetchSharedCanvas, isCanvasAccessRevoked, type CanvasScope } from "@/services/api/shared-canvas";
 import type { CanvasProjectDetail } from "@/services/api/canvas-projects";
+import type { VideoMediaAccess } from "@/services/api/video-media";
 import { readImageDownload } from "@/services/image-download";
 import { issueVideoDownload } from "@/services/video-download";
 import { ConnectionPath } from "./components/canvas-connections";
@@ -23,6 +25,7 @@ import { InfiniteCanvas, type InfiniteCanvasHandle } from "./components/infinite
 import { MaterialImagePreviewModal, type MaterialImagePreview } from "./components/material-image-preview";
 import { CanvasImageMaskOverlay } from "./image-mask/canvas-image-mask-overlay";
 import { resolveCanvasNodeMask, type CanvasMaskResources } from "./image-mask/mask-resources";
+import { getCanvasImageVariant, type CanvasImageVariant } from "./media/canvas-media-policy";
 import { CanvasNodeType, type CanvasNodeData, type ViewportTransform } from "./types";
 import { locateCanvasMaterial, nodeMaterialID } from "./utils/canvas-materials";
 import { getCanvasViewportBounds } from "./utils/canvas-viewport-bounds";
@@ -87,7 +90,32 @@ function ViewerScene({ scope, project, ownerName, loadError, onReload, onAccessR
     const nodeIds = useMemo(() => nodes.map((node) => node.id), [nodes]);
     const materialIDs = useMemo(() => new Set(nodes.flatMap((node) => nodeMaterialID(node) || [])), [nodes]);
     const bounds = getCanvasViewportBounds(viewport, size, 300);
-    const loadAccess = useCallback((id: string, signal?: AbortSignal) => canvasMaterialAccess({ ownerUid, projectId }, id, false, signal), [ownerUid, projectId]);
+    const graphMedia = useQuery({
+        queryKey: ["shared-canvas-graph-media", ownerUid, projectId, project.revision],
+        queryFn: ({ signal }) => fetchCanvasGraphMedia(scope, signal),
+        enabled: materialIDs.size > 0,
+        placeholderData: (previous) => previous,
+        staleTime: ({ state }) => canvasGraphMediaRefreshDelay(state.data, state.dataUpdatedAt, state.dataUpdatedAt) || Infinity,
+        retry: (count, error) => count < 1 && !isCanvasAccessRevoked(error),
+        refetchInterval: ({ state }) => canvasGraphMediaRefreshDelay(state.data, state.dataUpdatedAt),
+    });
+    // Keep the video resource manager stable across graph updates so playing
+    // videos stay mounted. Recovery still obtains a fresh URL for that file.
+    const graphMediaRef = useRef(graphMedia.data);
+    graphMediaRef.current = graphMedia.data;
+    const loadAccess = useCallback(async (id: string, signal?: AbortSignal, refresh?: boolean) => {
+        signal?.throwIfAborted();
+        const cached = graphMediaRef.current?.get(id);
+        // A zero expiry represents a local URL that authorizes each read.
+        const expiry = Date.parse(cached?.expiresAt || "");
+        if (!refresh && cached && (!(expiry > 0) || expiry > Date.now())) return cached;
+        return canvasMaterialAccess({ ownerUid, projectId }, id, false, signal);
+    }, [ownerUid, projectId]);
+    const { error: graphMediaError, refetch: refetchGraphMedia } = graphMedia;
+    const retryGraphMedia = useCallback(() => { void refetchGraphMedia({ cancelRefetch: false }); }, [refetchGraphMedia]);
+    useEffect(() => {
+        if (isCanvasAccessRevoked(graphMediaError)) onAccessRevoked();
+    }, [graphMediaError, onAccessRevoked]);
     useEffect(() => {
         if (!container.current) return;
         const observer = new ResizeObserver(([entry]) => {
@@ -111,7 +139,7 @@ function ViewerScene({ scope, project, ownerName, loadError, onReload, onAccessR
     };
     const previewImage = async (node: CanvasNodeData, id?: string) => {
         try {
-            const url = id ? (await loadAccess(id)).url : node.metadata?.content;
+            const url = id ? (await loadAccess(id, undefined, true)).url : node.metadata?.content;
             if (url) setPreview({ title: node.title, url });
         } catch (error) {
             message.error(error instanceof Error ? error.message : "预览失败");
@@ -177,7 +205,9 @@ function ViewerScene({ scope, project, ownerName, loadError, onReload, onAccessR
                                 onKeyDown={(event) => { if (event.key === "Enter" && event.currentTarget === event.target) setSelected(node.id); }}
                                 onDoubleClick={isImage ? () => void previewImage(node, id) : undefined}
                                 onContextMenu={() => setSelected(node.id)}>
-                                {visible ? <ViewerNodeContent node={node} materialID={id} scope={scope} maskResources={maskResources} /> : null}
+                                {visible ? <ViewerNodeContent node={node} materialID={id} access={id ? graphMedia.data?.get(id) : undefined}
+                                    loadingMedia={graphMedia.isPending || graphMedia.isPlaceholderData} retryMedia={retryGraphMedia}
+                                    scale={viewport.k} selected={selected === node.id} maskResources={maskResources} /> : null}
                             </div>
                         );
                         return menu.length ? <Dropdown key={node.id} trigger={["contextMenu"]} menu={{ items: menu }}>{card}</Dropdown> : card;
@@ -202,13 +232,26 @@ function ViewerScene({ scope, project, ownerName, loadError, onReload, onAccessR
     );
 }
 
-function ViewerNodeContent({ node, materialID, scope, maskResources }: { node: CanvasNodeData; materialID?: string; scope: CanvasScope; maskResources?: CanvasMaskResources }) {
+function ViewerNodeContent({ node, materialID, access, loadingMedia, retryMedia, scale, selected, maskResources }: {
+    node: CanvasNodeData;
+    materialID?: string;
+    access?: VideoMediaAccess;
+    loadingMedia: boolean;
+    retryMedia: () => void;
+    scale: number;
+    selected: boolean;
+    maskResources?: CanvasMaskResources;
+}) {
     const metadata = node.metadata;
-    if (node.type === CanvasNodeType.Video && (materialID || metadata?.content)) return <CanvasVideoContent nodeId={node.id} mediaId={materialID} legacyURL={materialID ? undefined : metadata?.content} inlineControls showGenerationFooter={false} />;
+    if (node.type === CanvasNodeType.Video && (materialID || metadata?.content)) {
+        if (materialID && !access) return <ViewerMediaStatus loading={loadingMedia} retry={retryMedia} />;
+        return <CanvasVideoContent nodeId={node.id} mediaId={materialID} legacyURL={materialID ? undefined : metadata?.content} inlineControls showGenerationFooter={false} />;
+    }
     if (node.type === CanvasNodeType.Image && (materialID || metadata?.content)) {
         const mask = metadata?.sourceNodeId ? undefined : resolveCanvasNodeMask(node, maskResources);
         return <>
-            <ViewerImage id={materialID} title={node.title} legacyURL={metadata?.content} scope={scope} freeResize={metadata?.freeResize} />
+            <ViewerImage node={node} access={access} legacyURL={materialID ? undefined : metadata?.content}
+                loading={loadingMedia} retry={retryMedia} scale={scale} selected={selected} />
             {mask?.strokes.length ? <CanvasImageMaskOverlay mask={mask} /> : null}
         </>;
     }
@@ -224,13 +267,27 @@ function ViewerNodeContent({ node, materialID, scope, maskResources }: { node: C
     </div>;
 }
 
-function ViewerImage({ id, title, legacyURL, scope, freeResize }: { id?: string; title: string; legacyURL?: string; scope: CanvasScope; freeResize?: boolean }) {
-    const media = useQuery({
-        queryKey: ["shared-canvas-image", scope.ownerUid, scope.projectId, id],
-        queryFn: ({ signal }) => canvasMaterialAccess(scope, id!, false, signal),
-        enabled: !!id, retry: false, staleTime: 5 * 60_000,
-    });
-    const src = id ? media.data?.previewUrl || media.data?.url : legacyURL;
-    return src ? <img src={src} alt={title} className={`size-full ${freeResize ? "object-fill" : "object-contain"}`} draggable={false} />
-        : <div className="grid size-full place-items-center text-xs opacity-65">{media.isFetching ? <Spin size="small" /> : "图片不可用"}</div>;
+function ViewerImage({ node, access, legacyURL, loading, retry, scale, selected }: {
+    node: CanvasNodeData;
+    access?: VideoMediaAccess;
+    legacyURL?: string;
+    loading: boolean;
+    retry: () => void;
+    scale: number;
+    selected: boolean;
+}) {
+    const previous = useRef<Exclude<CanvasImageVariant, "none">>(undefined);
+    const variant = getCanvasImageVariant({ visible: true, width: node.width, height: node.height, scale, pinned: selected, currentVariant: previous.current });
+    useEffect(() => {
+        if (variant !== "none") previous.current = variant;
+    }, [variant]);
+    const src = access ? (variant === "thumbnail" && access.previewUrl ? access.previewUrl : access.url) : legacyURL;
+    if (!src) return <ViewerMediaStatus loading={loading} retry={retry} />;
+    return <CanvasReadyImage src={src} alt={node.title} className={node.metadata?.freeResize ? "object-fill" : "object-contain"} onRetry={retry} />;
+}
+
+function ViewerMediaStatus({ loading, retry }: { loading: boolean; retry: () => void }) {
+    return <div className="grid size-full place-items-center text-xs opacity-65">
+        {loading ? <Spin size="small" /> : <Button size="small" type="text" onClick={(event) => { event.stopPropagation(); retry(); }}>重新加载素材</Button>}
+    </div>;
 }

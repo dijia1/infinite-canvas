@@ -66,6 +66,7 @@ func TestSharedCanvasRoutesAndMaterials(t *testing.T) {
 		t.Fatalf("publication exposed uninvited canvas: %s", data)
 	}
 	reject("GET", path, watcher, "", 404)
+	reject("GET", path+"/media-access", watcher, "", 404)
 	reject("GET", path+"/materials/"+ownerMedia+"/access", watcher, "", 404)
 	ok("POST", path+"/members", owner, fmt.Sprintf(`{"recipientUserUids":[%q]}`, watcher))
 	reject("POST", path+"/members", watcher, fmt.Sprintf(`{"recipientUserUids":[%q]}`, other), 404)
@@ -91,6 +92,9 @@ func TestSharedCanvasRoutesAndMaterials(t *testing.T) {
 	var materials []service.CanvasMaterialView
 	if err := json.Unmarshal(ok("GET", path+"/materials", watcher, ""), &materials); err != nil || len(materials) != 2 {
 		t.Fatalf("sidebar uploads = %+v, err=%v", materials, err)
+	}
+	if data := ok("GET", path+"/media-access", watcher, ""); string(data) != "{}" {
+		t.Fatalf("graph batch exposed sidebar uploads: %s", data)
 	}
 	for _, entry := range materials {
 		if entry.Referenced || entry.CanRemove != (entry.ID == watcherMedia) || entry.Uploader == "" {
@@ -123,6 +127,12 @@ func TestSharedCanvasRoutesAndMaterials(t *testing.T) {
 	}
 	ok("PUT", personal, owner, fmt.Sprintf(`{"revision":1,"title":"现有画布改名","document":%s}`, sharedCanvasTestDocument(watcherMedia)))
 	reject("DELETE", path+"/materials/"+watcherMedia, watcher, "", 403)
+	var graphMedia map[string]service.MediaAccess
+	batch := ok("GET", path+"/media-access", watcher, "")
+	if err := json.Unmarshal(batch, &graphMedia); err != nil || len(graphMedia) != 1 || graphMedia[watcherMedia].ContentType != "image/png" || graphMedia[watcherMedia].URL == "" || graphMedia[watcherMedia].PreviewURL == "" {
+		t.Fatalf("graph media batch = %s, err=%v", batch, err)
+	}
+	reject("GET", path+"/media-access", other, "", 404)
 	if err := json.Unmarshal(ok("GET", path+"/revision", watcher, ""), &state); err != nil || state.Revision != 2 || !state.Shared {
 		t.Fatalf("viewer revision after owner's save = %+v, err=%v", state, err)
 	}
@@ -139,6 +149,7 @@ func TestSharedCanvasRoutesAndMaterials(t *testing.T) {
 	reject("GET", path+"/materials/"+second+"/access", watcher, "", 404)
 	ok("DELETE", path+"/members/"+watcher, owner, "")
 	reject("GET", path+"/revision", watcher, "", 404)
+	reject("GET", path+"/media-access", watcher, "", 404)
 	reject("GET", path+"/materials/"+ownerMedia+"/access", watcher, "", 404)
 	ok("POST", path+"/members", owner, fmt.Sprintf(`{"recipientUserUids":[%q]}`, watcher))
 	ok("DELETE", path+"/sharing", owner, "")
