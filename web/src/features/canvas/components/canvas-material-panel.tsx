@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type PointerEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { App, Button, Checkbox, Dropdown, Empty, Progress, Segmented, Spin } from "antd";
+import { App, Button, Dropdown, Empty, Progress, Segmented, Spin } from "antd";
 import { Download, Image, Images, LocateFixed, Trash2, Upload, Video } from "lucide-react";
 import { saveAs } from "file-saver";
 import { canvasMaterialAccess, canvasMaterialsKey, canvasMaterialURL, fetchCanvasMaterials, isCanvasAccessRevoked, removeCanvasMaterial, uploadCanvasMaterial, type CanvasMaterial, type CanvasScope } from "@/services/api/shared-canvas";
@@ -36,10 +36,13 @@ function formatMaterialDuration(seconds: number) {
 export function CanvasMaterialPanel({ scope, open, onClose, revision, referencedIDs, onLocate, onDragAsset, onAccessRevoked }: PanelProps) {
     const { message, modal } = App.useApp();
     const { ownerUid, projectId } = scope;
-    const input = useRef<HTMLInputElement>(null);
+    const list = useRef<HTMLDivElement>(null);
     const [category, setCategory] = useState<"upload" | "generated">("upload");
-    const [multiSelect, setMultiSelect] = useState(false);
     const [selected, setSelected] = useState<Set<string>>(new Set());
+    const [box, setBox] = useState<{ left: number; top: number; width: number; height: number }>();
+    const boxDrag = useRef<{ x: number; y: number; base: Set<string>; moved: boolean } | null>(null);
+    const [dropping, setDropping] = useState(false);
+    const dropDepth = useRef(0);
     const [upload, setUpload] = useState<{ name: string; percent: number }>();
     const [preview, setPreview] = useState<{ id: string; title: string; url?: string; video: boolean }>();
     const previewRequest = useRef<AbortController | null>(null);
@@ -136,6 +139,78 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, referenced
         }
         setUpload(undefined);
     };
+    // Dropping files anywhere on the drawer uploads them. Thumbnail drags carry
+    // no files, so they pass through to the canvas.
+    const carriesFiles = (event: DragEvent) => Array.from(event.dataTransfer.types).includes("Files");
+    const dropHandlers = {
+        onDragEnter: (event: DragEvent) => {
+            if (!carriesFiles(event)) return;
+            event.preventDefault();
+            dropDepth.current += 1;
+            setDropping(true);
+        },
+        onDragOver: (event: DragEvent) => {
+            if (!carriesFiles(event)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = upload ? "none" : "copy";
+        },
+        onDragLeave: (event: DragEvent) => {
+            if (!carriesFiles(event)) return;
+            dropDepth.current = Math.max(0, dropDepth.current - 1);
+            if (!dropDepth.current) setDropping(false);
+        },
+        onDrop: (event: DragEvent) => {
+            if (!carriesFiles(event)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            dropDepth.current = 0;
+            setDropping(false);
+            const files = Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith("image/") || file.type === "video/mp4");
+            if (!files.length) {
+                message.warning("只能上传图片或 MP4 视频");
+                return;
+            }
+            if (upload) {
+                message.warning("上一批还在上传，请稍后再拖入");
+                return;
+            }
+            setCategory("upload");
+            void handleUpload(files);
+        },
+    };
+    // Box selection starts on empty space. Holding Ctrl or Command adds to the
+    // current selection; a plain click on empty space clears it.
+    const beginBox = (event: PointerEvent<HTMLDivElement>) => {
+        if (event.button !== 0 || (event.target as HTMLElement).closest("[data-material-card], button, a")) return;
+        boxDrag.current = { x: event.clientX, y: event.clientY, base: event.metaKey || event.ctrlKey ? new Set(selected) : new Set(), moved: false };
+        event.currentTarget.setPointerCapture(event.pointerId);
+    };
+    const moveBox = (event: PointerEvent<HTMLDivElement>) => {
+        const drag = boxDrag.current;
+        const host = list.current;
+        if (!drag || !host) return;
+        const left = Math.min(drag.x, event.clientX), right = Math.max(drag.x, event.clientX);
+        const top = Math.min(drag.y, event.clientY), bottom = Math.max(drag.y, event.clientY);
+        if (!drag.moved && right - left < 4 && bottom - top < 4) return;
+        drag.moved = true;
+        const bounds = host.getBoundingClientRect();
+        setBox({ left: left - bounds.left + host.scrollLeft, top: top - bounds.top + host.scrollTop, width: right - left, height: bottom - top });
+        const next = new Set(drag.base);
+        for (const card of host.querySelectorAll<HTMLElement>("[data-material-card]")) {
+            const rect = card.getBoundingClientRect();
+            const id = card.dataset.materialCard;
+            if (id && rect.left < right && rect.right > left && rect.top < bottom && rect.bottom > top) next.add(id);
+        }
+        setSelected(next);
+    };
+    const endBox = (event: PointerEvent<HTMLDivElement>) => {
+        const drag = boxDrag.current;
+        if (!drag) return;
+        boxDrag.current = null;
+        setBox(undefined);
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+        if (!drag.moved) setSelected(drag.base);
+    };
     const startDrag = (item: CanvasMaterial, event: DragEvent) => {
         const asset = canvasMaterialAsAsset(item);
         event.dataTransfer.effectAllowed = "copy";
@@ -148,19 +223,16 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, referenced
     };
 
     return <>
-        <MaterialDrawer open={open} title="画布素材" closeLabel="关闭画布素材" onClose={onClose} side="right">
+        <MaterialDrawer open={open} title="画布素材" closeLabel="关闭画布素材" onClose={onClose} side="right" dropHandlers={dropHandlers}>
+            {dropping ? <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center border-2 border-dashed border-blue-500 bg-background/85">
+                <span className="flex items-center gap-2 text-sm"><Upload className="size-4" />{upload ? "上一批还在上传" : "松开上传到素材栏"}</span>
+            </div> : null}
             <div className="flex flex-col gap-3 border-b border-stone-200 p-4 dark:border-stone-800">
                 <Segmented block value={category} onChange={setCategory} options={[{ label: "素材", value: "upload" }, { label: "成品", value: "generated" }]} />
-                {category === "upload" ? <Button block type="dashed" icon={<Upload className="size-4" />} disabled={!!upload} onClick={() => input.current?.click()}>上传图片或视频</Button> : null}
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <Button onClick={() => { setMultiSelect(!multiSelect); setSelected(new Set()); }}>{multiSelect ? "取消多选" : "多选"}</Button>
-                    {multiSelect ? <Button type="primary" icon={<Download className="size-4" />} disabled={!selected.size || downloading} onClick={() => downloadItems(selected)}>下载 {selected.size} 项</Button> : null}
-                    <input ref={input} className="hidden" type="file" multiple accept="image/*,video/mp4" onChange={(event) => {
-                        const files = Array.from(event.target.files ?? []);
-                        event.target.value = "";
-                        if (files.length && !upload) void handleUpload(files);
-                    }} />
-                </div>
+                {selected.size ? <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <Button type="primary" icon={<Download className="size-4" />} disabled={downloading} onClick={() => downloadItems(selected)}>下载 {selected.size} 项</Button>
+                    <Button onClick={() => setSelected(new Set())}>取消选择</Button>
+                </div> : null}
                 {upload ? <div role="status" className="text-xs"><span className="block truncate">{upload.name}</span><Progress percent={upload.percent} size="small" /></div> : null}
                 {download ? <div role="status" className="space-y-2 text-xs">
                     <div>已发起 {download.issued} · 失败 {download.failed} · 跳过 {download.skipped}{download.phase === "cancelled" ? " · 已取消" : ""}</div>
@@ -172,18 +244,14 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, referenced
                     </div>}
                 </div> : null}
             </div>
-            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
+            <div ref={list} className="relative min-h-0 flex-1 select-none space-y-5 overflow-y-auto p-4" onPointerDown={beginBox} onPointerMove={moveBox} onPointerUp={endBox} onPointerCancel={endBox}>
+                {box ? <div aria-hidden className="pointer-events-none absolute z-10 border border-blue-500 bg-blue-500/15" style={box} /> : null}
                 {materials.isPending && open ? <div className="text-center"><Spin /></div> : materials.isError ? <div role="alert" className="space-y-2 text-sm">
                     <p>{materials.error.message}</p><Button size="small" onClick={() => void refetch()}>重新加载</Button>
                 </div> : !days.size ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={category === "generated" ? "暂无成品" : "暂无素材"} /> : null}
                 {Array.from(days, ([day, items]) => {
-                    const dayIDs = items.map((item) => item.id);
-                    const checked = dayIDs.every((id) => selected.has(id));
                     return <section key={day} className="space-y-3">
-                        <h3 className="flex items-center gap-2 text-sm font-medium">
-                            {multiSelect ? <Checkbox aria-label={`选择 ${day} 的全部素材`} checked={checked} indeterminate={!checked && dayIDs.some((id) => selected.has(id))} onChange={(event) => toggle(dayIDs, event.target.checked)} /> : null}
-                            {day}
-                        </h3>
+                        <h3 className="text-sm font-medium">{day}</h3>
                         {(["video", "image"] as const).map((type) => {
                             const group = items.filter((item) => item.contentType.startsWith(type + "/"));
                             if (!group.length) return null;
@@ -195,7 +263,8 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, referenced
                                         const isSelected = selected.has(item.id);
                                         return <Dropdown key={item.id} trigger={["contextMenu"]} menu={{ items: [
                                             { key: "locate", label: "定位到画布", icon: <LocateFixed className="size-4" />, disabled: !referencedIDs.has(item.id), onClick: () => onLocate(item.id) },
-                                            { key: "download", label: "下载", icon: <Download className="size-4" />, disabled: downloading, onClick: () => downloadItems([item.id]) },
+                                            // Right-clicking one of several selected items acts on the whole selection.
+                                            { key: "download", label: isSelected && selected.size > 1 ? `下载 ${selected.size} 项` : "下载", icon: <Download className="size-4" />, disabled: downloading, onClick: () => downloadItems(isSelected && selected.size > 1 ? selected : [item.id]) },
                                             ...(item.canRemove ? [{ key: "remove", label: "移除", danger: true, icon: <Trash2 className="size-4" />, onClick: () => modal.confirm({
                                                 title: "移除上传登记？", content: filename, okText: "移除", cancelText: "取消",
                                                 onOk: async () => {
@@ -208,20 +277,20 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, referenced
                                                 },
                                             }) }] : []),
                                         ] }}>
-                                            <button type="button" data-material-card title={filename} aria-label={`${multiSelect ? "选择" : "预览"} ${filename}`}
-                                                aria-pressed={multiSelect ? isSelected : undefined}
-                                                draggable={!!onDragAsset && !multiSelect}
+                                            <button type="button" data-material-card={item.id} title={filename} aria-label={`预览 ${filename}`}
+                                                aria-pressed={isSelected}
+                                                draggable={!!onDragAsset}
                                                 className={`relative min-w-0 cursor-pointer overflow-hidden rounded-lg border border-stone-200 text-left dark:border-stone-700 ${isSelected ? "ring-2 ring-blue-500" : ""}`}
                                                 onDragStart={(event) => startDrag(item, event)}
                                                 onDragEnd={() => onDragAsset?.(null)}
-                                                onClick={() => multiSelect ? toggle([item.id], !isSelected) : void openPreview(item)}>
+                                                onClick={(event) => event.metaKey || event.ctrlKey ? toggle([item.id], !isSelected) : void openPreview(item)}>
                                                 <div className="relative flex aspect-square items-center justify-center bg-stone-100 dark:bg-stone-800">
                                                     {type === "video" ? <Video className="size-4 text-stone-400" /> : <Image className="size-4 text-stone-400" />}
                                                     {item.previewUrl ? <img key={item.previewUrl} src={canvasMaterialURL(item.previewUrl)} alt="" draggable={false} loading="lazy" className="absolute inset-0 size-full object-cover"
                                                         onError={(event) => { event.currentTarget.style.visibility = "hidden"; }} /> : null}
                                                     {type === "video" ? <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 text-[10px] leading-4 text-white">{item.duration > 0 ? formatMaterialDuration(item.duration) : "视频"}</span> : null}
                                                     {item.uploader ? <span className="absolute left-1 top-1 max-w-[70%] truncate rounded bg-black/70 px-1 text-[10px] leading-4 text-white" title={item.uploader}>{item.uploader}</span> : null}
-                                                    {multiSelect ? <span aria-hidden className={`absolute right-1 top-1 grid size-4 place-items-center rounded border border-white text-xs ${isSelected ? "bg-blue-600 text-white" : "bg-black/60"}`}>{isSelected ? "✓" : ""}</span> : null}
+                                                    {isSelected ? <span aria-hidden className="absolute right-1 top-1 grid size-4 place-items-center rounded border border-white bg-blue-600 text-xs text-white">✓</span> : null}
                                                 </div>
                                             </button>
                                         </Dropdown>;

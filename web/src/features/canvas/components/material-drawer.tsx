@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode, TransitionEvent } from "react";
+import type { HTMLAttributes, ReactNode, TransitionEvent } from "react";
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 
@@ -13,6 +13,7 @@ export function MaterialDrawer({
     onPointerLeave,
     children,
     side = "left",
+    dropHandlers,
 }: {
     open: boolean;
     title: string;
@@ -22,6 +23,8 @@ export function MaterialDrawer({
     onPointerLeave?: () => void;
     children: ReactNode;
     side?: "left" | "right";
+    // The whole drawer, title bar included, accepts a drop when these are set.
+    dropHandlers?: Pick<HTMLAttributes<HTMLElement>, "onDragEnter" | "onDragOver" | "onDragLeave" | "onDrop">;
 }) {
     const [mounted, setMounted] = useState(open);
     const [visible, setVisible] = useState(false);
@@ -57,6 +60,7 @@ export function MaterialDrawer({
             onPointerEnter={onPointerEnter}
             onPointerLeave={onPointerLeave}
             onTransitionEnd={handleTransitionEnd}
+            {...dropHandlers}
         >
             <div className="flex h-16 shrink-0 items-center justify-between border-b border-stone-200 px-4 dark:border-stone-800">
                 <h2 className="text-base font-medium">{title}</h2>
