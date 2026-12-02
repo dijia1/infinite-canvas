@@ -122,7 +122,7 @@ export function CanvasProjectCard({ project, scope, shared = false, invitation =
             <div className="mt-8 flex items-end justify-between gap-3">
                 <div className="flex min-w-0 flex-col gap-1">
                     <p className="text-xs text-stone-500">更新于 {new Date(project.updatedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</p>
-                    <div className="flex min-w-0 items-center gap-2">
+                    <div className="flex h-5 min-w-0 items-center gap-2">
                         <CanvasSyncFeedback projectId={project.id} />
                         {invitation ? <span className="truncate text-xs text-stone-600 dark:text-stone-400">{invitedCount ? `已邀请 ${invitedCount} 人` : "还没有邀请"}</span>
                             : shared ? <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-stone-300 px-2 text-xs leading-[18px] text-stone-700 dark:border-white/20 dark:text-stone-200"><Users className="size-3" />已共享</span> : null}

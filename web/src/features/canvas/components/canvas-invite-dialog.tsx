@@ -21,7 +21,7 @@ export function CanvasInvitedAvatars({ scope }: { scope: CanvasScope }) {
     if (!items.length) return null;
     return (
         <div className="flex items-center" role="img" aria-label={`已邀请 ${items.length} 人`}>
-            {items.slice(0, 3).map((member, index) => <MemberInitial key={member.userUid} name={member.displayName} className={`size-7 ring-2 ring-background ${index ? "-ml-2" : ""}`} />)}
+            {items.slice(0, 3).map((member, index) => <MemberInitial key={member.userUid} name={member.displayName} className={`size-7 ring-2 ring-background ${index ? "-ml-1.5" : ""}`} />)}
             {items.length > 3 ? <span className="ml-1.5 text-xs text-stone-600 dark:text-stone-400">+{items.length - 3}</span> : null}
         </div>
     );
@@ -75,15 +75,17 @@ export function CanvasInviteDialog({ scope, title, open, onClose }: { scope: Can
     };
     return (
         <Modal title="邀请成员" open={open} centered onCancel={onClose} modalRender={(content) => <div onClick={stopCanvasShareEvent}>{content}</div>}
-            footer={<div className="flex items-center gap-2">
-                <Button className="mr-auto" type="text" danger disabled={change.isPending} onClick={() => modal.confirm({
+            footer={<div className="flex items-center justify-between gap-2">
+                <Button type="text" danger disabled={change.isPending} onClick={() => modal.confirm({
                     title: "取消共享？",
                     content: "邀请名单将清空，受邀成员将失去访问权限。画布和素材仍保留在你的画布中。",
                     okText: "取消共享", cancelText: "返回",
                     onOk: () => change.mutateAsync({ type: "unshare" }),
                 })}>取消共享</Button>
-                <Button onClick={onClose}>关闭</Button>
-                <Button type="primary" disabled={!selected.length} loading={change.isPending} onClick={() => change.mutate({ type: "invite", uids: selected })}>邀请 {selected.length} 位成员</Button>
+                <div className="flex items-center gap-2">
+                    <Button onClick={onClose}>关闭</Button>
+                    <Button type="primary" disabled={!selected.length} loading={change.isPending} onClick={() => change.mutate({ type: "invite", uids: selected })}>邀请 {selected.length} 位成员</Button>
+                </div>
             </div>}>
             {title ? <p className="mb-4 truncate text-sm text-stone-500 dark:text-stone-400">{title}</p> : null}
             <Input.Search
@@ -117,7 +119,7 @@ export function CanvasInviteDialog({ scope, title, open, onClose }: { scope: Can
                         <span className="min-w-0 flex-1 truncate text-sm">{describeCanvasShareRecipient(member)}</span>
                         <Button type="text" size="small" disabled={change.isPending} onClick={() => change.mutate({ type: "remove", uid: member.userUid })}>移除</Button>
                     </div>
-                )) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={members.isPending ? "正在加载" : members.isError ? "读取名单失败" : "暂无受邀成员"} />}
+                )) : members.isError ? <p className="py-2 text-sm text-red-600 dark:text-red-400">读取名单失败</p> : null}
             </div>
         </Modal>
     );

@@ -86,7 +86,7 @@ export function CanvasShareDialog({ projectId, title, revision, open, onClose, s
                 </>
             }
         >
-            <Segmented block className="mb-4" value={mode} onChange={setMode} options={[{ label: "发送副本", value: "copy" }, { label: "分享到共享画布", value: "publish" }]} />
+            <div className="mb-4"><Segmented block value={mode} onChange={setMode} options={[{ label: "发送副本", value: "copy" }, { label: "分享到共享画布", value: "publish" }]} /></div>
             {mode === "copy" ? <>
             <p className="mb-4 text-sm text-stone-500 dark:text-stone-400">接收者会获得可独立编辑的画布副本，图片和视频会复制为接收者独立拥有的资源。视频需先完成上传或生成。</p>
             <Input.Search
@@ -119,8 +119,8 @@ export function CanvasShareDialog({ projectId, title, revision, open, onClose, s
             </div>
             {(recipients.data?.total || 0) > PAGE_SIZE ? <Pagination className="mt-3" current={page} pageSize={PAGE_SIZE} total={recipients.data?.total} showSizeChanger={false} onChange={setPage} /> : null}
             </> : <div className="text-sm leading-6">
-                <p>「{title}」{shared ? "已经在共享画布里。" : "会出现在共享画布里。"}</p>
-                {shared ? null : <p className="text-stone-500 dark:text-stone-400">邀请成员之前，其他人看不到它。</p>}
+                <p className="mb-1">「{title}」{shared ? "已经在共享画布里。" : "会出现在共享画布里。"}</p>
+                {shared ? null : <p className="mb-0 text-stone-500 dark:text-stone-400">邀请成员之前，其他人看不到它。</p>}
             </div>}
         </Modal>
     );
