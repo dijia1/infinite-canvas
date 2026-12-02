@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { portalSessionQuery } from "@/services/api/session";
 import { canvasRevisionKey, fetchCanvasRevision } from "@/services/api/shared-canvas";
 import type { MediaAsset } from "@/stores/use-asset-store";
-import { CanvasInviteDialog } from "../components/canvas-invite-dialog";
+import { CanvasInviteDialog, CanvasInvitedAvatars } from "../components/canvas-invite-dialog";
 import { CanvasMaterialPanel } from "../components/canvas-material-panel";
 import { locateCanvasMaterial, nodeMaterialID } from "../utils/canvas-materials";
 
@@ -20,7 +20,7 @@ import { useNavigationRoute } from "@/components/layout/use-navigation-route";
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, ReactNode, SetStateAction } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ImageIcon, Images, List, Plus, Redo2, Settings2, Trash2, Undo2, Upload, Video } from "lucide-react";
+import { ImageIcon, Images, List, Plus, Redo2, Settings2, Trash2, Undo2, Upload, UserPlus, Video } from "lucide-react";
 import { DownloadProgress, useImageDownloads, useVideoDownloads } from "@/components/image-download-progress";
 
 import { getImageGenerationTask, getImageGenerationTaskByClientRequest, resumeImageGenerationTask, requestEdit, requestGeneration, uploadUserImage } from "@/services/api/image";
@@ -2340,13 +2340,16 @@ function InfiniteCanvasPage() {
                     onUndo={isProjectReadonly ? () => undefined : undo}
                     onRedo={isProjectReadonly ? () => undefined : redo}
                     actions={ownerUid ? <>
-                        {canvasSharing.data?.shared && !isProjectReadonly ? <Button aria-label="邀请观看" onClick={() => setCanvasInviteOpen(true)}>邀请</Button> : null}
+                        {canvasSharing.data?.shared && !isProjectReadonly ? <>
+                            <CanvasInvitedAvatars scope={canvasScope} />
+                            <Button type="primary" icon={<UserPlus className="size-4" />} aria-label="邀请成员" onClick={() => setCanvasInviteOpen(true)}>邀请</Button>
+                        </> : null}
                         <Button aria-expanded={canvasMaterialsOpen} icon={<Images className="size-4" />} onClick={() => setCanvasMaterialsOpen((value) => !value)}>素材</Button>
                     </> : null}
                 />
 
                 {ownerUid ? <>
-                    <CanvasInviteDialog scope={canvasScope} open={canvasInviteOpen} onClose={() => setCanvasInviteOpen(false)} />
+                    <CanvasInviteDialog scope={canvasScope} title={currentProject?.title} open={canvasInviteOpen} onClose={() => setCanvasInviteOpen(false)} />
                     <CanvasMaterialPanel key={JSON.stringify([ownerUid, projectId])} scope={canvasScope} open={canvasMaterialsOpen} onClose={() => setCanvasMaterialsOpen(false)}
                         revision={projectSync?.serverRevision ?? undefined} referencedIDs={materialIDs} onLocate={locateMaterial} onDragAsset={isProjectReadonly ? undefined : onCanvasMaterialDrag} />
                 </> : null}

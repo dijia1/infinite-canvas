@@ -97,6 +97,9 @@ function ViewerScene({ scope, project, ownerName, loadError, onReload, onAccessR
         return () => observer.disconnect();
     }, []);
     const deselect = useCallback(() => setSelected(undefined), []);
+    const selectedNode = selected ? nodeMap.get(selected) : undefined;
+    const selectedMaterial = selectedNode ? nodeMaterialID(selectedNode) : undefined;
+    const selectedIsImage = selectedNode?.type === CanvasNodeType.Image;
     const locate = (id: string) => {
         const panelWidth = Math.min(416, window.innerWidth - 32);
         const remaining = size.width - panelWidth;
@@ -135,7 +138,10 @@ function ViewerScene({ scope, project, ownerName, loadError, onReload, onAccessR
                 <header className="pointer-events-none absolute inset-x-0 top-0 z-40 flex items-start justify-between gap-3 p-4">
                     <div className="min-w-0 rounded-lg bg-background/90 px-3 py-2 shadow-sm">
                         <h1 className="truncate text-sm font-semibold">{project.title}</h1>
-                        <div className="flex gap-2 truncate text-xs text-stone-500 dark:text-stone-400"><span>{ownerName}</span><span>只读</span></div>
+                        <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-stone-600 dark:text-stone-400">
+                            {ownerName ? <span className="truncate">{ownerName} 的画布</span> : null}
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-stone-300 px-2 leading-[18px] text-stone-700 dark:border-white/20 dark:text-stone-200"><Eye className="size-3" />只读</span>
+                        </div>
                     </div>
                     <Button className="pointer-events-auto" icon={<Images className="size-4" />} aria-expanded={open} onClick={() => setOpen((value) => !value)}>素材</Button>
                 </header>
@@ -177,6 +183,14 @@ function ViewerScene({ scope, project, ownerName, loadError, onReload, onAccessR
                         return menu.length ? <Dropdown key={node.id} trigger={["contextMenu"]} menu={{ items: menu }}>{card}</Dropdown> : card;
                     })}
                 </InfiniteCanvas>
+                {selectedNode && (selectedMaterial || (selectedIsImage && selectedNode.metadata?.content)) ? (
+                    // Screen position of the selected card's top-left corner; the canvas fills this element.
+                    <div className="absolute z-30 flex -translate-y-full gap-1 rounded-lg border border-stone-200 bg-background p-1 shadow-sm dark:border-stone-700"
+                        style={{ left: selectedNode.position.x * viewport.k + viewport.x, top: selectedNode.position.y * viewport.k + viewport.y - 8 }}>
+                        {selectedIsImage ? <Button type="text" size="small" icon={<Eye className="size-4" />} onClick={() => void previewImage(selectedNode, selectedMaterial)}>查看大图</Button> : null}
+                        {selectedMaterial ? <Button type="text" size="small" icon={<Download className="size-4" />} onClick={() => void downloadNode(selectedNode, selectedMaterial)}>下载</Button> : null}
+                    </div>
+                ) : null}
                 {minimap ? <Minimap nodes={nodes} viewport={viewport} viewportSize={size} onViewportChange={setViewport} /> : null}
                 <CanvasZoomControls viewing scale={viewport.k} onScaleChange={(scale) => setViewport((prev) => ({
                     k: scale, x: size.width / 2 - (size.width / 2 - prev.x) * scale / prev.k, y: size.height / 2 - (size.height / 2 - prev.y) * scale / prev.k,

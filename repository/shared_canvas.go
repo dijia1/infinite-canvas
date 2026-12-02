@@ -58,7 +58,8 @@ func ListSharedCanvases(actor string) ([]model.SharedCanvasSummary, error) {
 	}
 	items := make([]model.SharedCanvasSummary, 0)
 	err = db.Model(&model.CanvasProject{}).
-		Select(canvasSummaryColumns+", canvas_projects.owner_uid, COALESCE(NULLIF(m.display_name, ''), canvas_projects.owner_uid) AS owner_name, canvas_projects.owner_uid = ? AS mine", actor).
+		Select(canvasSummaryColumns+", canvas_projects.owner_uid, COALESCE(NULLIF(m.display_name, ''), canvas_projects.owner_uid) AS owner_name, canvas_projects.owner_uid = ? AS mine, "+
+			"CASE WHEN canvas_projects.owner_uid = ? THEN (SELECT COUNT(*) FROM shared_canvas_viewers c WHERE c.owner_uid = canvas_projects.owner_uid AND c.project_id = canvas_projects.id) ELSE 0 END AS viewer_count", actor, actor).
 		Joins(canvasSummaryDocument).
 		Joins("JOIN shared_canvases s ON s.owner_uid = canvas_projects.owner_uid AND s.project_id = canvas_projects.id").
 		Joins("LEFT JOIN portal_members m ON m.user_uid = canvas_projects.owner_uid").

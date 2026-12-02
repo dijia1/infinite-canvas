@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy, Pencil, Share2, Trash2, UserPlus, X } from "lucide-react";
+import { Check, Copy, Pencil, Share2, Trash2, UserPlus, Users, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { App, Button, Input } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -17,7 +17,7 @@ import { createCanvasProjectCardActionGate, describeCanvasSummaryCounts, loadCan
 
 type CanvasProjectCardAction = "copy" | "rename" | "share";
 
-export function CanvasProjectCard({ project, scope, shared = false, invitation = false }: { project: CanvasSummary; scope?: CanvasScope; shared?: boolean; invitation?: boolean }) {
+export function CanvasProjectCard({ project, scope, shared = false, invitation = false, invitedCount = 0 }: { project: CanvasSummary; scope?: CanvasScope; shared?: boolean; invitation?: boolean; invitedCount?: number }) {
     const { message } = App.useApp();
     const router = useRouter();
     const withProjectMutation = useCanvasStore((state) => state.withProjectMutation);
@@ -115,7 +115,6 @@ export function CanvasProjectCard({ project, scope, shared = false, invitation =
                         }}
                     >
                         <h2 className="truncate text-xl font-semibold">{project.title}</h2>
-                        {shared && !invitation ? <span className="text-xs text-stone-500">已共享</span> : null}
                         <p className="mt-3 text-sm leading-6 text-stone-600 dark:text-stone-400">{describeCanvasSummaryCounts(project)}</p>
                     </button>
                 )}
@@ -123,7 +122,11 @@ export function CanvasProjectCard({ project, scope, shared = false, invitation =
             <div className="mt-8 flex items-end justify-between gap-3">
                 <div className="flex min-w-0 flex-col gap-1">
                     <p className="text-xs text-stone-500">更新于 {new Date(project.updatedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</p>
-                    <CanvasSyncFeedback projectId={project.id} />
+                    <div className="flex min-w-0 items-center gap-2">
+                        <CanvasSyncFeedback projectId={project.id} />
+                        {invitation ? <span className="truncate text-xs text-stone-600 dark:text-stone-400">{invitedCount ? `已邀请 ${invitedCount} 人` : "还没有邀请"}</span>
+                            : shared ? <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-stone-300 px-2 text-xs leading-[18px] text-stone-700 dark:border-white/20 dark:text-stone-200"><Users className="size-3" />已共享</span> : null}
+                    </div>
                 </div>
                 <div className="flex items-center gap-1" onClick={(event) => event.stopPropagation()}>
                     {editing ? (
@@ -162,8 +165,8 @@ export function CanvasProjectCard({ project, scope, shared = false, invitation =
                     )}
                 </div>
             </div>
-            {shareRevision !== null && shareStatus.allowed && shareStatus.revision === shareRevision ? <CanvasShareDialog scope={scope} shared={shared} projectId={project.id} revision={shareRevision} open={shareOpen} onClose={() => setShareOpen(false)} /> : null}
-            {scope && invitation ? <CanvasInviteDialog scope={scope} open={inviteOpen} onClose={() => setInviteOpen(false)} /> : null}
+            {shareRevision !== null && shareStatus.allowed && shareStatus.revision === shareRevision ? <CanvasShareDialog scope={scope} shared={shared} title={project.title} projectId={project.id} revision={shareRevision} open={shareOpen} onClose={() => setShareOpen(false)} /> : null}
+            {scope && invitation ? <CanvasInviteDialog scope={scope} title={project.title} open={inviteOpen} onClose={() => setInviteOpen(false)} /> : null}
         </article>
     );
 }

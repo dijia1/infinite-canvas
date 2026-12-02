@@ -19,7 +19,7 @@ export function stopCanvasShareEvent(event: { stopPropagation: () => void }) {
     event.stopPropagation();
 }
 
-export function CanvasShareDialog({ projectId, revision, open, onClose, scope, shared }: { projectId: string; revision: number; open: boolean; onClose: () => void; scope?: CanvasScope; shared: boolean }) {
+export function CanvasShareDialog({ projectId, title, revision, open, onClose, scope, shared }: { projectId: string; title: string; revision: number; open: boolean; onClose: () => void; scope?: CanvasScope; shared: boolean }) {
     const { message } = App.useApp();
     const queryClient = useQueryClient();
     const [mode, setMode] = useState<"copy" | "publish">("copy");
@@ -79,9 +79,9 @@ export function CanvasShareDialog({ projectId, revision, open, onClose, scope, s
                 <>
                     <Button onClick={onClose}>取消</Button>
                     {mode === "copy" ? <Button type="primary" loading={share.isPending} disabled={!selected.length} onClick={() => share.mutate()}>
-                        发送给 {selected.length} 位成员
+                        分享给 {selected.length} 位成员
                     </Button> : <Button type="primary" loading={publish.isPending} disabled={shared || !scope} onClick={() => publish.mutate()}>
-                        {shared ? "已分享" : "确认分享"}
+                        {shared ? "已分享" : "分享到共享画布"}
                     </Button>}
                 </>
             }
@@ -118,7 +118,10 @@ export function CanvasShareDialog({ projectId, revision, open, onClose, scope, s
                 )}
             </div>
             {(recipients.data?.total || 0) > PAGE_SIZE ? <Pagination className="mt-3" current={page} pageSize={PAGE_SIZE} total={recipients.data?.total} showSizeChanger={false} onChange={setPage} /> : null}
-            </> : null}
+            </> : <div className="text-sm leading-6">
+                <p>「{title}」{shared ? "已经在共享画布里。" : "会出现在共享画布里。"}</p>
+                {shared ? null : <p className="text-stone-500 dark:text-stone-400">邀请成员之前，其他人看不到它。</p>}
+            </div>}
         </Modal>
     );
 }

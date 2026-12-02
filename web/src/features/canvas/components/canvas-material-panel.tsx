@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { App, Button, Checkbox, Dropdown, Empty, Progress, Segmented, Spin } from "antd";
-import { Download, Image, Images, LocateFixed, Play, Plus, Trash2, Video } from "lucide-react";
+import { Download, Image, Images, LocateFixed, Trash2, Upload, Video } from "lucide-react";
 import { saveAs } from "file-saver";
 import { canvasMaterialAccess, canvasMaterialsKey, canvasMaterialURL, fetchCanvasMaterials, isCanvasAccessRevoked, removeCanvasMaterial, uploadCanvasMaterial, type CanvasMaterial, type CanvasScope } from "@/services/api/shared-canvas";
 import { createDownloadQueue } from "@/services/download-queue";
@@ -27,6 +27,11 @@ type PanelProps = {
     onAccessRevoked?: () => void;
 };
 const dateLabel = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
+
+function formatMaterialDuration(seconds: number) {
+    const total = Math.round(seconds);
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
 
 export function CanvasMaterialPanel({ scope, open, onClose, revision, referencedIDs, onLocate, onDragAsset, onAccessRevoked }: PanelProps) {
     const { message, modal } = App.useApp();
@@ -146,8 +151,8 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, referenced
         <MaterialDrawer open={open} title="画布素材" closeLabel="关闭画布素材" onClose={onClose} side="right">
             <div className="flex flex-col gap-3 border-b border-stone-200 p-4 dark:border-stone-800">
                 <Segmented block value={category} onChange={setCategory} options={[{ label: "素材", value: "upload" }, { label: "成品", value: "generated" }]} />
+                {category === "upload" ? <Button block type="dashed" icon={<Upload className="size-4" />} disabled={!!upload} onClick={() => input.current?.click()}>上传图片或视频</Button> : null}
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    {category === "upload" ? <Button icon={<Plus className="size-4" />} disabled={!!upload} onClick={() => input.current?.click()}>上传</Button> : null}
                     <Button onClick={() => { setMultiSelect(!multiSelect); setSelected(new Set()); }}>{multiSelect ? "取消多选" : "多选"}</Button>
                     {multiSelect ? <Button type="primary" icon={<Download className="size-4" />} disabled={!selected.size || downloading} onClick={() => downloadItems(selected)}>下载 {selected.size} 项</Button> : null}
                     <input ref={input} className="hidden" type="file" multiple accept="image/*,video/mp4" onChange={(event) => {
@@ -210,14 +215,14 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, referenced
                                                 onDragStart={(event) => startDrag(item, event)}
                                                 onDragEnd={() => onDragAsset?.(null)}
                                                 onClick={() => multiSelect ? toggle([item.id], !isSelected) : void openPreview(item)}>
-                                                <div className="relative flex aspect-[4/3] items-center justify-center bg-stone-100 dark:bg-stone-800">
+                                                <div className="relative flex aspect-square items-center justify-center bg-stone-100 dark:bg-stone-800">
                                                     {type === "video" ? <Video className="size-4 text-stone-400" /> : <Image className="size-4 text-stone-400" />}
                                                     {item.previewUrl ? <img key={item.previewUrl} src={canvasMaterialURL(item.previewUrl)} alt="" draggable={false} loading="lazy" className="absolute inset-0 size-full object-cover"
                                                         onError={(event) => { event.currentTarget.style.visibility = "hidden"; }} /> : null}
-                                                    {type === "video" ? <span className="absolute bottom-1 left-1 flex items-center gap-1 rounded bg-black/70 px-1 text-[10px] text-white"><Play className="size-2.5" />{item.duration > 0 ? `${item.duration.toFixed(1)}s` : "视频"}</span> : null}
+                                                    {type === "video" ? <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 text-[10px] leading-4 text-white">{item.duration > 0 ? formatMaterialDuration(item.duration) : "视频"}</span> : null}
+                                                    {item.uploader ? <span className="absolute left-1 top-1 max-w-[70%] truncate rounded bg-black/70 px-1 text-[10px] leading-4 text-white" title={item.uploader}>{item.uploader}</span> : null}
                                                     {multiSelect ? <span aria-hidden className={`absolute right-1 top-1 grid size-4 place-items-center rounded border border-white text-xs ${isSelected ? "bg-blue-600 text-white" : "bg-black/60"}`}>{isSelected ? "✓" : ""}</span> : null}
                                                 </div>
-                                                {item.uploader ? <span className="block truncate px-1.5 py-1 text-[10px] text-stone-600 dark:text-stone-400" title={item.uploader}>{item.uploader}</span> : null}
                                             </button>
                                         </Dropdown>;
                                     })}

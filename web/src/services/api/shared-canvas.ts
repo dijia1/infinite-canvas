@@ -6,7 +6,7 @@ import { ApiRequestError, apiDelete, apiGet, apiPost } from "./request";
 import { prepareVideoUpload, type VideoMediaAccess } from "./video-media";
 
 export type CanvasScope = { ownerUid: string; projectId: string };
-export type SharedCanvasSummary = CanvasSummary & { ownerUid: string; ownerName: string; mine: boolean };
+export type SharedCanvasSummary = CanvasSummary & { ownerUid: string; ownerName: string; mine: boolean; viewerCount: number };
 export type CanvasMaterial = {
     id: string;
     mediaId: string;

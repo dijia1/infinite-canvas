@@ -31,4 +31,6 @@ type SharedCanvasSummary struct {
 	OwnerUID  string `json:"ownerUid"`
 	OwnerName string `json:"ownerName"`
 	Mine      bool   `json:"mine"`
+	// Only the owner learns how many people are invited.
+	ViewerCount int `json:"viewerCount"`
 }
