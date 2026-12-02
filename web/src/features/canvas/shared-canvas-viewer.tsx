@@ -70,10 +70,10 @@ export function SharedCanvasViewer({ ownerUid, projectId }: CanvasScope) {
         </div>
     );
     if (!savedDocument) return <div className="grid h-full place-items-center"><Spin /></div>;
-    return <ViewerScene scope={scope} project={savedDocument} ownerName={revision.data?.ownerName} loadError={error?.message} onReload={retry} onAccessRevoked={deny} />;
+    return <ViewerScene scope={scope} project={savedDocument} ownerName={revision.data?.ownerName} materialsVersion={revision.data?.materials} loadError={error?.message} onReload={retry} onAccessRevoked={deny} />;
 }
 
-function ViewerScene({ scope, project, ownerName, loadError, onReload, onAccessRevoked }: { scope: CanvasScope; project: CanvasProjectDetail; ownerName?: string; loadError?: string; onReload: () => void; onAccessRevoked: () => void }) {
+function ViewerScene({ scope, project, ownerName, materialsVersion, loadError, onReload, onAccessRevoked }: { scope: CanvasScope; project: CanvasProjectDetail; ownerName?: string; materialsVersion?: string; loadError?: string; onReload: () => void; onAccessRevoked: () => void }) {
     const { message } = App.useApp();
     const { ownerUid, projectId } = scope;
     const [viewport, setViewport] = useState<ViewportTransform>(() => project.document.viewport);
@@ -225,7 +225,7 @@ function ViewerScene({ scope, project, ownerName, loadError, onReload, onAccessR
                 <CanvasZoomControls viewing scale={viewport.k} onScaleChange={(scale) => setViewport((prev) => ({
                     k: scale, x: size.width / 2 - (size.width / 2 - prev.x) * scale / prev.k, y: size.height / 2 - (size.height / 2 - prev.y) * scale / prev.k,
                 }))} onReset={() => setViewport(project.document.viewport)} isMiniMapOpen={minimap} onToggleMiniMap={() => setMinimap((value) => !value)} />
-                <CanvasMaterialPanel scope={scope} open={open} onClose={() => setOpen(false)} revision={project.revision} referencedIDs={materialIDs} onLocate={locate} onAccessRevoked={onAccessRevoked} />
+                <CanvasMaterialPanel scope={scope} open={open} onClose={() => setOpen(false)} revision={project.revision} materialsVersion={materialsVersion} referencedIDs={materialIDs} onLocate={locate} onAccessRevoked={onAccessRevoked} />
                 <MaterialImagePreviewModal preview={preview} onClose={() => setPreview(undefined)} />
             </main>
         </ScopedVideoResourceProvider>

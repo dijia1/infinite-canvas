@@ -84,7 +84,12 @@ func TestSharedCanvasRoutesAndMaterials(t *testing.T) {
 	reject("GET", path+"/materials/unrelated/access", watcher, "", 404)
 	reject("DELETE", path+"/materials/"+ownerMedia, watcher, "", 403)
 	reject("POST", path+"/material-uploads", other, `{"filename":"x.png","bytes":20,"contentType":"image/png"}`, 404)
+	materialsBefore := sharedCanvasMaterialsFingerprint(t, ok("GET", path+"/revision", owner, ""))
 	watcherMedia := uploadSharedCanvasTestImage(t, path, watcher)
+	// A sidebar upload leaves the revision alone but must change the fingerprint.
+	if after := sharedCanvasMaterialsFingerprint(t, ok("GET", path+"/revision", owner, "")); after == "" || after == materialsBefore {
+		t.Fatalf("materials fingerprint did not change after an upload: before=%q after=%q", materialsBefore, after)
+	}
 	item, found, err := repository.GetMedia(watcherMedia)
 	if err != nil || !found || item.OwnerUID != owner || item.ExpiresAt != nil {
 		t.Fatalf("wrong uploaded media ownership or expiry: %+v, %v", item, err)
@@ -196,6 +201,15 @@ func uploadSharedCanvasTestImage(t *testing.T, canvasPath, uid string) string {
 		t.Fatalf("upload from sidebar = %d %s", response.Code, response.Body)
 	}
 	return access.MediaID
+}
+
+func sharedCanvasMaterialsFingerprint(t *testing.T, data json.RawMessage) string {
+	t.Helper()
+	var state repository.SharedCanvasState
+	if err := json.Unmarshal(data, &state); err != nil {
+		t.Fatal(err)
+	}
+	return state.Materials
 }
 
 func TestCanvasMaterialDirectUploadPublishesOnlyForCurrentUploader(t *testing.T) {

@@ -37,7 +37,7 @@ export const canvasMembersKey = (scope: CanvasScope) => ["shared-canvas-members"
 export const canvasMaterialsKey = (scope: CanvasScope) => ["canvas-materials", scope.ownerUid, scope.projectId] as const;
 export const fetchSharedCanvases = () => apiGet<SharedCanvasSummary[]>(root, undefined, { timeout: 10_000 });
 export const fetchSharedCanvas = (scope: CanvasScope, signal?: AbortSignal) => apiGet<CanvasProjectDetail>(canvasPath(scope), undefined, { timeout: 15_000, signal });
-export const fetchCanvasRevision = (scope: CanvasScope, signal?: AbortSignal) => apiGet<{ revision: number; shared: boolean; ownerName: string }>(`${canvasPath(scope)}/revision`, undefined, { timeout: 10_000, signal });
+export const fetchCanvasRevision = (scope: CanvasScope, signal?: AbortSignal) => apiGet<{ revision: number; shared: boolean; ownerName: string; materials: string }>(`${canvasPath(scope)}/revision`, undefined, { timeout: 10_000, signal });
 export const publishSharedCanvas = (scope: CanvasScope) => apiPost(`${canvasPath(scope)}/sharing`);
 export const unpublishSharedCanvas = (scope: CanvasScope) => apiDelete(`${canvasPath(scope)}/sharing`);
 export const fetchCanvasViewers = (scope: CanvasScope) => apiGet<CanvasShareRecipient[]>(`${canvasPath(scope)}/members`);

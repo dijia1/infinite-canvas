@@ -21,6 +21,8 @@ type PanelProps = {
     open: boolean;
     onClose: () => void;
     revision?: number;
+    // Fingerprint of the sidebar uploads; it changes when anyone adds or removes one.
+    materialsVersion?: string;
     referencedIDs: ReadonlySet<string>;
     onLocate: (id: string) => void;
     onDragAsset?: (asset: MediaAsset | null) => void;
@@ -33,7 +35,21 @@ function formatMaterialDuration(seconds: number) {
     return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
-export function CanvasMaterialPanel({ scope, open, onClose, revision, referencedIDs, onLocate, onDragAsset, onAccessRevoked }: PanelProps) {
+// Every list response carries freshly signed addresses for the same pictures.
+// A thumbnail keeps the address it first loaded and takes a newer one only
+// after that address fails, so a reload of the list does not make it flash.
+function MaterialThumbnail({ url }: { url: string }) {
+    const [src, setSrc] = useState(url);
+    const [failed, setFailed] = useState(false);
+    useEffect(() => {
+        if (!failed || url === src) return;
+        setSrc(url);
+        setFailed(false);
+    }, [failed, src, url]);
+    return failed ? null : <img src={src} alt="" draggable={false} loading="lazy" className="absolute inset-0 size-full object-cover" onError={() => setFailed(true)} />;
+}
+
+export function CanvasMaterialPanel({ scope, open, onClose, revision, materialsVersion, referencedIDs, onLocate, onDragAsset, onAccessRevoked }: PanelProps) {
     const { message, modal } = App.useApp();
     const { ownerUid, projectId } = scope;
     const list = useRef<HTMLDivElement>(null);
@@ -52,12 +68,12 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, referenced
         queryFn: ({ signal }) => fetchCanvasMaterials(scope, signal),
         enabled: open,
         retry: false,
-        refetchInterval: 15_000,
     });
     const { refetch } = materials;
+    // The list is reloaded when the canvas or its sidebar uploads change, not on a timer.
     useEffect(() => {
-        if (open && revision !== undefined) void refetch();
-    }, [open, refetch, revision]);
+        if (open && (revision !== undefined || materialsVersion !== undefined)) void refetch();
+    }, [open, refetch, revision, materialsVersion]);
     useEffect(() => {
         if (open && isCanvasAccessRevoked(materials.error)) onAccessRevoked?.();
     }, [materials.error, onAccessRevoked, open]);
@@ -286,8 +302,7 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, referenced
                                                 onClick={(event) => event.metaKey || event.ctrlKey ? toggle([item.id], !isSelected) : void openPreview(item)}>
                                                 <div className="relative flex aspect-square items-center justify-center bg-stone-100 dark:bg-stone-800">
                                                     {type === "video" ? <Video className="size-4 text-stone-400" /> : <Image className="size-4 text-stone-400" />}
-                                                    {item.previewUrl ? <img key={item.previewUrl} src={canvasMaterialURL(item.previewUrl)} alt="" draggable={false} loading="lazy" className="absolute inset-0 size-full object-cover"
-                                                        onError={(event) => { event.currentTarget.style.visibility = "hidden"; }} /> : null}
+                                                    {item.previewUrl ? <MaterialThumbnail url={canvasMaterialURL(item.previewUrl)} /> : null}
                                                     {type === "video" ? <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 text-[10px] leading-4 text-white">{item.duration > 0 ? formatMaterialDuration(item.duration) : "视频"}</span> : null}
                                                     {item.uploader ? <span className="absolute left-1 top-1 max-w-[70%] truncate rounded bg-black/70 px-1 text-[10px] leading-4 text-white" title={item.uploader}>{item.uploader}</span> : null}
                                                     {isSelected ? <span aria-hidden className="absolute right-1 top-1 grid size-4 place-items-center rounded border border-white bg-blue-600 text-xs text-white">✓</span> : null}
