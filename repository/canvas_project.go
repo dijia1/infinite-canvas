@@ -121,6 +121,9 @@ func GetCanvasSaveRequest(requestID string) (model.CanvasSaveRequest, bool, erro
 	return item, result.RowsAffected != 0, result.Error
 }
 
+const canvasSummaryColumns = "canvas_projects.id, canvas_projects.title, canvas_projects.revision, canvas_projects.created_at, canvas_projects.updated_at, CASE WHEN jsonb_typeof(parsed.document -> 'nodes') = 'array' THEN jsonb_array_length(parsed.document -> 'nodes') ELSE 0 END AS node_count, CASE WHEN jsonb_typeof(parsed.document -> 'connections') = 'array' THEN jsonb_array_length(parsed.document -> 'connections') ELSE 0 END AS connection_count"
+const canvasSummaryDocument = "CROSS JOIN LATERAL (SELECT canvas_projects.document::jsonb AS document OFFSET 0) AS parsed"
+
 func ListCanvasProjects(ownerUID string) ([]model.CanvasSummary, error) {
 	database, err := DB()
 	if err != nil {
@@ -130,8 +133,8 @@ func ListCanvasProjects(ownerUID string) ([]model.CanvasSummary, error) {
 	// OFFSET 0 prevents PostgreSQL from inlining the JSON cast into each CASE
 	// branch, while keeping parsed documents out of a materialized result set.
 	err = database.Model(&model.CanvasProject{}).
-		Select("canvas_projects.id, canvas_projects.title, canvas_projects.revision, canvas_projects.created_at, canvas_projects.updated_at, CASE WHEN jsonb_typeof(parsed.document -> 'nodes') = 'array' THEN jsonb_array_length(parsed.document -> 'nodes') ELSE 0 END AS node_count, CASE WHEN jsonb_typeof(parsed.document -> 'connections') = 'array' THEN jsonb_array_length(parsed.document -> 'connections') ELSE 0 END AS connection_count").
-		Joins("CROSS JOIN LATERAL (SELECT canvas_projects.document::jsonb AS document OFFSET 0) AS parsed").
+		Select(canvasSummaryColumns).
+		Joins(canvasSummaryDocument).
 		Where("canvas_projects.owner_uid = ?", ownerUID).
 		Order("canvas_projects.updated_at desc").
 		Scan(&items).Error
@@ -306,6 +309,9 @@ func DeleteCanvasProject(ownerUID, id string, revision int) (bool, error) {
 		}
 		ids, err := CanvasDocumentMediaIDs(item.Document)
 		if err != nil {
+			return err
+		}
+		if err := deleteCanvasSharing(tx, CanvasScope{OwnerUID: ownerUID, ProjectID: id}); err != nil {
 			return err
 		}
 		if err := tx.Delete(&item).Error; err != nil {

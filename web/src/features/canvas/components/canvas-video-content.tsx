@@ -28,6 +28,7 @@ export function ScopedVideoResourceProvider({
     onGenerateFinal,
     finalActionLabel,
     resetOnCanvasScopeChange = false,
+    loadAccess,
 }: {
     scope: string;
     nodeIds: string[];
@@ -35,8 +36,9 @@ export function ScopedVideoResourceProvider({
     onGenerateFinal?: FinalVideoAction;
     finalActionLabel?: string;
     resetOnCanvasScopeChange?: boolean;
+    loadAccess?: NonNullable<Parameters<typeof createVideoResourceManager>[0]>["loadAccess"];
 }) {
-    const resources = useMemo<Resources>(() => ({ manager: createVideoResourceManager(), playback: new Map() }), [scope]);
+    const resources = useMemo<Resources>(() => ({ manager: createVideoResourceManager({ loadAccess }), playback: new Map() }), [loadAccess, scope]);
     useLayoutEffect(() => {
         const reset = () => {
             resources.manager.resetSession();
@@ -135,12 +137,13 @@ export function CanvasVideoFinalAction({ nodeId, mediaId, theme }: { nodeId: str
     return <VideoFinalActionButton key={`${nodeId}:${mediaId}:${generation.taskId}`} nodeId={nodeId} mediaId={mediaId} source={generation} onGenerate={onGenerate} theme={theme} />;
 }
 
-export function CanvasVideoContent({ nodeId, mediaId, legacyURL, visible = true, draggable = false, preloadMetadata = false, showGenerationFooter = true, onDimensions }: {
+export function CanvasVideoContent({ nodeId, mediaId, legacyURL, visible = true, draggable = false, inlineControls = draggable, preloadMetadata = false, showGenerationFooter = true, onDimensions }: {
     nodeId: string;
     mediaId?: string;
     legacyURL?: string;
     visible?: boolean;
     draggable?: boolean;
+    inlineControls?: boolean;
     preloadMetadata?: boolean;
     showGenerationFooter?: boolean;
     onDimensions?: (dimensions: { width: number; height: number }) => void;
@@ -399,10 +402,10 @@ export function CanvasVideoContent({ nodeId, mediaId, legacyURL, visible = true,
         });
     };
     // The frame receives drags from the picture. Only explicit controls capture input.
-    const inlineCanvas = draggable && !external;
+    const inlineCanvas = inlineControls && !external;
     return (
         <div className="relative flex h-full w-full flex-col overflow-hidden rounded-[18px] bg-black">
-            <div className={`relative min-h-0 flex-1 ${inlineCanvas ? "@container/video cursor-move" : ""}`}>
+            <div className={`relative min-h-0 flex-1 ${inlineCanvas ? `@container/video ${draggable ? "cursor-move" : ""}` : ""}`}>
                 {visible || source ? (
                 <video
                     ref={videoRef}

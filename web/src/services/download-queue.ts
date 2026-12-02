@@ -34,7 +34,13 @@ export function createDownloadQueue<Target extends { filename: string }>(prepare
     const publish = (patch: Partial<DownloadState>) => { state = { ...state!, ...patch }; notify(); };
 
     const start = async (targets: readonly Target[], skipped = 0) => {
-        if (controller || !targets.length) return false;
+        if (controller || (!targets.length && !skipped)) return false;
+        if (!targets.length) {
+            failedTargets = [];
+            state = { phase: "completed", total: 0, processed: 0, issued: 0, failed: 0, skipped };
+            notify();
+            return true;
+        }
         const snapshot = targets.map(target => ({ ...target }));
         const current = new AbortController(); controller = current; failedTargets = [];
         state = { phase: "reading", total: snapshot.length, processed: 0, issued: 0, failed: 0, skipped }; notify();

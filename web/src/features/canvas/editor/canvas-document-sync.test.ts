@@ -12,7 +12,7 @@ for (const paused of [true, false]) {
         const writes: CanvasEditorDocument[] = [];
         const publisher = createCanvasDocumentPublisher({ publish: (next) => writes.push(next), isCurrent: () => true });
         const bindings = { ...document, useMemo: (fn: () => unknown) => fn(), projectLoaded: true, loadedProjectId: "project-1", loadedSyncScope: "user-1", syncScope: "user-1", loadedCanonicalGeneration: 1, canonicalGeneration: 1,
-            isProjectReadonly: false, isPausedRef: { current: paused }, isApplyingRef: { current: !paused }, projectId: "project-1", documentBaseline: { ...document, nodes: [] }, getLiveViewport: () => document.viewport };
+            isProjectReadonly: false, isPausedRef: { current: paused }, isApplyingRef: { current: !paused }, projectId: "project-1", documentViewport: document.viewport, documentBaseline: { ...document, nodes: [] }, getDocumentViewport: () => document.viewport };
         const source = sourceBehavior(page, bindings);
         const editorDocument = source.named("editorDocument");
         sourceBehavior(page, { ...bindings, editorDocument, documentReady: source.named("documentReady"),

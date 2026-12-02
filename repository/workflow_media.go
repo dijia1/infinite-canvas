@@ -94,7 +94,7 @@ func ReplaceWorkflowMediaRefs(tx *gorm.DB, ownerUID, scope, scopeID string, medi
 		}
 		var expiry *time.Time
 		if !next[id] && !isPublic[id] {
-			held, err := workflowMediaReferenced(tx, id)
+			held, err := mediaReferencedOutsideCanvasDocuments(tx, id)
 			if err != nil {
 				return err
 			}

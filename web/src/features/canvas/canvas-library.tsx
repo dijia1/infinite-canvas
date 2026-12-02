@@ -1,5 +1,8 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
+import { fetchSharedCanvases, sharedCanvasListKey } from "@/services/api/shared-canvas";
+import { portalSessionQuery } from "@/services/api/session";
 import { useRouter } from "next/navigation";
 import { Button } from "antd";
 import { Plus } from "lucide-react";
@@ -14,6 +17,10 @@ import { useCanvasUiStore } from "./stores/use-canvas-ui-store";
 
 export default function CanvasPage() {
     const router = useRouter();
+    const session = useQuery(portalSessionQuery);
+    const ownerUid = session.data?.user.uid;
+    const shared = useQuery({ queryKey: sharedCanvasListKey, queryFn: fetchSharedCanvases, enabled: Boolean(ownerUid) });
+    const sharedIds = new Set(shared.data?.filter((item) => item.mine).map((item) => item.id));
     const hydrated = useCanvasStore((state) => state.hydrated);
     const readyForCanvasMutations = useCanvasStore((state) => state.readyForCanvasMutations);
     const ready = hydrated && readyForCanvasMutations;
@@ -57,7 +64,7 @@ export default function CanvasPage() {
                 ) : projects.length ? (
                     <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
                         {projects.map((project) => (
-                            <CanvasProjectCard key={project.id} project={project} />
+                            <CanvasProjectCard key={project.id} project={project} scope={ownerUid ? { ownerUid, projectId: project.id } : undefined} shared={sharedIds.has(project.id)} />
                         ))}
                     </div>
                 ) : (
@@ -70,7 +77,7 @@ export default function CanvasPage() {
                     </section>
                 )}
             </div>
-            <CanvasDeleteProjectsDialog />
+            <CanvasDeleteProjectsDialog sharedIds={sharedIds} />
         </main>
     );
 }

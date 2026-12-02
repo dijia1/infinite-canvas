@@ -34,6 +34,14 @@ func GetMediaUploadIntentForOwner(id, ownerUID string) (model.MediaUploadIntent,
 // FinalizeMediaUploadIntent claims an intent and creates its media record in
 // the same transaction. A retry returns the media created by the first call.
 func FinalizeMediaUploadIntent(id, ownerUID, completedAt string, media model.Media, claimID ...string) (model.MediaUploadIntent, model.Media, bool, error) {
+	var claim string
+	if len(claimID) > 0 {
+		claim = claimID[0]
+	}
+	return finalizeMediaUploadIntent(id, ownerUID, completedAt, media, claim, nil)
+}
+
+func finalizeMediaUploadIntent(id, ownerUID, completedAt string, media model.Media, claimID string, scope *CanvasScope) (model.MediaUploadIntent, model.Media, bool, error) {
 	database, err := DB()
 	if err != nil {
 		return model.MediaUploadIntent{}, model.Media{}, false, err
@@ -43,8 +51,19 @@ func FinalizeMediaUploadIntent(id, ownerUID, completedAt string, media model.Med
 	created := false
 	err = database.Transaction(func(transaction *gorm.DB) error {
 		query := transaction.Model(&model.MediaUploadIntent{}).Where("intent NOT IN ? AND COALESCE(finalize_claim_id, '') NOT LIKE ?", []string{InternalMediaUploadIntent, PublicImageImportIntent}, mediaObjectCleanupClaimPrefix+"%")
-		if len(claimID) > 0 && claimID[0] != "" {
-			query = query.Where("finalize_claim_id = ? AND finalize_lease_until > ?", claimID[0], completedAt)
+		if scope != nil {
+			if err := scope.lockProject(transaction, nil); err != nil {
+				return err
+			}
+			if _, err := canvasMaterialUpload(transaction, *scope, id); err != nil {
+				return err
+			}
+			query = query.Where("intent = ?", CanvasMaterialUploadIntent)
+		} else {
+			query = query.Where("intent <> ?", CanvasMaterialUploadIntent)
+		}
+		if claimID != "" {
+			query = query.Where("finalize_claim_id = ? AND finalize_lease_until > ?", claimID, completedAt)
 		}
 		result := query.Where("id = ? AND owner_uid = ? AND completed_media_id = '' AND expires_at > ?", id, ownerUID, completedAt).
 			Updates(map[string]any{"completed_media_id": media.ID, "completed_at": completedAt})
@@ -66,14 +85,21 @@ func FinalizeMediaUploadIntent(id, ownerUID, completedAt string, media model.Med
 		if err := transaction.Create(&media).Error; err != nil {
 			return err
 		}
-		if err := recordMediaLifecycle(transaction, media, ownerUID, "created", "", "upload_completed"); err != nil {
+		actor, project := ownerUID, ""
+		if scope != nil {
+			actor, project = scope.ActorUID, scope.ProjectID
+			if err := transaction.Model(&model.CanvasMaterial{}).Where("id = ?", id).Update("media_id", media.ID).Error; err != nil {
+				return err
+			}
+		}
+		if err := recordMediaLifecycle(transaction, media, actor, "created", project, "upload_completed"); err != nil {
 			return err
 		}
 		resultMedia = media
 		created = true
 		return nil
 	})
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if scope == nil && errors.Is(err, gorm.ErrRecordNotFound) {
 		return model.MediaUploadIntent{}, model.Media{}, false, nil
 	}
 	return intent, resultMedia, created, err
@@ -94,7 +120,12 @@ func DeleteMediaUploadIntent(id string) error {
 	if err != nil {
 		return err
 	}
-	return database.Delete(&model.MediaUploadIntent{}, "id = ?", id).Error
+	return database.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&model.MediaUploadIntent{}, "id = ?", id).Error; err != nil {
+			return err
+		}
+		return deletePendingCanvasMaterial(tx, id)
+	})
 }
 
 // A single leased publisher owns the immutable final object. Reservation is

@@ -39,6 +39,28 @@ func New() *gin.Engine {
 	v1.POST("/canvas/projects/:id/public-images/import", func(c *gin.Context) { handler.ImportCanvasPublicImages(c.Writer, c.Request, c.Param("id")) })
 	v1.PUT("/canvas/projects/:id", func(c *gin.Context) { handler.UpdateCanvasProject(c.Writer, c.Request, c.Param("id")) })
 	v1.DELETE("/canvas/projects/:id", func(c *gin.Context) { handler.DeleteCanvasProject(c.Writer, c.Request, c.Param("id")) })
+	v1.GET("/canvas/shared", gin.WrapF(handler.SharedCanvasList))
+	shared := v1.Group("/canvas/shared/:owner/:project")
+	registerShared := func(method, path, action string) {
+		shared.Handle(method, path, func(c *gin.Context) {
+			handler.SharedCanvasRequest(c.Writer, c.Request, c.Param("owner"), c.Param("project"), action, c.Param("id"))
+		})
+	}
+	registerShared(http.MethodGet, "", "document")
+	registerShared(http.MethodGet, "/revision", "revision")
+	registerShared(http.MethodPost, "/sharing", "sharing")
+	registerShared(http.MethodDelete, "/sharing", "sharing")
+	registerShared(http.MethodGet, "/members", "members")
+	registerShared(http.MethodPost, "/members", "members")
+	registerShared(http.MethodDelete, "/members/:id", "members")
+	registerShared(http.MethodGet, "/materials", "materials")
+	registerShared(http.MethodGet, "/materials/:id/access", "material-access")
+	registerShared(http.MethodGet, "/materials/:id/content", "material-content")
+	registerShared(http.MethodDelete, "/materials/:id", "material-remove")
+	registerShared(http.MethodPost, "/material-uploads", "material-intent")
+	registerShared(http.MethodPost, "/material-uploads/:id/complete", "material-complete")
+	registerShared(http.MethodPost, "/material-uploads/image", "material-image")
+
 	v1.GET("/canvas/share-recipients", gin.WrapF(handler.CanvasShareRecipients))
 	v1.POST("/canvas/projects/:id/share", func(c *gin.Context) { handler.ShareCanvasProject(c.Writer, c.Request, c.Param("id")) })
 	for _, method := range []string{http.MethodGet, http.MethodPost} {

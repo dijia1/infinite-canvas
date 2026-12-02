@@ -1,5 +1,13 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
+import { portalSessionQuery } from "@/services/api/session";
+import { canvasRevisionKey, fetchCanvasRevision } from "@/services/api/shared-canvas";
+import type { MediaAsset } from "@/stores/use-asset-store";
+import { CanvasInviteDialog } from "../components/canvas-invite-dialog";
+import { CanvasMaterialPanel } from "../components/canvas-material-panel";
+import { locateCanvasMaterial, nodeMaterialID } from "../utils/canvas-materials";
+
 import { regenerationNeedsConfirmation, type GenerationRecoveryAction } from "@/lib/generation-task-state";
 import { prepareVideoUpload, trimVideoMedia, uploadVideoMedia, type VideoTrimRange } from "@/services/api/video-media";
 import { createCanvasLocalVideoUploadController, videoUploadSourceIdentity, type LocalVideoUploadView } from "../media/canvas-local-video-upload-controller";
@@ -10,7 +18,7 @@ import { useEditorNavigation } from "@/components/layout/editor-navigation";
 import { useNavigationRoute } from "@/components/layout/use-navigation-route";
 
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent } from "react";
+import type { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, ReactNode, SetStateAction } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ImageIcon, Images, List, Plus, Redo2, Settings2, Trash2, Undo2, Upload, Video } from "lucide-react";
 import { DownloadProgress, useImageDownloads, useVideoDownloads } from "@/components/image-download-progress";
@@ -265,7 +273,23 @@ function InfiniteCanvasPage() {
     const [nodes, setNodes] = useState<CanvasNodeData[]>([]);
     const [maskResources, setMaskResources] = useState<CanvasMaskResources>({});
     const [connections, setConnections] = useState<CanvasConnection[]>([]);
-    const [viewport, setViewport] = useState<ViewportTransform>({ x: 0, y: 0, k: 1 });
+    const [viewport, setVisibleViewport] = useState<ViewportTransform>({ x: 0, y: 0, k: 1 });
+    const viewportBeforeLocate = useRef<ViewportTransform | null>(null);
+    const setViewport = useCallback((next: SetStateAction<ViewportTransform>) => {
+        viewportBeforeLocate.current = null;
+        setVisibleViewport(next);
+    }, []);
+    const [canvasMaterialsOpen, setCanvasMaterialsOpen] = useState(false);
+    const [canvasInviteOpen, setCanvasInviteOpen] = useState(false);
+    const canvasMaterialDrag = useRef<MediaAsset | null>(null);
+    const onCanvasMaterialDrag = useCallback((asset: MediaAsset | null) => { canvasMaterialDrag.current = asset; }, []);
+    const ownerSession = useQuery(portalSessionQuery);
+    const ownerUid = ownerSession.data?.user.uid || "";
+    const canvasScope = useMemo(() => ({ ownerUid, projectId }), [ownerUid, projectId]);
+    const canvasSharing = useQuery({
+        queryKey: canvasRevisionKey(canvasScope), queryFn: ({ signal }) => fetchCanvasRevision(canvasScope, signal),
+        enabled: Boolean(ownerUid && projectId), retry: false,
+    });
     const [size, setSize] = useState({ width: 1200, height: 720 });
     const [selectedNodeIds, setSelectedNodeIds] = useState<Set<string>>(new Set());
     const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(null);
@@ -528,11 +552,13 @@ function InfiniteCanvasPage() {
         isSameSnapshot: (left, right) => sameCanvasHistoryNodes(left.nodes, right.nodes) && left.maskResources === right.maskResources && left.connections === right.connections && left.backgroundMode === right.backgroundMode && left.showImageInfo === right.showImageInfo,
     });
 
-    const editorDocument = useMemo<CanvasEditorDocument>(() => ({ nodes, connections, maskResources, backgroundMode, showImageInfo, viewport }), [nodes, connections, maskResources, backgroundMode, showImageInfo, viewport]);
+    const documentViewport = viewportBeforeLocate.current || viewport;
+    const editorDocument = useMemo<CanvasEditorDocument>(() => ({ nodes, connections, maskResources, backgroundMode, showImageInfo, viewport: documentViewport }), [nodes, connections, maskResources, backgroundMode, showImageInfo, documentViewport]);
     const getLiveViewport = useCallback(() => canvasRef.current?.getViewport(), []);
+    const getDocumentViewport = useCallback(() => viewportBeforeLocate.current || getLiveViewport(), [getLiveViewport]);
     const { pendingDocument, flushDocument, readPendingDocument, acceptDocumentBaseline } = useCanvasDocumentSync({
         projectId, syncScope, canonicalGeneration, isReady: documentReady && !isProjectReadonly,
-        document: editorDocument, baseline: documentBaseline, getViewport: getLiveViewport,
+        document: editorDocument, baseline: documentBaseline, getViewport: getDocumentViewport,
     });
     const reportVideoMuteError = useCallback((error: string) => { void message.error(error); }, [message]);
     const videoMute = useCanvasVideoMute({
@@ -704,9 +730,9 @@ function InfiniteCanvasPage() {
     }, [nodes, connections, maskResources, selectedNodeIds, viewport]);
 
     const navigateAway = useCallback((href: string) => {
-        flushDocument(getLiveViewport());
+        flushDocument(getDocumentViewport());
         router.push(href);
-    }, [flushDocument, getLiveViewport, router]);
+    }, [flushDocument, getDocumentViewport, router]);
     useEffect(() => editorNavigation?.register(navigateAway), [editorNavigation, navigateAway]);
     const returnHome = () => navigateAway(home.href);
 
@@ -2191,16 +2217,20 @@ function InfiniteCanvasPage() {
     const handleDrop = useCallback(
         (event: ReactDragEvent<HTMLDivElement>) => {
             event.preventDefault();
+            if (!videoCanEditRef.current) return;
             const position = screenToCanvas(event.clientX, event.clientY);
+            const sidebarAsset = canvasMaterialDrag.current;
             const privatePayload = readImageDropPayload<PrivateImageDropPayload>(event.dataTransfer.getData(PRIVATE_IMAGE_DRAG_TYPE));
             if (privatePayload?.assetId) {
-                const asset = useAssetStore.getState().assets.find((item): item is ImageAsset => item.id === privatePayload.assetId && item.kind === "image");
+                const asset = sidebarAsset?.kind === "image" && sidebarAsset.id === privatePayload.assetId ? sidebarAsset
+                    : useAssetStore.getState().assets.find((item): item is ImageAsset => item.id === privatePayload.assetId && item.kind === "image");
                 if (asset) void createImageAssetNode(asset, position).catch((error) => message.error(error instanceof Error ? error.message : "素材插入失败"));
                 return;
             }
             const videoPayload = readImageDropPayload<PrivateImageDropPayload>(event.dataTransfer.getData(PRIVATE_VIDEO_DRAG_TYPE));
             if (typeof videoPayload?.assetId === "string" && videoPayload.assetId) {
-                const asset = useAssetStore.getState().assets.find((item): item is VideoAsset => item.id === videoPayload.assetId && item.kind === "video");
+                const asset = sidebarAsset?.kind === "video" && sidebarAsset.id === videoPayload.assetId ? sidebarAsset
+                    : useAssetStore.getState().assets.find((item): item is VideoAsset => item.id === videoPayload.assetId && item.kind === "video");
                 if (asset) void createVideoAssetNode(asset, position).catch(error => message.error(error instanceof Error ? error.message : "视频素材插入失败"));
                 return;
             }
@@ -2246,7 +2276,7 @@ function InfiniteCanvasPage() {
         // newly visible edge never waits for an asynchronous render.
         flushSync(() => setViewport(next));
         setContextMenu(null);
-    }, []);
+    }, [setViewport]);
 
     const getCanvasScale = useCallback(() => viewportRef.current.k, []);
 
@@ -2255,6 +2285,23 @@ function InfiniteCanvasPage() {
         setSelectedNodeIds(new Set());
         setContextMenu(null);
     }, []);
+
+    const materialIDs = useMemo(() => new Set(nodes.flatMap((node) => nodeMaterialID(node) || [])), [nodes]);
+    const locateMaterial = useCallback((id: string) => {
+        const remaining = size.width - Math.min(416, window.innerWidth - 32);
+        if (remaining < 300) setCanvasMaterialsOpen(false);
+        const current = getLiveViewport() || viewport;
+        const target = locateCanvasMaterial(id, nodes, current, size, remaining < 300 ? size.width : remaining);
+        if (!target) return;
+        // Locate is a private viewport gesture. Keep the persisted viewport
+        // until the next normal pan/zoom or reset.
+        viewportBeforeLocate.current ??= current;
+        setVisibleViewport(target.viewport);
+        setSelectedNodeIds(new Set([target.id]));
+        setSelectedConnectionId(null);
+        setDialogNodeId(null);
+        setContextMenu(null);
+    }, [getLiveViewport, nodes, size, viewport]);
 
     if (projectOpen.status === "error" || (projectOccupied && !projectOpen.preview)) return (
         <main className="flex h-full flex-col items-center justify-center gap-3 bg-background text-foreground">
@@ -2292,7 +2339,17 @@ function InfiniteCanvasPage() {
                     onImportImage={isProjectReadonly ? () => undefined : () => handleUploadRequest()}
                     onUndo={isProjectReadonly ? () => undefined : undo}
                     onRedo={isProjectReadonly ? () => undefined : redo}
+                    actions={ownerUid ? <>
+                        {canvasSharing.data?.shared && !isProjectReadonly ? <Button aria-label="邀请观看" onClick={() => setCanvasInviteOpen(true)}>邀请</Button> : null}
+                        <Button aria-expanded={canvasMaterialsOpen} icon={<Images className="size-4" />} onClick={() => setCanvasMaterialsOpen((value) => !value)}>素材</Button>
+                    </> : null}
                 />
+
+                {ownerUid ? <>
+                    <CanvasInviteDialog scope={canvasScope} open={canvasInviteOpen} onClose={() => setCanvasInviteOpen(false)} />
+                    <CanvasMaterialPanel key={JSON.stringify([ownerUid, projectId])} scope={canvasScope} open={canvasMaterialsOpen} onClose={() => setCanvasMaterialsOpen(false)}
+                        revision={projectSync?.serverRevision ?? undefined} referencedIDs={materialIDs} onLocate={locateMaterial} onDragAsset={isProjectReadonly ? undefined : onCanvasMaterialDrag} />
+                </> : null}
 
                 <InfiniteCanvas
                     ref={canvasRef}
@@ -2611,6 +2668,7 @@ function CanvasTopBar({
     onImportImage,
     onUndo,
     onRedo,
+    actions,
 }: {
     title: string;
     projectId: string;
@@ -2630,8 +2688,10 @@ function CanvasTopBar({
     onImportImage: () => void;
     onUndo: () => void;
     onRedo: () => void;
+    actions?: ReactNode;
 }) {
     return <CanvasEditorTopBar
+        actions={actions}
         title={title} titleDraft={titleDraft} editing={isTitleEditing}
         onDraftChange={onTitleDraftChange} onStartEditing={onStartTitleEditing}
         onFinishEditing={onFinishTitleEditing} onCancelEditing={onCancelTitleEditing}

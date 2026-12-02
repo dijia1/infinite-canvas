@@ -24,10 +24,10 @@ export function MaterialBrokenImagePlaceholder() {
     );
 }
 
-export function MaterialVideoPreviewModal({ preview, onClose }: { preview?: MaterialVideoPreview; onClose: () => void }) {
+export function MaterialVideoPreviewModal({ preview, onClose, loadAccess, scope }: { preview?: MaterialVideoPreview; onClose: () => void; loadAccess?: React.ComponentProps<typeof ScopedVideoResourceProvider>["loadAccess"]; scope?: string }) {
     return (
         <Modal open={Boolean(preview)} title={preview?.title} footer={null} onCancel={onClose} width="min(90vw, 64rem)" destroyOnHidden>
-            {preview ? <ScopedVideoResourceProvider scope={`material:${preview.mediaId}`} nodeIds={[preview.mediaId]}><div className="h-[min(70vh,640px)]"><CanvasVideoContent nodeId={preview.mediaId} mediaId={preview.mediaId} /></div></ScopedVideoResourceProvider> : null}
+            {preview ? <ScopedVideoResourceProvider scope={scope ?? `material:${preview.mediaId}`} loadAccess={loadAccess} nodeIds={[preview.mediaId]}><div className="h-[min(70vh,640px)]"><CanvasVideoContent nodeId={preview.mediaId} mediaId={preview.mediaId} showGenerationFooter={!loadAccess} /></div></ScopedVideoResourceProvider> : null}
         </Modal>
     );
 }

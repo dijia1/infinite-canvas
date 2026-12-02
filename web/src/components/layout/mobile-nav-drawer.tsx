@@ -1,7 +1,7 @@
 "use client";
 
 import { Drawer } from "antd";
-import { GitBranch, Images, Library } from "lucide-react";
+import { GitBranch, Images, Library, Users } from "lucide-react";
 import Link from "next/link";
 
 import { navigationTools, type NavigationToolSlug } from "@/constant/navigation-tools";
@@ -15,9 +15,10 @@ type MobileNavDrawerProps = {
     onOpenMyAssets: () => void;
     onOpenPublicAssets: () => void;
     workflowActive: boolean;
+    sharedCanvasActive?: boolean;
 };
 
-export function MobileNavDrawer({ open, activeToolSlug, onClose, onOpenMyAssets, onOpenPublicAssets, workflowActive }: MobileNavDrawerProps) {
+export function MobileNavDrawer({ open, activeToolSlug, onClose, onOpenMyAssets, onOpenPublicAssets, workflowActive, sharedCanvasActive }: MobileNavDrawerProps) {
     return (
         <Drawer title="导航" placement="left" size={280} open={open} onClose={onClose} className="md:hidden">
             <div className="space-y-1">
@@ -73,6 +74,18 @@ export function MobileNavDrawer({ open, activeToolSlug, onClose, onOpenMyAssets,
                 >
                     <GitBranch className="size-5" />
                     <span>自动化流程</span>
+                </Link>
+                <Link
+                    href={appPath("/shared-canvas")}
+                    aria-current={sharedCanvasActive ? "page" : undefined}
+                    onClick={onClose}
+                    className={cn(
+                        "flex items-center gap-3 rounded-lg px-3 py-3 text-base transition",
+                        sharedCanvasActive ? "bg-stone-100 font-medium text-stone-950 dark:bg-stone-800 dark:text-stone-100" : "text-stone-600 hover:bg-stone-100 hover:text-stone-950 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-stone-100",
+                    )}
+                >
+                    <Users className="size-5" />
+                    <span>共享画布</span>
                 </Link>
             </div>
         </Drawer>

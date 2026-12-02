@@ -11,16 +11,18 @@ async function prepareVideoDownload({ mediaId, localURL, filename }: VideoDownlo
         return () => saveAs(localURL, filename);
     }
     const { url } = await getVideoDownloadAccess(mediaId, filename, signal);
-    return () => {
-        const frame = document.createElement("iframe");
-        frame.hidden = true;
-        frame.title = "视频下载";
-        // Local media URLs are relative to the application's gateway mount.
-        frame.src = url.startsWith("/api/") ? appApiPath(url) : url;
-        document.body.appendChild(frame);
-        // Attachment responses do not reliably emit a load event.
-        setTimeout(() => frame.remove(), 120_000);
-    };
+    return () => issueVideoDownload(url);
+}
+
+export function issueVideoDownload(url: string) {
+    const frame = document.createElement("iframe");
+    frame.hidden = true;
+    frame.title = "视频下载";
+    // Local media URLs are relative to the application's gateway mount.
+    frame.src = url.startsWith("/api/") ? appApiPath(url) : url;
+    document.body.appendChild(frame);
+    // Attachment responses do not reliably emit a load event.
+    setTimeout(() => frame.remove(), 120_000);
 }
 
 export async function downloadVideo(mediaId: string | undefined, localURL: string | undefined, filename: string) {

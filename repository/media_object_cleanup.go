@@ -173,7 +173,13 @@ func FinishMediaUploadCleanup(ctx context.Context, intent model.MediaUploadInten
 	}
 	query := db.WithContext(ctx).Where("id = ? AND finalize_claim_id = ?", intent.ID, intent.FinalizeClaimID)
 	if !keep && !current.Before(expiry.Add(mediaObjectCleanupRecheck)) {
-		return query.Delete(&model.MediaUploadIntent{}).Error
+		return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			result := tx.Where("id = ? AND finalize_claim_id = ?", intent.ID, intent.FinalizeClaimID).Delete(&model.MediaUploadIntent{})
+			if result.Error != nil || result.RowsAffected == 0 {
+				return result.Error
+			}
+			return deletePendingCanvasMaterial(tx, intent.ID)
+		})
 	}
 	return query.Model(&model.MediaUploadIntent{}).Update("finalize_lease_until", nil).Error
 }

@@ -8,7 +8,7 @@ import { useAssetStore } from "@/stores/use-asset-store";
 import { useCanvasStore } from "../stores/use-canvas-store";
 import { useCanvasUiStore } from "../stores/use-canvas-ui-store";
 
-export function CanvasDeleteProjectsDialog() {
+export function CanvasDeleteProjectsDialog({ sharedIds }: { sharedIds?: ReadonlySet<string> } = {}) {
     const { message } = App.useApp();
     const [deleting, setDeleting] = useState(false);
     const withProjectMutation = useCanvasStore((state) => state.withProjectMutation);
@@ -47,7 +47,7 @@ export function CanvasDeleteProjectsDialog() {
                 </>
             }
         >
-            <p className="text-sm text-stone-500">将删除 {ids.length} 个画布，里面的节点和连线也会一起移除。</p>
+            <p className="text-sm text-stone-500">将删除 {ids.length} 个画布，里面的节点和连线也会一起移除。{ids.some((id) => sharedIds?.has(id)) ? "受邀成员将无法再访问被删除的共享画布。" : null}</p>
         </Modal>
     );
 }

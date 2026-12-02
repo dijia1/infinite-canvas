@@ -1,0 +1,222 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Alert, App, Button, Dropdown, Spin } from "antd";
+import { Download, Eye, Image, Images, Video } from "lucide-react";
+import Link from "next/link";
+import { saveAs } from "file-saver";
+import { canvasNodeSelectionColor } from "@/components/canvas-node-primitives";
+import { appPath } from "@/lib/app-path";
+import { canvasThemes } from "@/lib/canvas-theme";
+import { useThemeStore } from "@/stores/use-theme-store";
+import { canvasMaterialAccess, canvasRevisionKey, fetchCanvasRevision, fetchSharedCanvas, isCanvasAccessRevoked, type CanvasScope } from "@/services/api/shared-canvas";
+import type { CanvasProjectDetail } from "@/services/api/canvas-projects";
+import { readImageDownload } from "@/services/image-download";
+import { issueVideoDownload } from "@/services/video-download";
+import { ConnectionPath } from "./components/canvas-connections";
+import { CanvasMaterialPanel } from "./components/canvas-material-panel";
+import { Minimap } from "./components/canvas-mini-map";
+import { CanvasVideoContent, ScopedVideoResourceProvider } from "./components/canvas-video-content";
+import { CanvasZoomControls } from "./components/canvas-zoom-controls";
+import { InfiniteCanvas, type InfiniteCanvasHandle } from "./components/infinite-canvas";
+import { MaterialImagePreviewModal, type MaterialImagePreview } from "./components/material-image-preview";
+import { CanvasImageMaskOverlay } from "./image-mask/canvas-image-mask-overlay";
+import { resolveCanvasNodeMask, type CanvasMaskResources } from "./image-mask/mask-resources";
+import { CanvasNodeType, type CanvasNodeData, type ViewportTransform } from "./types";
+import { locateCanvasMaterial, nodeMaterialID } from "./utils/canvas-materials";
+import { getCanvasViewportBounds } from "./utils/canvas-viewport-bounds";
+
+export function SharedCanvasViewer({ ownerUid, projectId }: CanvasScope) {
+    const scope = useMemo(() => ({ ownerUid, projectId }), [ownerUid, projectId]);
+    const [revoked, setRevoked] = useState(false);
+    const [lastDocument, setLastDocument] = useState<CanvasProjectDetail>();
+    const deny = useCallback(() => setRevoked(true), []);
+    const revision = useQuery({
+        queryKey: canvasRevisionKey(scope),
+        queryFn: ({ signal }) => fetchCanvasRevision(scope, signal),
+        enabled: !revoked,
+        retry: false,
+        refetchInterval: 4000,
+        refetchOnWindowFocus: "always",
+    });
+    const doc = useQuery({
+        queryKey: ["shared-canvas-document", ownerUid, projectId, revision.data?.revision],
+        queryFn: ({ signal }) => fetchSharedCanvas(scope, signal),
+        enabled: !!revision.data && !revoked,
+        placeholderData: (previous) => previous,
+        staleTime: Infinity,
+        retry: (count, error) => count < 1 && !isCanvasAccessRevoked(error),
+    });
+    useEffect(() => {
+        if (doc.data) setLastDocument(doc.data);
+    }, [doc.data]);
+    const savedDocument = doc.data ?? lastDocument;
+    const error = revision.error || doc.error;
+    const retry = () => void (revision.error ? revision.refetch() : doc.refetch());
+    const accessDenied = revoked || isCanvasAccessRevoked(revision.error) || isCanvasAccessRevoked(doc.error);
+    useEffect(() => {
+        if (accessDenied) deny();
+    }, [accessDenied, deny]);
+
+    if (accessDenied || (!savedDocument && error)) return (
+        <div className="grid h-full place-items-center p-6">
+            <Alert type="error" showIcon title={accessDenied ? "你已没有这张画布的访问权限" : error?.message}
+                action={accessDenied ? <Link href={appPath("/shared-canvas")}>返回共享画布</Link>
+                    : <Button onClick={retry}>重新加载</Button>} />
+        </div>
+    );
+    if (!savedDocument) return <div className="grid h-full place-items-center"><Spin /></div>;
+    return <ViewerScene scope={scope} project={savedDocument} ownerName={revision.data?.ownerName} loadError={error?.message} onReload={retry} onAccessRevoked={deny} />;
+}
+
+function ViewerScene({ scope, project, ownerName, loadError, onReload, onAccessRevoked }: { scope: CanvasScope; project: CanvasProjectDetail; ownerName?: string; loadError?: string; onReload: () => void; onAccessRevoked: () => void }) {
+    const { message } = App.useApp();
+    const { ownerUid, projectId } = scope;
+    const [viewport, setViewport] = useState<ViewportTransform>(() => project.document.viewport);
+    const [selected, setSelected] = useState<string>();
+    const [open, setOpen] = useState(false);
+    const [minimap, setMinimap] = useState(false);
+    const [preview, setPreview] = useState<MaterialImagePreview>();
+    const [size, setSize] = useState({ width: 0, height: 0 });
+    const container = useRef<HTMLDivElement>(null);
+    const canvas = useRef<InfiniteCanvasHandle>(null);
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const { nodes, connections, backgroundMode, maskResources } = project.document;
+    const nodeMap = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+    const nodeIds = useMemo(() => nodes.map((node) => node.id), [nodes]);
+    const materialIDs = useMemo(() => new Set(nodes.flatMap((node) => nodeMaterialID(node) || [])), [nodes]);
+    const bounds = getCanvasViewportBounds(viewport, size, 300);
+    const loadAccess = useCallback((id: string, signal?: AbortSignal) => canvasMaterialAccess({ ownerUid, projectId }, id, false, signal), [ownerUid, projectId]);
+    useEffect(() => {
+        if (!container.current) return;
+        const observer = new ResizeObserver(([entry]) => {
+            if (entry) setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+        });
+        observer.observe(container.current);
+        return () => observer.disconnect();
+    }, []);
+    const deselect = useCallback(() => setSelected(undefined), []);
+    const locate = (id: string) => {
+        const panelWidth = Math.min(416, window.innerWidth - 32);
+        const remaining = size.width - panelWidth;
+        if (remaining < 300) setOpen(false);
+        const target = locateCanvasMaterial(id, nodes, canvas.current?.getViewport() ?? viewport, size, remaining < 300 ? size.width : remaining);
+        if (!target) return;
+        setSelected(target.id);
+        setViewport(target.viewport);
+    };
+    const previewImage = async (node: CanvasNodeData, id?: string) => {
+        try {
+            const url = id ? (await loadAccess(id)).url : node.metadata?.content;
+            if (url) setPreview({ title: node.title, url });
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "预览失败");
+        }
+    };
+    const downloadNode = async (node: CanvasNodeData, id: string) => {
+        const controller = new AbortController();
+        try {
+            const access = await canvasMaterialAccess(scope, id, true, controller.signal, node.title);
+            if (node.type === CanvasNodeType.Video) {
+                issueVideoDownload(access.url);
+            } else {
+                const blob = await readImageDownload({ filename: node.title, url: access.url }, controller.signal);
+                const type = blob.type.split("/")[1]?.replace("jpeg", "jpg");
+                saveAs(blob, type ? `${node.title || "图片"}.${type}` : node.title);
+            }
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "下载失败");
+        }
+    };
+    return (
+        <ScopedVideoResourceProvider scope={JSON.stringify([ownerUid, projectId])} nodeIds={nodeIds} loadAccess={loadAccess}>
+            <main className="relative h-full min-h-0 overflow-hidden" style={{ background: theme.canvas.background, color: theme.node.text }}>
+                <header className="pointer-events-none absolute inset-x-0 top-0 z-40 flex items-start justify-between gap-3 p-4">
+                    <div className="min-w-0 rounded-lg bg-background/90 px-3 py-2 shadow-sm">
+                        <h1 className="truncate text-sm font-semibold">{project.title}</h1>
+                        <div className="flex gap-2 truncate text-xs text-stone-500 dark:text-stone-400"><span>{ownerName}</span><span>只读</span></div>
+                    </div>
+                    <Button className="pointer-events-auto" icon={<Images className="size-4" />} aria-expanded={open} onClick={() => setOpen((value) => !value)}>素材</Button>
+                </header>
+                {loadError ? <div role="status" className="absolute left-4 top-24 z-30 flex items-center gap-2 rounded bg-background px-3 py-2 text-xs">
+                    {loadError}<Button size="small" onClick={onReload}>重新加载</Button>
+                </div> : null}
+                <InfiniteCanvas ref={canvas} containerRef={container} viewport={viewport} onViewportChange={setViewport} onCanvasDeselect={deselect} panOnBackground backgroundMode={backgroundMode}
+                    onContextMenu={(event) => event.preventDefault()} onDrop={(event) => event.preventDefault()}>
+                    <svg className="pointer-events-none absolute left-0 top-0 h-[10000px] w-[10000px] overflow-visible">
+                        {connections.map((edge) => {
+                            const from = nodeMap.get(edge.fromNodeId);
+                            const to = nodeMap.get(edge.toNodeId);
+                            return from && to ? <ConnectionPath key={edge.id} connection={edge} from={from} to={to} active={selected === from.id || selected === to.id} onSelect={deselect} /> : null;
+                        })}
+                    </svg>
+                    {nodes.map((node) => {
+                        const { x, y } = node.position;
+                        const visible = x + node.width >= bounds.left && x <= bounds.right && y + node.height >= bounds.top && y <= bounds.bottom;
+                        const id = nodeMaterialID(node);
+                        const isImage = node.type === CanvasNodeType.Image;
+                        const menu = [
+                            ...(isImage && (id || node.metadata?.content) ? [{ key: "preview", label: "查看大图", icon: <Eye className="size-4" />, onClick: () => void previewImage(node, id) }] : []),
+                            ...(id ? [{ key: "download", label: "下载", icon: <Download className="size-4" />, onClick: () => void downloadNode(node, id) }] : []),
+                        ];
+                        const card = (
+                            <div key={node.id} data-node-id={node.id} data-viewer-node
+                                className="absolute cursor-pointer overflow-hidden rounded-xl border"
+                                style={{ left: x, top: y, width: node.width, height: node.height, background: theme.node.fill,
+                                    borderColor: selected === node.id ? canvasNodeSelectionColor : theme.node.stroke,
+                                    boxShadow: selected === node.id ? `0 0 0 2px ${canvasNodeSelectionColor}` : undefined }}
+                                role="group" aria-label={node.title} tabIndex={0}
+                                onClick={() => setSelected(node.id)}
+                                onKeyDown={(event) => { if (event.key === "Enter" && event.currentTarget === event.target) setSelected(node.id); }}
+                                onDoubleClick={isImage ? () => void previewImage(node, id) : undefined}
+                                onContextMenu={() => setSelected(node.id)}>
+                                {visible ? <ViewerNodeContent node={node} materialID={id} scope={scope} maskResources={maskResources} /> : null}
+                            </div>
+                        );
+                        return menu.length ? <Dropdown key={node.id} trigger={["contextMenu"]} menu={{ items: menu }}>{card}</Dropdown> : card;
+                    })}
+                </InfiniteCanvas>
+                {minimap ? <Minimap nodes={nodes} viewport={viewport} viewportSize={size} onViewportChange={setViewport} /> : null}
+                <CanvasZoomControls viewing scale={viewport.k} onScaleChange={(scale) => setViewport((prev) => ({
+                    k: scale, x: size.width / 2 - (size.width / 2 - prev.x) * scale / prev.k, y: size.height / 2 - (size.height / 2 - prev.y) * scale / prev.k,
+                }))} onReset={() => setViewport(project.document.viewport)} isMiniMapOpen={minimap} onToggleMiniMap={() => setMinimap((value) => !value)} />
+                <CanvasMaterialPanel scope={scope} open={open} onClose={() => setOpen(false)} revision={project.revision} referencedIDs={materialIDs} onLocate={locate} onAccessRevoked={onAccessRevoked} />
+                <MaterialImagePreviewModal preview={preview} onClose={() => setPreview(undefined)} />
+            </main>
+        </ScopedVideoResourceProvider>
+    );
+}
+
+function ViewerNodeContent({ node, materialID, scope, maskResources }: { node: CanvasNodeData; materialID?: string; scope: CanvasScope; maskResources?: CanvasMaskResources }) {
+    const metadata = node.metadata;
+    if (node.type === CanvasNodeType.Video && (materialID || metadata?.content)) return <CanvasVideoContent nodeId={node.id} mediaId={materialID} legacyURL={materialID ? undefined : metadata?.content} inlineControls showGenerationFooter={false} />;
+    if (node.type === CanvasNodeType.Image && (materialID || metadata?.content)) {
+        const mask = metadata?.sourceNodeId ? undefined : resolveCanvasNodeMask(node, maskResources);
+        return <>
+            <ViewerImage id={materialID} title={node.title} legacyURL={metadata?.content} scope={scope} freeResize={metadata?.freeResize} />
+            {mask?.strokes.length ? <CanvasImageMaskOverlay mask={mask} /> : null}
+        </>;
+    }
+    if (node.type === CanvasNodeType.Text || node.type === CanvasNodeType.Config) {
+        const config = node.type === CanvasNodeType.Config;
+        return <div className="flex size-full flex-col gap-2 overflow-hidden whitespace-pre-wrap break-words p-4" style={{ fontSize: metadata?.fontSize || 14 }}>
+            {config ? <><strong>{node.title}</strong><span>{metadata?.videoProviderName || metadata?.imageProviderName}</span></> : metadata?.content || metadata?.prompt || node.title}
+        </div>;
+    }
+    return <div className="grid size-full place-items-center text-sm opacity-65">
+        {metadata?.status === "loading" ? <div role="status" className="flex flex-col items-center gap-2"><Spin size="small" />生成中</div>
+            : metadata?.status === "error" ? <span>生成失败</span> : node.type === CanvasNodeType.Video ? <Video className="size-6" /> : <Image className="size-6" />}
+    </div>;
+}
+
+function ViewerImage({ id, title, legacyURL, scope, freeResize }: { id?: string; title: string; legacyURL?: string; scope: CanvasScope; freeResize?: boolean }) {
+    const media = useQuery({
+        queryKey: ["shared-canvas-image", scope.ownerUid, scope.projectId, id],
+        queryFn: ({ signal }) => canvasMaterialAccess(scope, id!, false, signal),
+        enabled: !!id, retry: false, staleTime: 5 * 60_000,
+    });
+    const src = id ? media.data?.previewUrl || media.data?.url : legacyURL;
+    return src ? <img src={src} alt={title} className={`size-full ${freeResize ? "object-fill" : "object-contain"}`} draggable={false} />
+        : <div className="grid size-full place-items-center text-xs opacity-65">{media.isFetching ? <Spin size="small" /> : "图片不可用"}</div>;
+}

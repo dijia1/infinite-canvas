@@ -89,6 +89,7 @@ function environment(ensureProjectDetail: () => Promise<typeof loadedProject>) {
         "@/lib/app-path": { appPath: (value: string) => value },
         "../stores/use-canvas-store": { useCanvasStore },
         "../stores/use-canvas-ui-store": { useCanvasUiStore: (selector: (value: typeof ui) => unknown) => selector(ui) },
+        "./canvas-invite-dialog": { CanvasInviteDialog: "CanvasInviteDialog" },
         "./canvas-share-dialog": { CanvasShareDialog: "CanvasShareDialog" },
         "./canvas-sync-feedback": { CanvasSyncFeedback: "CanvasSyncFeedback" },
         "./canvas-project-card-actions": cardActions,

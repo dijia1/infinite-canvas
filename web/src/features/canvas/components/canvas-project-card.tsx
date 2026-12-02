@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy, Pencil, Share2, Trash2, X } from "lucide-react";
+import { Check, Copy, Pencil, Share2, Trash2, UserPlus, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { App, Button, Input } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -9,13 +9,15 @@ import { appPath } from "@/lib/app-path";
 import type { CanvasSummary } from "@/services/api/canvas-projects";
 import { useCanvasStore } from "../stores/use-canvas-store";
 import { useCanvasUiStore } from "../stores/use-canvas-ui-store";
+import type { CanvasScope } from "@/services/api/shared-canvas";
+import { CanvasInviteDialog } from "./canvas-invite-dialog";
 import { CanvasShareDialog } from "./canvas-share-dialog";
 import { CanvasSyncFeedback } from "./canvas-sync-feedback";
 import { createCanvasProjectCardActionGate, describeCanvasSummaryCounts, loadCanvasProjectForCardAction, shareCanvasProjectStatus } from "./canvas-project-card-actions";
 
 type CanvasProjectCardAction = "copy" | "rename" | "share";
 
-export function CanvasProjectCard({ project }: { project: CanvasSummary }) {
+export function CanvasProjectCard({ project, scope, shared = false, invitation = false }: { project: CanvasSummary; scope?: CanvasScope; shared?: boolean; invitation?: boolean }) {
     const { message } = App.useApp();
     const router = useRouter();
     const withProjectMutation = useCanvasStore((state) => state.withProjectMutation);
@@ -31,6 +33,7 @@ export function CanvasProjectCard({ project }: { project: CanvasSummary }) {
     const stopEditing = useCanvasUiStore((state) => state.stopEditingProject);
     const setDeleteIds = useCanvasUiStore((state) => state.setDeleteProjectIds);
     const [shareOpen, setShareOpen] = useState(false);
+    const [inviteOpen, setInviteOpen] = useState(false);
     const [shareRevision, setShareRevision] = useState<number | null>(null);
     const [action, setAction] = useState<CanvasProjectCardAction | null>(null);
     const actionGate = useMemo(() => createCanvasProjectCardActionGate(), []);
@@ -112,6 +115,7 @@ export function CanvasProjectCard({ project }: { project: CanvasSummary }) {
                         }}
                     >
                         <h2 className="truncate text-xl font-semibold">{project.title}</h2>
+                        {shared && !invitation ? <span className="text-xs text-stone-500">已共享</span> : null}
                         <p className="mt-3 text-sm leading-6 text-stone-600 dark:text-stone-400">{describeCanvasSummaryCounts(project)}</p>
                     </button>
                 )}
@@ -130,7 +134,7 @@ export function CanvasProjectCard({ project }: { project: CanvasSummary }) {
                     ) : (
                         <>
                             <Button type="text" size="small" shape="circle" loading={action === "copy"} disabled={action !== null && action !== "copy"} icon={<Copy className="size-4" />} onClick={duplicate} aria-label="复制画布" />
-                            <Button
+                            {invitation ? <Button type="text" size="small" shape="circle" icon={<UserPlus className="size-4" />} onClick={() => setInviteOpen(true)} aria-label="邀请观看" title="邀请观看" /> : <Button
                                 type="text"
                                 size="small"
                                 shape="circle"
@@ -140,7 +144,7 @@ export function CanvasProjectCard({ project }: { project: CanvasSummary }) {
                                 icon={<Share2 className="size-4" />}
                                 onClick={share}
                                 aria-label="分享画布"
-                            />
+                            />}
                             <Button
                                 type="text"
                                 size="small"
@@ -158,7 +162,8 @@ export function CanvasProjectCard({ project }: { project: CanvasSummary }) {
                     )}
                 </div>
             </div>
-            {shareRevision !== null && shareStatus.allowed && shareStatus.revision === shareRevision ? <CanvasShareDialog projectId={project.id} revision={shareRevision} open={shareOpen} onClose={() => setShareOpen(false)} /> : null}
+            {shareRevision !== null && shareStatus.allowed && shareStatus.revision === shareRevision ? <CanvasShareDialog scope={scope} shared={shared} projectId={project.id} revision={shareRevision} open={shareOpen} onClose={() => setShareOpen(false)} /> : null}
+            {scope && invitation ? <CanvasInviteDialog scope={scope} open={inviteOpen} onClose={() => setInviteOpen(false)} /> : null}
         </article>
     );
 }

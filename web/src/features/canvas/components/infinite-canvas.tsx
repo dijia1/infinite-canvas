@@ -14,6 +14,7 @@ type InfiniteCanvasProps = {
     containerRef: React.RefObject<HTMLDivElement | null>;
     viewport: ViewportTransform;
     cursor?: React.CSSProperties["cursor"];
+    panOnBackground?: boolean;
     backgroundMode?: CanvasBackgroundMode;
     onViewportChange: (viewport: ViewportTransform) => void;
     onCanvasMouseDown?: (event: React.PointerEvent<HTMLDivElement>) => void;
@@ -59,7 +60,7 @@ export function applyCanvasSceneViewport(
     return true;
 }
 
-export function InfiniteCanvas({ ref, containerRef, viewport, cursor, backgroundMode = "lines", onViewportChange, onCanvasMouseDown, onCanvasDeselect, onContextMenu, onDrop, debugSelectedNode, children }: InfiniteCanvasProps) {
+export function InfiniteCanvas({ ref, containerRef, viewport, cursor, panOnBackground = false, backgroundMode = "lines", onViewportChange, onCanvasMouseDown, onCanvasDeselect, onContextMenu, onDrop, debugSelectedNode, children }: InfiniteCanvasProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const panState = useRef<CanvasPanState>({
         isPanning: false,
@@ -214,7 +215,7 @@ export function InfiniteCanvas({ ref, containerRef, viewport, cursor, background
         if (target?.closest("[data-connection-create-menu]")) return;
         const isBackgroundClick = !target?.closest("[data-node-id],[data-connection-id]");
 
-        if (event.button === 1 || (event.button === 0 && isSpacePressed && isBackgroundClick)) {
+        if (event.button === 1 || (event.button === 0 && (isSpacePressed || panOnBackground) && isBackgroundClick)) {
             event.preventDefault();
             event.currentTarget.setPointerCapture(event.pointerId);
             if (wheelEndTimerRef.current) {

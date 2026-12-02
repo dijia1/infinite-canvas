@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { GitBranch, Images, Library, Menu } from "lucide-react";
+import { GitBranch, Images, Library, Users, Menu } from "lucide-react";
 import Link from "next/link";
 import { useNavigationRoute } from "./use-navigation-route";
 import { useEditorNavigation } from "./editor-navigation";
@@ -96,6 +96,19 @@ export function AppTopNav() {
                                     <GitBranch className="size-4" />
                                     自动化流程
                                 </Link>
+                                <Link
+                                    href={appPath("/shared-canvas")}
+                                    aria-current={section === "shared-canvas" ? "page" : undefined}
+                                    className={cn(
+                                        "relative flex h-16 shrink-0 items-center gap-2 text-sm leading-6 transition after:absolute after:inset-x-0 after:bottom-0 after:h-px",
+                                        section === "shared-canvas"
+                                            ? "font-medium text-stone-950 after:bg-stone-950 dark:text-stone-100 dark:after:bg-stone-100"
+                                            : "text-stone-500 after:bg-transparent hover:text-stone-950 dark:text-stone-400 dark:hover:text-stone-100",
+                                    )}
+                                >
+                                    <Users className="size-4" />
+                                    共享画布
+                                </Link>
                             </nav>
                         </div>
 
@@ -117,6 +130,7 @@ export function AppTopNav() {
                 onOpenMyAssets={() => setMaterialPanel("my-assets")}
                 onOpenPublicAssets={() => setMaterialPanel("public-assets")}
                 workflowActive={section === "workflows"}
+                sharedCanvasActive={section === "shared-canvas"}
             />
             <AppConfigModal />
             <MyAssetsDrawer open={materialPanel === "my-assets"} onClose={() => setMaterialPanel(null)} />

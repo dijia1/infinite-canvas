@@ -121,6 +121,9 @@ func MigrateDatabase() error {
 	}
 	err = database.AutoMigrate(
 		&model.CanvasProject{},
+		&model.SharedCanvas{},
+		&model.SharedCanvasViewer{},
+		&model.CanvasMaterial{},
 		&model.CanvasSaveRequest{},
 		&model.Workflow{},
 		&model.WorkflowMediaRef{},

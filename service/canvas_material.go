@@ -1,0 +1,273 @@
+package service
+
+import (
+	"context"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+
+	"github.com/basketikun/infinite-canvas/model"
+	"github.com/basketikun/infinite-canvas/repository"
+	"gorm.io/gorm"
+)
+
+type CanvasMaterialView struct {
+	ID          string  `json:"id"`
+	MediaID     string  `json:"mediaId"`
+	PublicID    string  `json:"publicImageId,omitempty"`
+	Source      string  `json:"source"`
+	Filename    string  `json:"filename"`
+	Title       string  `json:"title"`
+	CreatedAt   string  `json:"createdAt"`
+	ContentType string  `json:"contentType"`
+	Duration    float64 `json:"duration"`
+	Width       int     `json:"width"`
+	Height      int     `json:"height"`
+	Bytes       int64   `json:"bytes"`
+	PreviewURL  string  `json:"previewUrl,omitempty"`
+	Uploader    string  `json:"uploader,omitempty"`
+	Referenced  bool    `json:"referenced"`
+	CanRemove   bool    `json:"canRemove"`
+}
+
+func canvasMediaIDLists(media, public map[string]bool) ([]string, []string) {
+	ids, publicIDs := make([]string, 0, len(media)), make([]string, 0, len(public))
+	for id := range media {
+		ids = append(ids, id)
+	}
+	for id := range public {
+		publicIDs = append(publicIDs, id)
+	}
+	return ids, publicIDs
+}
+
+func ListCanvasMaterials(ctx context.Context, scope repository.CanvasScope) ([]CanvasMaterialView, error) {
+	project, err := GetSharedCanvas(scope)
+	if err != nil {
+		return nil, err
+	}
+	refs, public, err := repository.CanvasVisibleMaterialIDs(project.Document)
+	if err != nil {
+		return nil, err
+	}
+	retained, err := repository.CanvasDocumentMediaIDs(project.Document)
+	if err != nil {
+		return nil, err
+	}
+	registrations, err := repository.ListCanvasMaterialRegistrations(scope)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]model.CanvasMaterial, len(registrations))
+	ids, publicIDs := canvasMediaIDLists(refs, public)
+	for _, item := range registrations {
+		byID[item.MediaID] = item
+		if !refs[item.MediaID] {
+			ids = append(ids, item.MediaID)
+		}
+	}
+	media, publicImages, err := repository.ListCanvasMaterialMedia(scope, ids, publicIDs)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]CanvasMaterialView, 0, len(media)+len(publicImages))
+	if len(media)+len(publicImages) == 0 {
+		return items, nil
+	}
+	store, err := newImageStore()
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]string)
+	add := func(item model.Media, image model.PublicImage) error {
+		view := CanvasMaterialView{ID: item.ID, MediaID: item.ID, Source: string(item.Source), Title: item.Title, Filename: item.Filename, CreatedAt: item.CreatedAt,
+			ContentType: item.ContentType, Duration: item.Duration, Width: item.Width, Height: item.Height, Bytes: item.Bytes, Referenced: refs[item.ID]}
+		if image.ID != "" {
+			view.ID, view.PublicID, view.Source, view.Title, view.Referenced = "public:"+image.ID, image.ID, "upload", image.Title, true
+		} else if registration, ok := byID[item.ID]; ok {
+			_, stillReferenced := retained[item.ID]
+			view.CanRemove = scope.IsOwner() || (registration.UploaderUID == scope.ActorUID && !stillReferenced && !view.Referenced)
+			name, known := names[registration.UploaderUID]
+			if !known {
+				member, found, err := repository.GetPortalMember(registration.UploaderUID)
+				if err != nil {
+					return err
+				}
+				name = registration.UploaderUID
+				if found && member.DisplayName != "" {
+					name = member.DisplayName
+				}
+				names[registration.UploaderUID] = name
+			}
+			view.Uploader = name
+		}
+		// A missing preview must not hide other valid assets in this canvas.
+		access, err := scopedCanvasMediaAccess(ctx, scope, store, item, view.ID, false, "")
+		if err == nil {
+			view.PreviewURL = access.PreviewURL
+		} else {
+			log.Printf("canvas material preview unavailable project_id=%q media_id=%q error_type=%T", scope.ProjectID, item.ID, err)
+		}
+		items = append(items, view)
+		return nil
+	}
+	for _, item := range media {
+		if err := add(item, model.PublicImage{}); err != nil {
+			return nil, err
+		}
+	}
+	for _, image := range publicImages {
+		if image.Media.ID != "" {
+			if err := add(image.Media, image); err != nil {
+				return nil, err
+			}
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].CreatedAt == items[j].CreatedAt {
+			return items[i].ID < items[j].ID
+		}
+		return items[i].CreatedAt > items[j].CreatedAt
+	})
+	return items, nil
+}
+
+func currentCanvasMaterial(scope repository.CanvasScope, id string) (model.Media, error) {
+	project, err := GetSharedCanvas(scope)
+	if err != nil {
+		return model.Media{}, err
+	}
+	refs, public, err := repository.CanvasVisibleMaterialIDs(project.Document)
+	if err != nil {
+		return model.Media{}, err
+	}
+	var mediaIDs, publicIDs []string
+	if key, ok := strings.CutPrefix(id, "public:"); ok {
+		if !public[key] {
+			return model.Media{}, gorm.ErrRecordNotFound
+		}
+		publicIDs = []string{key}
+	} else {
+		if !refs[id] {
+			registered, err := repository.HasCanvasMaterialRegistration(scope, id)
+			if err != nil {
+				return model.Media{}, err
+			}
+			if !registered {
+				return model.Media{}, gorm.ErrRecordNotFound
+			}
+		}
+		mediaIDs = []string{id}
+	}
+	media, images, err := repository.ListCanvasMaterialMedia(scope, mediaIDs, publicIDs)
+	switch {
+	case err != nil:
+		return model.Media{}, err
+	case len(media) == 1:
+		return media[0], nil
+	case len(images) == 1 && images[0].Media.ID != "":
+		return images[0].Media, nil
+	default:
+		return model.Media{}, gorm.ErrRecordNotFound
+	}
+}
+
+func scopedCanvasMediaAccess(ctx context.Context, scope repository.CanvasScope, store imageStore, item model.Media, id string, download bool, filename string) (MediaAccess, error) {
+	var access MediaAccess
+	var err error
+	if download && strings.HasPrefix(item.ContentType, "video/") {
+		if filename == "" {
+			filename = item.Filename
+		}
+		access, err = videoDownloadAccess(ctx, store, item, filename)
+	} else {
+		access, err = mediaAccess(ctx, store, item)
+	}
+	if err != nil {
+		return MediaAccess{}, err
+	}
+	if _, local := store.(localImageStore); local {
+		path := "/api/v1/canvas/shared/" + url.PathEscape(scope.OwnerUID) + "/" + url.PathEscape(scope.ProjectID) + "/materials/" + url.PathEscape(id) + "/content"
+		access.URL, access.PreviewURL = path, path
+		if strings.HasPrefix(item.ContentType, "video/") {
+			access.PreviewURL = ""
+		}
+		if download {
+			access.URL += "?download=1&filename=" + url.QueryEscape(filename)
+		}
+	}
+	access.VideoGeneration = nil
+	return access, nil
+}
+
+func CanvasMaterialAccess(ctx context.Context, scope repository.CanvasScope, id string, download bool, filename string) (MediaAccess, error) {
+	item, err := currentCanvasMaterial(scope, id)
+	if err != nil {
+		return MediaAccess{}, err
+	}
+	store, err := newImageStore()
+	if err != nil {
+		return MediaAccess{}, err
+	}
+	return scopedCanvasMediaAccess(ctx, scope, store, item, id, download, filename)
+}
+
+func OpenLocalCanvasMaterial(scope repository.CanvasScope, id string) (io.ReadCloser, model.Media, error) {
+	item, err := currentCanvasMaterial(scope, id)
+	if err != nil {
+		return nil, item, err
+	}
+	store, err := newImageStore()
+	if err != nil {
+		return nil, item, err
+	}
+	local, ok := store.(localImageStore)
+	if !ok {
+		return nil, item, gorm.ErrRecordNotFound
+	}
+	file, err := local.Open(item.ObjectKey)
+	return file, item, err
+}
+
+func CreateCanvasMaterialUpload(ctx context.Context, scope repository.CanvasScope, input MediaUploadIntentInput) (MediaUploadIntentView, error) {
+	if _, err := SharedCanvasRevision(scope); err != nil {
+		return MediaUploadIntentView{}, err
+	}
+	input.Intent = "library"
+	return createMediaUploadIntent(ctx, PortalUser{UID: scope.OwnerUID}, input, &scope)
+}
+
+func CompleteCanvasMaterialUpload(ctx context.Context, scope repository.CanvasScope, id string, input MediaUploadCompletionInput) (MediaAccess, bool, error) {
+	if _, err := SharedCanvasRevision(scope); err != nil {
+		return MediaAccess{}, false, err
+	}
+	if _, err := repository.GetCanvasMaterialUpload(scope, id); err != nil {
+		return MediaAccess{}, false, err
+	}
+	access, created, err := completeMediaUploadIntent(ctx, PortalUser{UID: scope.OwnerUID}, id, input, &scope)
+	// A subsequent preview always goes through the same per-canvas check.
+	return MediaAccess{MediaID: access.MediaID}, created, err
+}
+
+func SaveCanvasMaterialImage(ctx context.Context, scope repository.CanvasScope, filename, contentType string, data []byte) (MediaAccess, error) {
+	if _, err := SharedCanvasRevision(scope); err != nil {
+		return MediaAccess{}, err
+	}
+	detected := http.DetectContentType(data)
+	if !strings.HasPrefix(detected, "image/") || mediaUploadExtensions[detected] == "" {
+		return MediaAccess{}, safeMessageError{message: "图片格式无效"}
+	}
+	contentType = detected
+	store, err := newImageStore()
+	if err != nil {
+		return MediaAccess{}, err
+	}
+	if _, ok := store.(localImageStore); !ok {
+		return MediaAccess{}, safeMessageError{message: "请使用直传上传素材"}
+	}
+	access, err := saveImageWithRegistration(ctx, PortalUser{UID: scope.OwnerUID}, model.MediaSourceUpload, filename, contentType, data, false, &scope)
+	return MediaAccess{MediaID: access.MediaID}, err
+}

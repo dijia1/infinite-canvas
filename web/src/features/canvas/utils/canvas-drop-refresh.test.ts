@@ -23,6 +23,8 @@ test("batch local node completion selects nodes without requesting a remote cata
         finish = resolve;
     });
     const dependencies = {
+        videoCanEditRef: { current: true },
+        canvasMaterialDrag: { current: null },
         screenToCanvas: () => ({ x: 0, y: 0 }),
         readImageDropPayload: () => null,
         PRIVATE_IMAGE_DRAG_TYPE: "private",

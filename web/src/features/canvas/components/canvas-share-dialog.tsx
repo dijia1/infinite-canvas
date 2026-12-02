@@ -1,10 +1,12 @@
 "use client";
 
 import { useDeferredValue, useEffect, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { App, Button, Checkbox, Empty, Input, Modal, Pagination, Spin } from "antd";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { App, Button, Checkbox, Empty, Input, Modal, Pagination, Segmented, Spin } from "antd";
 
 import { fetchCanvasShareRecipients, shareCanvasProject, type CanvasShareRecipient } from "@/services/api/canvas-share";
+
+import { publishSharedCanvas, sharedCanvasListKey, canvasRevisionKey, type CanvasScope } from "@/services/api/shared-canvas";
 
 const PAGE_SIZE = 20;
 const MAX_RECIPIENTS = 50;
@@ -17,8 +19,20 @@ export function stopCanvasShareEvent(event: { stopPropagation: () => void }) {
     event.stopPropagation();
 }
 
-export function CanvasShareDialog({ projectId, revision, open, onClose }: { projectId: string; revision: number; open: boolean; onClose: () => void }) {
+export function CanvasShareDialog({ projectId, revision, open, onClose, scope, shared }: { projectId: string; revision: number; open: boolean; onClose: () => void; scope?: CanvasScope; shared: boolean }) {
     const { message } = App.useApp();
+    const queryClient = useQueryClient();
+    const [mode, setMode] = useState<"copy" | "publish">("copy");
+    const publish = useMutation({
+        mutationFn: () => publishSharedCanvas(scope!),
+        onSuccess: () => {
+            void queryClient.invalidateQueries({ queryKey: sharedCanvasListKey });
+            if (scope) void queryClient.invalidateQueries({ queryKey: canvasRevisionKey(scope) });
+            message.success("已分享到共享画布");
+            onClose();
+        },
+        onError: (error) => message.error(error.message),
+    });
     const [search, setSearch] = useState("");
     const [page, setPage] = useState(1);
     const [selected, setSelected] = useState<string[]>([]);
@@ -26,7 +40,7 @@ export function CanvasShareDialog({ projectId, revision, open, onClose }: { proj
     const recipients = useQuery({
         queryKey: ["canvas-share-recipients", page, deferredSearch],
         queryFn: () => fetchCanvasShareRecipients({ page, pageSize: PAGE_SIZE, query: deferredSearch }),
-        enabled: open,
+        enabled: open && mode === "copy",
         retry: false,
     });
     const share = useMutation({
@@ -43,6 +57,7 @@ export function CanvasShareDialog({ projectId, revision, open, onClose }: { proj
 
     useEffect(() => {
         if (open) return;
+        setMode("copy");
         setSearch("");
         setPage(1);
         setSelected([]);
@@ -63,12 +78,16 @@ export function CanvasShareDialog({ projectId, revision, open, onClose }: { proj
             footer={
                 <>
                     <Button onClick={onClose}>取消</Button>
-                    <Button type="primary" loading={share.isPending} disabled={!selected.length} onClick={() => share.mutate()}>
-                        分享给 {selected.length} 位成员
-                    </Button>
+                    {mode === "copy" ? <Button type="primary" loading={share.isPending} disabled={!selected.length} onClick={() => share.mutate()}>
+                        发送给 {selected.length} 位成员
+                    </Button> : <Button type="primary" loading={publish.isPending} disabled={shared || !scope} onClick={() => publish.mutate()}>
+                        {shared ? "已分享" : "确认分享"}
+                    </Button>}
                 </>
             }
         >
+            <Segmented block className="mb-4" value={mode} onChange={setMode} options={[{ label: "发送副本", value: "copy" }, { label: "分享到共享画布", value: "publish" }]} />
+            {mode === "copy" ? <>
             <p className="mb-4 text-sm text-stone-500 dark:text-stone-400">接收者会获得可独立编辑的画布副本，图片和视频会复制为接收者独立拥有的资源。视频需先完成上传或生成。</p>
             <Input.Search
                 value={search}
@@ -99,6 +118,7 @@ export function CanvasShareDialog({ projectId, revision, open, onClose }: { proj
                 )}
             </div>
             {(recipients.data?.total || 0) > PAGE_SIZE ? <Pagination className="mt-3" current={page} pageSize={PAGE_SIZE} total={recipients.data?.total} showSizeChanger={false} onChange={setPage} /> : null}
+            </> : null}
         </Modal>
     );
 }

@@ -289,7 +289,7 @@ func applyCanvasMediaChanges(tx *gorm.DB, changes []canvasMediaChange) error {
 				references[change.ownerUID] = refs
 			}
 			if _, retained := refs[id]; !retained {
-				workflowHeld, err := workflowMediaReferenced(tx, id)
+				workflowHeld, err := mediaReferencedOutsideCanvasDocuments(tx, id)
 				if err != nil {
 					return err
 				}

@@ -61,12 +61,12 @@ func DeleteMedia(id string, contexts ...context.Context) error {
 			}
 			return err
 		}
-		held, err := workflowMediaReferenced(tx, item.ID)
+		held, err := mediaReferencedOutsideCanvasDocuments(tx, item.ID)
 		if err != nil {
 			return err
 		}
 		if held {
-			return errors.New("素材正在被自动化流程或运行记录使用")
+			return errors.New("素材正在被画布素材栏或自动化流程使用")
 		}
 		if err := tx.Delete(&item).Error; err != nil {
 			return err
@@ -305,7 +305,7 @@ func ClaimCanvasMediaCleanupBatch(ids []string, current time.Time, lease time.Du
 				continue
 			}
 			referenced := public[item.ID]
-			workflowHeld, err := workflowMediaReferenced(tx, item.ID)
+			workflowHeld, err := mediaReferencedOutsideCanvasDocuments(tx, item.ID)
 			if err != nil {
 				return err
 			}
@@ -446,12 +446,12 @@ func PreparePrivateMediaDeletion(id, ownerUID string, current time.Time) (model.
 		if preparing {
 			return errors.New("素材正在被图片任务准备使用")
 		}
-		workflowHeld, err := workflowMediaReferenced(tx, id)
+		workflowHeld, err := mediaReferencedOutsideCanvasDocuments(tx, id)
 		if err != nil {
 			return err
 		}
 		if workflowHeld {
-			return errors.New("素材正在被自动化流程或运行记录使用")
+			return errors.New("素材正在被画布素材栏或自动化流程使用")
 		}
 		held, err := videoTaskReferences(tx, id, current)
 		if err != nil {

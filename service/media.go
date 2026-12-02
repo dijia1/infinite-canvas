@@ -36,16 +36,16 @@ const mediaUploadIntentTTL = 15 * time.Minute
 
 type MediaAccess struct {
 	VideoGeneration *VideoGenerationSource `json:"videoGeneration,omitempty"`
-	Duration       float64    `json:"duration"`
-	MediaID        string     `json:"mediaId"`
-	URL            string     `json:"url"`
-	PreviewURL     string     `json:"previewUrl"`
-	ExpiresAt      time.Time  `json:"expiresAt"`
-	MediaExpiresAt *time.Time `json:"mediaExpiresAt,omitempty"`
-	ContentType    string     `json:"contentType"`
-	Bytes          int64      `json:"bytes"`
-	Width          int        `json:"width"`
-	Height         int        `json:"height"`
+	Duration        float64                `json:"duration"`
+	MediaID         string                 `json:"mediaId"`
+	URL             string                 `json:"url"`
+	PreviewURL      string                 `json:"previewUrl"`
+	ExpiresAt       time.Time              `json:"expiresAt"`
+	MediaExpiresAt  *time.Time             `json:"mediaExpiresAt,omitempty"`
+	ContentType     string                 `json:"contentType"`
+	Bytes           int64                  `json:"bytes"`
+	Width           int                    `json:"width"`
+	Height          int                    `json:"height"`
 }
 
 type MediaUploadIntentInput struct {
@@ -112,6 +112,10 @@ func SaveUploadedImage(ctx context.Context, user PortalUser, filename, contentTy
 }
 
 func CreateMediaUploadIntent(ctx context.Context, user PortalUser, input MediaUploadIntentInput) (MediaUploadIntentView, error) {
+	return createMediaUploadIntent(ctx, user, input, nil)
+}
+
+func createMediaUploadIntent(ctx context.Context, user PortalUser, input MediaUploadIntentInput, scope *repository.CanvasScope) (MediaUploadIntentView, error) {
 	if user.UID == "" {
 		return MediaUploadIntentView{}, errors.New("未经过 Portal Gateway 身份验证")
 	}
@@ -142,7 +146,13 @@ func CreateMediaUploadIntent(ctx context.Context, user PortalUser, input MediaUp
 		ExpiresAt:     expiresAt.Format(time.RFC3339Nano),
 		CreatedAt:     createdAt.Format(time.RFC3339Nano),
 	}
-	if err := repository.SaveMediaUploadIntent(item); err != nil {
+	if scope != nil {
+		item.Intent = repository.CanvasMaterialUploadIntent
+		err = repository.SaveCanvasMaterialUploadIntent(*scope, item)
+	} else {
+		err = repository.SaveMediaUploadIntent(item)
+	}
+	if err != nil {
 		return MediaUploadIntentView{}, err
 	}
 	uploadURL, signedExpiry, err := store.PresignPut(ctx, item.ObjectKey, item.ContentType)
@@ -157,6 +167,10 @@ func CreateMediaUploadIntent(ctx context.Context, user PortalUser, input MediaUp
 }
 
 func CompleteMediaUploadIntent(ctx context.Context, user PortalUser, id string, input MediaUploadCompletionInput) (MediaAccess, bool, error) {
+	return completeMediaUploadIntent(ctx, user, id, input, nil)
+}
+
+func completeMediaUploadIntent(ctx context.Context, user PortalUser, id string, input MediaUploadCompletionInput, scope *repository.CanvasScope) (MediaAccess, bool, error) {
 	if user.UID == "" {
 		return MediaAccess{}, false, errors.New("未经过 Portal Gateway 身份验证")
 	}
@@ -167,7 +181,8 @@ func CompleteMediaUploadIntent(ctx context.Context, user PortalUser, id string, 
 	if !found {
 		return MediaAccess{}, false, safeMessageError{message: "上传请求不存在"}
 	}
-	if intent.Intent == repository.InternalMediaUploadIntent || intent.Intent == repository.PublicImageImportIntent {
+	if intent.Intent == repository.InternalMediaUploadIntent || intent.Intent == repository.PublicImageImportIntent ||
+		(intent.Intent == repository.CanvasMaterialUploadIntent) != (scope != nil) {
 		return MediaAccess{}, false, safeMessageError{message: "上传请求无效"}
 	}
 	if intent.CompletedMediaID != "" {
@@ -192,7 +207,11 @@ func CompleteMediaUploadIntent(ctx context.Context, user PortalUser, id string, 
 	if metadata.Bytes != intent.ExpectedBytes || normalizedImageContentType(metadata.ContentType) != intent.ContentType {
 		return MediaAccess{}, false, safeMessageError{message: "图片上传校验失败，请重新上传"}
 	}
-	source, err := uploadMediaSource([]string{intent.Intent})
+	uploadIntent := intent.Intent
+	if scope != nil {
+		uploadIntent = "library"
+	}
+	source, err := uploadMediaSource([]string{uploadIntent})
 	if err != nil {
 		return MediaAccess{}, false, err
 	}
@@ -236,7 +255,14 @@ func CompleteMediaUploadIntent(ctx context.Context, user PortalUser, id string, 
 		}
 		item.ObjectVersionID, item.ObjectETag = metadata.VersionID, metadata.ETag
 	}
-	updatedIntent, media, created, err := repository.FinalizeMediaUploadIntent(intent.ID, user.UID, time.Now().UTC().Format(time.RFC3339Nano), item, intent.FinalizeClaimID)
+	var updatedIntent model.MediaUploadIntent
+	var media model.Media
+	var created bool
+	if scope != nil {
+		updatedIntent, media, created, err = repository.FinalizeCanvasMaterialUploadIntent(*scope, intent.ID, time.Now().UTC(), item, intent.FinalizeClaimID)
+	} else {
+		updatedIntent, media, created, err = repository.FinalizeMediaUploadIntent(intent.ID, user.UID, time.Now().UTC().Format(time.RFC3339Nano), item, intent.FinalizeClaimID)
+	}
 	// The intent owns the reserved object until publication or expiry. A DB
 	// error may mean COMMIT succeeded: never delete that object here.
 
@@ -320,6 +346,10 @@ func uploadMediaSource(intent []string) (model.MediaSource, error) {
 }
 
 func saveImage(ctx context.Context, user PortalUser, source model.MediaSource, filename, contentType string, data []byte, isPublic bool) (MediaAccess, error) {
+	return saveImageWithRegistration(ctx, user, source, filename, contentType, data, isPublic, nil)
+}
+
+func saveImageWithRegistration(ctx context.Context, user PortalUser, source model.MediaSource, filename, contentType string, data []byte, isPublic bool, scope *repository.CanvasScope) (MediaAccess, error) {
 	if user.UID == "" {
 		return MediaAccess{}, errors.New("未经过 Portal Gateway 身份验证")
 	}
@@ -353,7 +383,12 @@ func saveImage(ctx context.Context, user PortalUser, source model.MediaSource, f
 		expiry := createdAt.Add(24 * time.Hour)
 		item.ExpiresAt = &expiry
 	}
-	saved, err := repository.SaveMedia(item, ctx)
+	var saved model.Media
+	if scope != nil {
+		saved, err = repository.SaveCanvasMaterialImage(ctx, *scope, item)
+	} else {
+		saved, err = repository.SaveMedia(item, ctx)
+	}
 	if err != nil {
 		cleanupReservedMediaObject(ctx, store, key)
 		return MediaAccess{}, err
@@ -548,9 +583,11 @@ func mediaAccess(ctx context.Context, store imageStore, item model.Media) (Media
 			previewURL = ""
 		}
 	}
-	generation,err:=mediaVideoGenerationSource(item)
- if err!=nil{return MediaAccess{},err}
- return MediaAccess{VideoGeneration:generation,Duration: item.Duration, MediaID: item.ID, URL: url, PreviewURL: previewURL, ExpiresAt: expiresAt, MediaExpiresAt: item.ExpiresAt, ContentType: item.ContentType, Bytes: item.Bytes, Width: item.Width, Height: item.Height}, nil
+	generation, err := mediaVideoGenerationSource(item)
+	if err != nil {
+		return MediaAccess{}, err
+	}
+	return MediaAccess{VideoGeneration: generation, Duration: item.Duration, MediaID: item.ID, URL: url, PreviewURL: previewURL, ExpiresAt: expiresAt, MediaExpiresAt: item.ExpiresAt, ContentType: item.ContentType, Bytes: item.Bytes, Width: item.Width, Height: item.Height}, nil
 }
 
 func OpenLocalMedia(ctx context.Context, user PortalUser, id string) (result io.ReadCloser, contentType string, resultErr error) {

@@ -57,7 +57,7 @@ export function debugApiRequest(label: string, payload: Record<string, unknown>)
 }
 
 export function jsonRequestHeaders(body: unknown): Record<string, string> {
-    return body === undefined ? {} : { "Content-Type": "application/json" };
+    return body === undefined || (typeof FormData !== "undefined" && body instanceof FormData) ? {} : { "Content-Type": "application/json" };
 }
 
 export async function apiGet<T>(url: string, params?: ApiParams, options?: { timeout?: number; signal?: AbortSignal }) {

@@ -8,6 +8,7 @@ import { useThemeStore } from "@/stores/use-theme-store";
 
 type CanvasZoomControlsProps = {
     frameShortcuts?: boolean;
+    viewing?: boolean;
     scale: number;
     onScaleChange: (scale: number) => void;
     onReset: () => void;
@@ -15,7 +16,7 @@ type CanvasZoomControlsProps = {
     onToggleMiniMap: () => void;
 };
 
-export function CanvasZoomControls({ frameShortcuts = false, scale, onScaleChange, onReset, isMiniMapOpen, onToggleMiniMap }: CanvasZoomControlsProps) {
+export function CanvasZoomControls({ frameShortcuts = false, viewing = false, scale, onScaleChange, onReset, isMiniMapOpen, onToggleMiniMap }: CanvasZoomControlsProps) {
     const [shortcutsOpen, setShortcutsOpen] = useState(false);
     const colorTheme = useThemeStore((state) => state.theme);
     const theme = canvasThemes[colorTheme];
@@ -60,8 +61,9 @@ export function CanvasZoomControls({ frameShortcuts = false, scale, onScaleChang
             </div>
             <Modal title="快捷键" open={shortcutsOpen} onCancel={() => setShortcutsOpen(false)} footer={null} centered>
                 <div className="space-y-3 border-t pt-4 text-sm" style={{ borderColor: theme.node.stroke }}>
-                    <Shortcut label="中键 / 空格 + 空白处拖动" value="平移视图" />
+                    <Shortcut label={viewing ? "空白处拖动" : "中键 / 空格 + 空白处拖动"} value="平移视图" />
                     <Shortcut label="滚轮" value="缩放画布" />
+                    {!viewing ? <>
                     <Shortcut label="空白处左键拖动" value="框选多个节点" />
                     <Shortcut label="Ctrl + 空白处划线" value="切断连线" />
                     <Shortcut label="Ctrl / Cmd + Z" value="撤销（Shift + Z 重做）" />
@@ -69,6 +71,7 @@ export function CanvasZoomControls({ frameShortcuts = false, scale, onScaleChang
                     <Shortcut label="Ctrl / Cmd + C / V" value="复制 / 粘贴节点" />
                     {frameShortcuts ? <Shortcut label="Alt + 拖动" value="移出所属包裹框" /> : null}
                     <Shortcut label="Delete / Backspace" value="删除选中" />
+                    </> : null}
                 </div>
             </Modal>
         </div>
