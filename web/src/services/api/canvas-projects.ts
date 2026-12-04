@@ -1,17 +1,8 @@
-import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
-import type { CanvasConnection, CanvasNodeData, ViewportTransform } from "@/features/canvas/types";
-import type { CanvasMaskResources } from "@/features/canvas/image-mask/mask-resources";
+import type { CanvasProjectDocument } from "@/features/canvas/project-types";
 import { apiDelete, apiGet, apiPost, apiPut } from "./request";
 import { sanitizeCanvasProjectDocument } from "../canvas-project-document";
 
-export type CanvasProjectDocument = {
-    nodes: CanvasNodeData[];
-    maskResources?: CanvasMaskResources;
-    connections: CanvasConnection[];
-    backgroundMode: CanvasBackgroundMode;
-    showImageInfo: boolean;
-    viewport: ViewportTransform;
-};
+export type { CanvasProjectDocument } from "@/features/canvas/project-types";
 
 export type CanvasProjectDetail = {
     id: string;

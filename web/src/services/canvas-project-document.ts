@@ -1,4 +1,4 @@
-import type { CanvasProjectDocument } from "./api/canvas-projects";
+import type { CanvasProjectDocument } from "@/features/canvas/project-types";
 import { migrateCanvasMaskResources } from "@/features/canvas/image-mask/mask-resources";
 import { excludeLocalUploadNodes } from "@/features/canvas/utils/canvas-local-image-upload";
 
