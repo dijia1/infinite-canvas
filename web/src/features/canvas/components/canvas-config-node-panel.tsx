@@ -8,9 +8,9 @@ import { resolveImageUrl } from "@/services/image-storage";
 import type { CanvasImageResource } from "../media/canvas-image-resource-controller";
 
 import { defaultConfig, reconcileProviderConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
-import { CanvasConfigModelSelect } from "@/components/canvas-config-model-select";
-import { CanvasInputChip as InputChip } from "@/components/canvas-node-primitives";
-import { shortSettingsSummary, type CanvasSettingsTriggerProps } from "@/components/canvas-settings-select";
+import { CanvasConfigModelSelect } from "@/components/canvas/canvas-config-model-select";
+import { CanvasInputChip as InputChip } from "@/components/canvas/canvas-node-primitives";
+import { shortSettingsSummary, type CanvasSettingsTriggerProps } from "@/components/canvas/canvas-settings-select";
 import { reconcileVideoConfig } from "@/lib/video-config";
 import { resolveSelectedModel } from "@/lib/model-selection";
 import { canvasThemes } from "@/lib/canvas-theme";

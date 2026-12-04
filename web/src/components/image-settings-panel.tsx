@@ -2,7 +2,7 @@
 
 import { type ReactNode } from "react";
 import { ConfigProvider } from "antd";
-import { CanvasSettingsSelect } from "@/components/canvas-settings-select";
+import { CanvasSettingsSelect } from "@/components/canvas/canvas-settings-select";
 
 import { type CanvasTheme } from "@/lib/canvas-theme";
 import { imageAspectOptions } from "@/lib/image-generation-config";

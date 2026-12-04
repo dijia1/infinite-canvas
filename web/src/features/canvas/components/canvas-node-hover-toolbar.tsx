@@ -2,7 +2,7 @@
 
 import { hasCanvasImage } from "./canvas-node-actions";
 
-import { CanvasNodeToolbarShell, CanvasNodeToolbarAction as ToolbarAction } from "@/components/canvas-node-toolbar-shell";
+import { CanvasNodeToolbarShell, CanvasNodeToolbarAction as ToolbarAction } from "@/components/canvas/canvas-node-toolbar-shell";
 import { Brush, Download, Image as ImageIcon, LoaderCircle, Maximize2, Minus, Pencil, Plus, RefreshCw, Scissors, Trash2, Upload, Video, Volume2, VolumeX } from "lucide-react";
 import { CanvasNodeType, type CanvasNodeData, type ViewportTransform } from "../types";
 

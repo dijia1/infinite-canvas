@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useReducer, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
-import { canvasNodeSelectionColor } from "@/components/canvas-node-primitives";
+import { canvasNodeSelectionColor } from "@/components/canvas/canvas-node-primitives";
 import type { CanvasFrameData, CanvasFrameResizeDirection } from "@/lib/canvas-frame";
 
 import styles from "./canvas-frame.module.css";

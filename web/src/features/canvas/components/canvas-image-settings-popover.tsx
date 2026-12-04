@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { canvasSettingsPanelPosition, type CanvasSettingsTriggerProps } from "@/components/canvas-settings-select";
+import { canvasSettingsPanelPosition, type CanvasSettingsTriggerProps } from "@/components/canvas/canvas-settings-select";
 import { Settings2 } from "lucide-react";
 import { Button } from "antd";
 

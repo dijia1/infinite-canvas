@@ -14,7 +14,7 @@ import { prepareVideoUpload, trimVideoMedia, uploadVideoMedia, type VideoTrimRan
 import { createCanvasLocalVideoUploadController, videoUploadSourceIdentity, type LocalVideoUploadView } from "../media/canvas-local-video-upload-controller";
 
 import { CanvasConnectionCreateMenu } from "@/components/canvas-connection-create-menu";
-import { CanvasEditorTopBar } from "@/components/canvas-editor-top-bar";
+import { CanvasEditorTopBar } from "@/components/canvas/canvas-editor-top-bar";
 import { useEditorNavigation } from "@/components/layout/editor-navigation";
 import { useNavigationRoute } from "@/components/layout/use-navigation-route";
 
@@ -88,8 +88,8 @@ import { CanvasNodePromptPanel } from "../components/canvas-node-prompt-panel";
 import { CanvasNodeResultPanel } from "../components/canvas-node-result-panel";
 import { CanvasVideoResultPanel } from "../components/canvas-video-result-panel";
 import { isGeneratedImageResult, generatedImageDetails, isGeneratedVideoResult, clearGeneratedImageIdentity } from "../utils/canvas-generated-result";
-import { CanvasToolbar } from "../components/canvas-toolbar";
-import { CanvasZoomControls } from "../components/canvas-zoom-controls";
+import { CanvasToolbar } from "@/components/canvas/canvas-toolbar";
+import { CanvasZoomControls } from "@/components/canvas/canvas-zoom-controls";
 import { CanvasBootstrapFeedback, CanvasSyncFeedback } from "../components/canvas-sync-feedback";
 import { createCanvasCanonicalRestore } from "./canvas-canonical-restore";
 import { CanvasImageMaskDialog } from "../image-mask/canvas-image-mask-dialog";

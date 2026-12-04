@@ -6,13 +6,13 @@ import { Maximize2, Pencil, Trash2, Upload, Video } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
-import { CanvasInputBadge, CanvasConnectionHandle, CanvasNodeFrame, CanvasResizeHandle, canvasNodeSelectionColor, canvasResizeCorners, type CanvasResizeCorner } from "@/components/canvas-node-primitives";
+import { CanvasInputBadge, CanvasConnectionHandle, CanvasNodeFrame, CanvasResizeHandle, canvasNodeSelectionColor, canvasResizeCorners, type CanvasResizeCorner } from "@/components/canvas/canvas-node-primitives";
 import { CanvasOverviewNode } from "@/components/canvas-overview-node";
 import { CONFIG_COMPACT_MAX_SCALE, getConfigCardView } from "@/lib/canvas-config-card";
 import { CanvasMediaUploadStatus } from "@/features/canvas/components/canvas-media-upload-status";
 import { CanvasVideoUploadContent } from "@/features/canvas/components/canvas-video-upload-content";
 import type { LocalVideoUploadView } from "@/features/canvas/media/canvas-local-video-upload-controller";
-import { CanvasNodeToolbarAction, CanvasNodeToolbarIconAction, CanvasNodeToolbarShell } from "@/components/canvas-node-toolbar-shell";
+import { CanvasNodeToolbarAction, CanvasNodeToolbarIconAction, CanvasNodeToolbarShell } from "@/components/canvas/canvas-node-toolbar-shell";
 import type { CanvasRenderDetail } from "@/features/canvas/media/canvas-media-policy";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";

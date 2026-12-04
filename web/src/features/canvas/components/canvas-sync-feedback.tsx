@@ -2,7 +2,7 @@
 
 import { App, Button, Tag } from "antd";
 import { Check, CloudOff, LoaderCircle, RefreshCw, TriangleAlert } from "lucide-react";
-import { EditorSyncStatus } from "@/components/editor-sync-status";
+import { EditorSyncStatus } from "@/components/canvas/editor-sync-status";
 import { useState } from "react";
 
 import { useCanvasStore, type CanvasBootstrapStatus, type CanvasProjectSync } from "../stores/use-canvas-store";

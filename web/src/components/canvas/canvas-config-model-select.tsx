@@ -1,6 +1,6 @@
 "use client";
 
-import { CanvasSettingsSelect } from "@/components/canvas-settings-select";
+import { CanvasSettingsSelect } from "@/components/canvas/canvas-settings-select";
 
 export function CanvasConfigModelSelect({ value, options, onChange, disabled }: { disabled?: boolean; value: string | undefined; options: Array<{ id: string; name: string }> | undefined; onChange: (value: string) => void }) {
     if (!options?.length) return null;

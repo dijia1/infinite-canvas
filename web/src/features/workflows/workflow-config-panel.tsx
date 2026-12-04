@@ -3,11 +3,11 @@
 import { App, Segmented } from "antd";
 import type { CSSProperties } from "react";
 import { Eye, Image as ImageIcon, Video } from "lucide-react";
-import { CanvasConfigModelSelect } from "@/components/canvas-config-model-select";
+import { CanvasConfigModelSelect } from "@/components/canvas/canvas-config-model-select";
 import { CanvasConfigFullFrame } from "@/components/canvas-config-full-frame";
 import { CanvasConfigCompactCard } from "@/components/canvas-config-compact-card";
-import { CanvasInputChip } from "@/components/canvas-node-primitives";
-import { shortSettingsSummary } from "@/components/canvas-settings-select";
+import { CanvasInputChip } from "@/components/canvas/canvas-node-primitives";
+import { shortSettingsSummary } from "@/components/canvas/canvas-settings-select";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { CanvasImageSettingsPopover } from "@/features/canvas/components/canvas-image-settings-popover";

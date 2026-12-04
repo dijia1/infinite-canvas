@@ -2,7 +2,7 @@
 
 import { VideoGenerationModeSelect } from "./video-generation-mode-select";
 import { Switch } from "antd";
-import { CanvasSettingsSelect } from "@/components/canvas-settings-select";
+import { CanvasSettingsSelect } from "@/components/canvas/canvas-settings-select";
 import { ImageSettingsTheme } from "@/components/image-settings-panel";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import { resolveSelectedModel } from "@/lib/model-selection";
