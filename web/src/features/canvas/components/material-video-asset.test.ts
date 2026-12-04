@@ -28,7 +28,7 @@ test("unknown generated-video geometry uses the cached first-frame loader", asyn
 
 test("private video drops create a video reference without uploading or copying the object", async () => {
     const nodes: any[] = [];
-    const create = sourceBehavior(new URL("../editor/canvas-client-page.tsx", import.meta.url), {
+    const create = sourceBehavior(new URL("../editor/use-canvas-video-node-editing.ts", import.meta.url), {
         useCallback: (callback: unknown) => callback,
         videoCanEditRef: { current: true },
         getVideoSessionScope: () => "canvas", videoAssetDimensions: async () => ({ width: 720, height: 1280 }), videoNodeSize,

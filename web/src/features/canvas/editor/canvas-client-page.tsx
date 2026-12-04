@@ -10,18 +10,19 @@ import { useCanvasCardFavorite, useCanvasMaterialCacheSync } from "../hooks/use-
 import { locateCanvasMaterial, nodeMaterialID } from "../utils/canvas-materials";
 
 import { regenerationNeedsConfirmation, type GenerationRecoveryAction } from "@/lib/generation-task-state";
-import { prepareVideoUpload, trimVideoMedia, uploadVideoMedia, type VideoTrimRange } from "@/services/api/video-media";
+import { uploadVideoMedia } from "@/services/api/video-media";
 import { createCanvasLocalVideoUploadController, videoUploadSourceIdentity, type LocalVideoUploadView } from "../media/canvas-local-video-upload-controller";
 
 import { CanvasConnectionCreateMenu } from "@/components/canvas-connection-create-menu";
-import { CanvasEditorTopBar } from "@/components/canvas/canvas-editor-top-bar";
+import { CanvasTopBar } from "./canvas-top-bar";
+import { useCanvasVideoNodeEditing, videoMetadata } from "./use-canvas-video-node-editing";
 import { useEditorNavigation } from "@/components/layout/editor-navigation";
 import { useNavigationRoute } from "@/components/layout/use-navigation-route";
 
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, ReactNode, SetStateAction } from "react";
+import type { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, SetStateAction } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ImageIcon, Images, List, Plus, Redo2, Settings2, Trash2, Undo2, Upload, UserPlus, Video } from "lucide-react";
+import { ImageIcon, Images, List, Settings2, UserPlus, Video } from "lucide-react";
 import { DownloadProgress, useImageDownloads, useVideoDownloads } from "@/components/image-download-progress";
 
 import { getImageGenerationTask, getImageGenerationTaskByClientRequest, resumeImageGenerationTask, requestEdit, requestGeneration, uploadUserImage } from "@/services/api/image";
@@ -48,7 +49,7 @@ import {
     type UploadedImage,
 } from "@/services/image-storage";
 import { hydrateCanvasImages, imageMetadata } from "@/services/canvas-image-hydration";
-import { resolveMediaUrl, uploadMediaFile, type UploadedFile } from "@/services/file-storage";
+import { resolveMediaUrl, uploadMediaFile } from "@/services/file-storage";
 import { nanoid } from "nanoid";
 import { canvasThemes, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { appPath } from "@/lib/app-path";
@@ -90,11 +91,9 @@ import { CanvasVideoResultPanel } from "../components/canvas-video-result-panel"
 import { isGeneratedImageResult, generatedImageDetails, isGeneratedVideoResult, clearGeneratedImageIdentity } from "../utils/canvas-generated-result";
 import { CanvasToolbar } from "@/components/canvas/canvas-toolbar";
 import { CanvasZoomControls } from "@/components/canvas/canvas-zoom-controls";
-import { CanvasBootstrapFeedback, CanvasSyncFeedback } from "../components/canvas-sync-feedback";
 import { createCanvasCanonicalRestore } from "./canvas-canonical-restore";
 import { CanvasImageMaskDialog } from "../image-mask/canvas-image-mask-dialog";
 import { resolveCanvasNodeMask, type CanvasMaskResources } from "../image-mask/mask-resources";
-import { videoAssetDimensions } from "../components/material-video-asset";
 import { PRIVATE_IMAGE_DRAG_TYPE, PRIVATE_VIDEO_DRAG_TYPE, PUBLIC_IMAGE_DRAG_TYPE, readImageDropPayload, type PrivateImageDropPayload, type PublicImageDropPayload } from "../components/material-image-drag";
 import { useCanvasStore, selectCanvasProjectSummaries } from "../stores/use-canvas-store";
 import { useCanvasProjectOpen } from "../sync/use-canvas-project-open";
@@ -1653,66 +1652,11 @@ function InfiniteCanvasPage() {
         [createPublicImageNode],
     );
 
-    const createVideoAssetNode = useCallback(async (asset: VideoAsset, position: Position) => {
-        if (!videoCanEditRef.current) return;
-        const mediaId = typeof asset.metadata?.mediaId === "string" ? asset.metadata.mediaId : "";
-        if (!mediaId) throw new Error("视频素材尚未上传完成");
-        const scope = getVideoSessionScope();
-        const dimensions = await videoAssetDimensions(asset, mediaId);
-        if (!videoCanEditRef.current || scope !== getVideoSessionScope()) return;
-        const size = videoNodeSize(dimensions);
-        const node: CanvasNodeData = { ...createCanvasNode(CanvasNodeType.Video, position, { mediaId, assetId: asset.id, status: "success", naturalWidth: dimensions.width, naturalHeight: dimensions.height, duration: asset.data.duration, mimeType: asset.data.mimeType, bytes: asset.data.bytes }), ...size, title: asset.title };
-        node.position = { x: position.x - node.width / 2, y: position.y - node.height / 2 };
-        setNodes(previous => [...previous, node]);
-        setSelectedNodeIds(new Set([node.id]));
-        setSelectedConnectionId(null);
-        setDialogNodeId(node.id);
-    }, [getVideoSessionScope]);
-
-    const createVideoFileNode = useCallback(async (file: File, position: Position) => {
-        if (!videoCanEditRef.current) return;
-        const scope = getVideoSessionScope();
-        const metadata = await prepareVideoUpload(file);
-        if (!videoCanEditRef.current || scope !== getVideoSessionScope()) return;
-        const size = videoNodeSize(metadata);
-        const node: CanvasNodeData = { ...createCanvasNode(CanvasNodeType.Video, position, { status: "success", naturalWidth: metadata.width, naturalHeight: metadata.height, duration: metadata.duration, mimeType: file.type, bytes: file.size }), ...size, title: file.name };
-        node.position = { x: position.x - node.width / 2, y: position.y - node.height / 2 };
-        setNodes((prev) => [...prev, node]);
-        setSelectedNodeIds(new Set([node.id]));
-        setSelectedConnectionId(null);
-        setDialogNodeId(node.id);
-        void localVideoUploadController.start(node, file, metadata);
-    }, [getVideoSessionScope, localVideoUploadController]);
-
-    const trimVideoNode = useCallback(async (source: CanvasNodeData, range: VideoTrimRange, signal: AbortSignal) => {
-        const mediaId = source.metadata?.mediaId;
-        if (!mediaId || !videoCanEditRef.current) return;
-        const scope = getVideoSessionScope();
-        const result = await trimVideoMedia(mediaId, range, signal);
-        signal.throwIfAborted();
-        if (!videoCanEditRef.current || scope !== getVideoSessionScope()) return;
-
-        const original = nodesRef.current.find(node => node.id === source.id);
-        if (!original || original.metadata?.mediaId !== mediaId) throw new Error("原视频已更换，请重新打开截取");
-        const position = { x: original.position.x + original.width + 96, y: original.position.y };
-        const metadata = videoMetadata({
-            mediaId: result.mediaId, url: "", storageKey: "", bytes: result.bytes, duration: result.duration,
-            mimeType: result.contentType, width: result.width, height: result.height,
-        });
-        const title = source.title?.replace(/\.(?:mp4|mov|webm)$/i, "").trim() || "视频";
-        const node = {
-            ...createCanvasNode(CanvasNodeType.Video, position, metadata),
-            ...videoNodeSize(result),
-            position,
-            title: `${title}（片段）`,
-        };
-        setNodes(previous => [...previous, node]);
-        setSelectedNodeIds(new Set([node.id]));
-        setSelectedConnectionId(null);
-        setDialogNodeId(node.id);
-        setVideoTrimNodeId(null);
-        refreshPrivateAssetsAfterCanvasSave();
-    }, [getVideoSessionScope, refreshPrivateAssetsAfterCanvasSave]);
+    const { createVideoAssetNode, createVideoFileNode, trimVideoNode } = useCanvasVideoNodeEditing({
+        videoCanEditRef, getVideoSessionScope, nodesRef, createCanvasNode, setNodes, setSelectedNodeIds,
+        setSelectedConnectionId, setDialogNodeId, setVideoTrimNodeId, localVideoUploadController,
+        refreshPrivateAssetsAfterCanvasSave,
+    });
 
     const createTextNodeFromClipboard = useCallback(
         (text: string) => {
@@ -2665,90 +2609,6 @@ function InfiniteCanvasPage() {
         </main>
         </VideoResourceProvider>
     );
-}
-
-function CanvasTopBar({
-    title,
-    projectId,
-    pendingDocument,
-    occupied,
-    titleDraft,
-    isTitleEditing,
-    onTitleDraftChange,
-    onStartTitleEditing,
-    onFinishTitleEditing,
-    onCancelTitleEditing,
-    canUndo,
-    canRedo,
-    onProjects,
-    onCreateProject,
-    onDeleteProject,
-    onImportImage,
-    onUndo,
-    onRedo,
-    actions,
-}: {
-    title: string;
-    projectId: string;
-    pendingDocument: boolean;
-    occupied: boolean;
-    titleDraft: string;
-    isTitleEditing: boolean;
-    onTitleDraftChange: (value: string) => void;
-    onStartTitleEditing: () => void;
-    onFinishTitleEditing: () => void;
-    onCancelTitleEditing: () => void;
-    canUndo: boolean;
-    canRedo: boolean;
-    onProjects: () => void;
-    onCreateProject: () => void;
-    onDeleteProject: () => void;
-    onImportImage: () => void;
-    onUndo: () => void;
-    onRedo: () => void;
-    actions?: ReactNode;
-}) {
-    return <CanvasEditorTopBar
-        actions={actions}
-        title={title} titleDraft={titleDraft} editing={isTitleEditing}
-        onDraftChange={onTitleDraftChange} onStartEditing={onStartTitleEditing}
-        onFinishEditing={onFinishTitleEditing} onCancelEditing={onCancelTitleEditing}
-        status={<><CanvasBootstrapFeedback /><CanvasSyncFeedback projectId={projectId} pendingDocument={pendingDocument} occupied={occupied} /></>}
-        menu={{ items: [
-                                { key: "projects", icon: <Images className="size-4" />, label: "我的画布", onClick: onProjects },
-                                { type: "divider" },
-                                { key: "new", icon: <Plus className="size-4" />, label: "新建画布", onClick: onCreateProject },
-                                { key: "delete", danger: true, icon: <Trash2 className="size-4" />, label: "删除当前画布", onClick: onDeleteProject },
-                                { type: "divider" },
-                                { key: "import", icon: <Upload className="size-4" />, label: "导入图片", onClick: onImportImage },
-                                { type: "divider" },
-                                { key: "undo", disabled: !canUndo, icon: <Undo2 className="size-4" />, label: <MenuLabel text="撤销" shortcut="⌘ Z" />, onClick: onUndo },
-                                { key: "redo", disabled: !canRedo, icon: <Redo2 className="size-4" />, label: <MenuLabel text="重做" shortcut="⌘ ⇧ Z / ⌘ Y" />, onClick: onRedo },
-                            ], }}
-    />;
-}
-
-function MenuLabel({ text, shortcut }: { text: string; shortcut: string }) {
-    return (
-        <span className="flex min-w-36 items-center justify-between gap-8">
-            <span>{text}</span>
-            <span className="text-xs opacity-45">{shortcut}</span>
-        </span>
-    );
-}
-
-function videoMetadata(video: UploadedFile): CanvasNodeMetadata {
-    return {
-        content: video.mediaId ? undefined : video.url,
-        mediaId: video.mediaId,
-        duration: video.duration,
-        storageKey: video.storageKey || undefined,
-        status: "success",
-        naturalWidth: video.width,
-        naturalHeight: video.height,
-        bytes: video.bytes,
-        mimeType: video.mimeType || "video/mp4",
-    };
 }
 
 function applyNodeConfigPatch(node: CanvasNodeData, patch: Partial<CanvasNodeData["metadata"]> = {}) {

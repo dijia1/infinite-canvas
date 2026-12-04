@@ -18,7 +18,7 @@ for (const [width, height] of [
         });
         let nodes: CanvasNodeData[] = [];
         const starts: unknown[][] = [];
-        const create = sourceBehavior(new URL("./canvas-client-page.tsx", import.meta.url), {
+        const create = sourceBehavior(new URL("./use-canvas-video-node-editing.ts", import.meta.url), {
             useCallback: (callback: unknown) => callback,
             videoCanEditRef: { current: true },
             getVideoSessionScope: () => "scope",
