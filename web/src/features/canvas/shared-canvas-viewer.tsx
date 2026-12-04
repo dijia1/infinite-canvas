@@ -23,7 +23,7 @@ import { CanvasVideoContent, ScopedVideoResourceProvider } from "./components/ca
 import { CanvasZoomControls } from "./components/canvas-zoom-controls";
 import { InfiniteCanvas, type InfiniteCanvasHandle } from "./components/infinite-canvas";
 import { MaterialImagePreviewModal, type MaterialImagePreview } from "./components/material-image-preview";
-import { useCanvasCardFavorite } from "./hooks/use-canvas-material-favorite";
+import { useCanvasCardFavorite, useCanvasMaterialCacheSync } from "./hooks/use-canvas-material-favorite";
 import { CanvasImageMaskOverlay } from "./image-mask/canvas-image-mask-overlay";
 import { resolveCanvasNodeMask, type CanvasMaskResources } from "./image-mask/mask-resources";
 import { getCanvasImageVariant, type CanvasImageVariant } from "./media/canvas-media-policy";
@@ -44,6 +44,7 @@ export function SharedCanvasViewer({ ownerUid, projectId }: CanvasScope) {
         refetchInterval: 4000,
         refetchOnWindowFocus: "always",
     });
+    useCanvasMaterialCacheSync(scope, revision.data?.revision, revision.data?.materials, revision.data?.materialFavorites);
     const doc = useQuery({
         queryKey: ["shared-canvas-document", ownerUid, projectId, revision.data?.revision],
         queryFn: ({ signal }) => fetchSharedCanvas(scope, signal),
@@ -71,11 +72,11 @@ export function SharedCanvasViewer({ ownerUid, projectId }: CanvasScope) {
         </div>
     );
     if (!savedDocument) return <div className="grid h-full place-items-center"><Spin /></div>;
-    return <ViewerScene scope={scope} project={savedDocument} ownerName={revision.data?.ownerName} materialsVersion={revision.data?.materials} favoritesVersion={revision.data?.materialFavorites}
+    return <ViewerScene scope={scope} project={savedDocument} ownerName={revision.data?.ownerName} favoritesVersion={revision.data?.materialFavorites}
         canAddFavorite={revision.data?.materialFavoritesEnabled} loadError={error?.message} onReload={retry} onAccessRevoked={deny} />;
 }
 
-function ViewerScene({ scope, project, ownerName, materialsVersion, favoritesVersion, canAddFavorite, loadError, onReload, onAccessRevoked }: { scope: CanvasScope; project: CanvasProjectDetail; ownerName?: string; materialsVersion?: string; favoritesVersion?: string; canAddFavorite?: boolean; loadError?: string; onReload: () => void; onAccessRevoked: () => void }) {
+function ViewerScene({ scope, project, ownerName, favoritesVersion, canAddFavorite, loadError, onReload, onAccessRevoked }: { scope: CanvasScope; project: CanvasProjectDetail; ownerName?: string; favoritesVersion?: string; canAddFavorite?: boolean; loadError?: string; onReload: () => void; onAccessRevoked: () => void }) {
     const { message } = App.useApp();
     const { ownerUid, projectId } = scope;
     const [viewport, setViewport] = useState<ViewportTransform>(() => project.document.viewport);
@@ -236,7 +237,7 @@ function ViewerScene({ scope, project, ownerName, materialsVersion, favoritesVer
                 <CanvasZoomControls viewing scale={viewport.k} onScaleChange={(scale) => setViewport((prev) => ({
                     k: scale, x: size.width / 2 - (size.width / 2 - prev.x) * scale / prev.k, y: size.height / 2 - (size.height / 2 - prev.y) * scale / prev.k,
                 }))} onReset={() => setViewport(project.document.viewport)} isMiniMapOpen={minimap} onToggleMiniMap={() => setMinimap((value) => !value)} />
-                <CanvasMaterialPanel scope={scope} open={open} onClose={() => setOpen(false)} revision={project.revision} materialsVersion={materialsVersion} favoritesVersion={favoritesVersion}
+                <CanvasMaterialPanel scope={scope} open={open} onClose={() => setOpen(false)} favoritesVersion={favoritesVersion}
                     canAddFavorite={canAddFavorite} referencedIDs={materialIDs} onLocate={locate} onAccessRevoked={onAccessRevoked} />
                 <MaterialImagePreviewModal preview={preview} onClose={() => setPreview(undefined)} />
             </main>

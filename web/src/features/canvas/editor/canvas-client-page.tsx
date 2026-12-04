@@ -6,7 +6,7 @@ import { canvasRevisionKey, fetchCanvasRevision } from "@/services/api/shared-ca
 import type { MediaAsset } from "@/stores/use-asset-store";
 import { CanvasInviteDialog, CanvasInvitedAvatars } from "../components/canvas-invite-dialog";
 import { CanvasMaterialPanel } from "../components/canvas-material-panel";
-import { useCanvasCardFavorite } from "../hooks/use-canvas-material-favorite";
+import { useCanvasCardFavorite, useCanvasMaterialCacheSync } from "../hooks/use-canvas-material-favorite";
 import { locateCanvasMaterial, nodeMaterialID } from "../utils/canvas-materials";
 
 import { regenerationNeedsConfirmation, type GenerationRecoveryAction } from "@/lib/generation-task-state";
@@ -294,6 +294,7 @@ function InfiniteCanvasPage() {
         // an open sidebar shows them.
         refetchInterval: (query) => query.state.data?.shared && canvasMaterialsOpen ? 5_000 : false,
     });
+    useCanvasMaterialCacheSync(canvasScope, projectSync?.serverRevision ?? undefined, canvasSharing.data?.materials, canvasSharing.data?.materialFavorites);
     const [size, setSize] = useState({ width: 1200, height: 720 });
     const [selectedNodeIds, setSelectedNodeIds] = useState<Set<string>>(new Set());
     const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(null);
@@ -2363,7 +2364,7 @@ function InfiniteCanvasPage() {
                 {ownerUid ? <>
                     <CanvasInviteDialog scope={canvasScope} title={currentProject?.title} open={canvasInviteOpen} onClose={() => setCanvasInviteOpen(false)} />
                     <CanvasMaterialPanel key={JSON.stringify([ownerUid, projectId])} scope={canvasScope} open={canvasMaterialsOpen} onClose={() => setCanvasMaterialsOpen(false)}
-                        revision={projectSync?.serverRevision ?? undefined} materialsVersion={canvasSharing.data?.materials} favoritesVersion={canvasSharing.data?.materialFavorites}
+                        favoritesVersion={canvasSharing.data?.materialFavorites}
                         canAddFavorite={canvasSharing.data?.materialFavoritesEnabled} referencedIDs={materialIDs} onLocate={locateMaterial} onDragAsset={isProjectReadonly ? undefined : onCanvasMaterialDrag} />
                 </> : null}
 

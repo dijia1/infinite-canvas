@@ -22,9 +22,6 @@ type PanelProps = {
     scope: CanvasScope;
     open: boolean;
     onClose: () => void;
-    revision?: number;
-    // Fingerprint of the sidebar uploads; it changes when anyone adds or removes one.
-    materialsVersion?: string;
     favoritesVersion?: string;
     canAddFavorite?: boolean;
     referencedIDs: ReadonlySet<string>;
@@ -53,7 +50,7 @@ function MaterialThumbnail({ url }: { url: string }) {
     return failed ? null : <img src={src} alt="" draggable={false} loading="lazy" className="absolute inset-0 size-full object-cover" onError={() => setFailed(true)} />;
 }
 
-export function CanvasMaterialPanel({ scope, open, onClose, revision, materialsVersion, favoritesVersion, canAddFavorite, referencedIDs, onLocate, onDragAsset, onAccessRevoked }: PanelProps) {
+export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, canAddFavorite, referencedIDs, onLocate, onDragAsset, onAccessRevoked }: PanelProps) {
     const { message, modal } = App.useApp();
     const { selectionStroke, selectionFill } = canvasThemes[useThemeStore((state) => state.theme)].canvas;
     const { ownerUid, projectId } = scope;
@@ -73,10 +70,6 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, materialsV
     const loadAccess = useCallback((id: string, signal: AbortSignal) => canvasMaterialAccess({ ownerUid, projectId }, id, false, signal), [ownerUid, projectId]);
     const materials = useCanvasMaterials(scope, open, favoritesOnly);
     const { refetch } = materials;
-    // The list is reloaded when the canvas or its sidebar uploads change, not on a timer.
-    useEffect(() => {
-        if (open && (revision !== undefined || materialsVersion !== undefined)) void refetch({ cancelRefetch: false });
-    }, [open, refetch, revision, materialsVersion, favoritesVersion]);
     useEffect(() => {
         if (open && isCanvasAccessRevoked(materials.error)) onAccessRevoked?.();
     }, [materials.error, onAccessRevoked, open]);
