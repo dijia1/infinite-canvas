@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/basketikun/infinite-canvas/config"
 	"github.com/basketikun/infinite-canvas/model"
 	"github.com/basketikun/infinite-canvas/repository"
 	"gorm.io/gorm"
@@ -33,6 +35,23 @@ type CanvasMaterialView struct {
 	CanRemove           bool    `json:"canRemove"`
 	RegistrationMediaID string  `json:"registrationMediaId,omitempty"`
 	Favorited           bool    `json:"favorited"`
+}
+
+var ErrCanvasMaterialFavoritesDisabled = errors.New("画布收藏暂未开放")
+
+func AddCanvasMaterialFavorite(ctx context.Context, scope repository.CanvasScope, id string) error {
+	if !config.Cfg.CanvasMaterialFavoritesEnabled {
+		return ErrCanvasMaterialFavoritesDisabled
+	}
+	return repository.AddCanvasMaterialFavorite(ctx, scope, id)
+}
+
+func RemoveCanvasMaterialFavorite(ctx context.Context, scope repository.CanvasScope, id string) error {
+	return repository.RemoveCanvasMaterialFavorite(ctx, scope, id)
+}
+
+func RemoveCanvasMaterial(scope repository.CanvasScope, id string) error {
+	return repository.RemoveCanvasMaterial(scope, id)
 }
 
 func canvasMediaIDLists(media, public map[string]bool) ([]string, []string) {
