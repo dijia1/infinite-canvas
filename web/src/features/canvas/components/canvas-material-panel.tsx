@@ -70,18 +70,18 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
     const loadAccess = useCallback((id: string, signal: AbortSignal) => canvasMaterialAccess({ ownerUid, projectId }, id, false, signal), [ownerUid, projectId]);
     const materials = useCanvasMaterials(scope, open, favoritesOnly);
     const { refetch } = materials;
+    const favorite = useCanvasMaterialFavorite(scope);
     useEffect(() => {
         if (open && isCanvasAccessRevoked(materials.error)) onAccessRevoked?.();
     }, [materials.error, onAccessRevoked, open]);
     useEffect(() => {
-        if (!materials.data) return;
+        if (!materials.data || favorite.pending) return;
         const available = new Set(materials.data.map((item) => item.id));
         setSelected((previous) => {
             const next = new Set([...previous].filter((id) => available.has(id)));
             return next.size === previous.size ? previous : next;
         });
-    }, [materials.data]);
-    const favorite = useCanvasMaterialFavorite(scope);
+    }, [materials.data, favorite.pending]);
 
     const queue = useMemo(() => createDownloadQueue(async (target: DownloadTarget, signal) => {
         const access = await canvasMaterialAccess({ ownerUid, projectId }, target.id, true, signal, target.filename);
@@ -253,7 +253,7 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
             </div> : null}
             <div ref={list} className="relative grid min-h-0 flex-1 select-none content-start gap-5 overflow-y-auto p-4" onPointerDown={beginBox} onPointerMove={moveBox} onPointerUp={endBox} onPointerCancel={endBox}>
                 {box ? <div aria-hidden className="pointer-events-none absolute z-10 border" style={{ ...box, borderColor: selectionStroke, background: selectionFill }} /> : null}
-                {materials.isPending && open ? <div className="text-center"><Spin /></div> : materials.isError ? <div role="alert" className="space-y-2 text-sm">
+                {materials.isPending && open ? <div className="text-center"><Spin /></div> : materials.isError && (!materials.data || isCanvasAccessRevoked(materials.error)) ? <div role="alert" className="space-y-2 text-sm">
                     <p>{materials.error.message}</p><Button size="small" onClick={() => void refetch()}>重新加载</Button>
                 </div> : !days.size ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={favoritesOnly ? "暂无收藏" : currentCategory === "generated" ? "暂无成品" : "暂无素材"} /> : null}
                 {Array.from(days, ([day, items]) => {
@@ -272,7 +272,7 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
                                             { key: "locate", label: "定位到画布", icon: <LocateFixed className="size-4" />, disabled: !referencedIDs.has(item.id), onClick: () => onLocate(item.id) },
                                             // Right-clicking one of several selected items acts on the whole selection.
                                             { key: "download", label: isSelected && selected.size > 1 ? `下载 ${selected.size} 项` : "下载", icon: <Download className="size-4" />, disabled: downloading, onClick: () => downloadItems(isSelected && selected.size > 1 ? selected : [item.id]) },
-                                            ...(canAddFavorite || item.favorited ? [{ key: "favorite", label: item.favorited ? "取消收藏" : "添加到收藏", icon: <Star className="size-4" />, disabled: favorite.pending || materials.isFetching, onClick: () => favorite.change(item.id, !item.favorited) }] : []),
+                                            ...(canAddFavorite || item.favorited ? [{ key: "favorite", label: item.favorited ? "取消收藏" : "添加到收藏", icon: <Star className="size-4" />, disabled: favorite.pending, onClick: () => favorite.change(item, !item.favorited) }] : []),
                                             ...(item.canRemove ? [{ key: "remove", label: "移除", danger: true, icon: <Trash2 className="size-4" />, onClick: () => modal.confirm({
                                                 title: "移除上传登记？", content: filename, okText: "移除", cancelText: "取消",
                                                 onOk: async () => {
