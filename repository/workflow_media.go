@@ -74,7 +74,7 @@ func ReplaceWorkflowMediaRefs(tx *gorm.DB, ownerUID, scope, scopeID string, medi
 			}
 		}
 	}
-	canvasRefsByOwner := make(map[string]map[string]struct{})
+	check := mediaReferenceCheck{tx: tx, now: time.Now().UTC()}
 	for _, id := range ids {
 		item, exists := byID[id]
 		if !exists {
@@ -98,21 +98,16 @@ func ReplaceWorkflowMediaRefs(tx *gorm.DB, ownerUID, scope, scopeID string, medi
 			if err != nil {
 				return err
 			}
-			refs, loaded := canvasRefsByOwner[item.OwnerUID]
-			if !loaded {
-				refs, err = canvasMediaReferences(tx, item.OwnerUID)
-				if err != nil {
-					return err
-				}
-				canvasRefsByOwner[item.OwnerUID] = refs
+			canvasHeld, err := check.ownerCanvasHeld(item)
+			if err != nil {
+				return err
 			}
-			_, canvasHeld := refs[id]
-			taskHeld, err := videoTaskReferences(tx, id, time.Now().UTC())
+			taskHeld, err := videoTaskReferences(tx, id, check.now)
 			if err != nil {
 				return err
 			}
 			if !held && !canvasHeld && !taskHeld {
-				deadline := time.Now().UTC().Add(canvasMediaCleanupDelay)
+				deadline := check.now.Add(canvasMediaCleanupDelay)
 				expiry = &deadline
 			}
 		}

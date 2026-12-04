@@ -275,24 +275,28 @@ func ClaimCanvasMediaCleanupBatch(ids []string, current time.Time, lease time.Du
 			if invalidOwners[item.OwnerUID] {
 				continue
 			}
-			hold := check.deletionHold(item, "", public[item.ID])
-			switch {
-			case hold == nil:
-			case errors.Is(hold, ErrCanvasMaterialFavorited), errors.Is(hold, errMediaInVideoTask):
+			hold, err := check.privateDeletionHold(item, public[item.ID])
+			if errors.Is(err, ErrCanvasMediaInvalidDocument) {
+				invalidOwners[item.OwnerUID] = true
+				referenceErrors = append(referenceErrors, fmt.Errorf("owner %s: %w", item.OwnerUID, err))
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			switch hold {
+			case mediaHoldNone:
+			case mediaHoldFavorite, mediaHoldVideoTask:
 				// Preserve the expiry so cleanup resumes when this hold is released.
 				continue
-			case errors.Is(hold, errMediaPreparingImage):
+			case mediaHoldPreparingImage:
 				// Preparation is a temporary hold, never a permanent library reference.
 				expiry := current.Add(canvasMediaCleanupDelay)
 				if err := tx.Model(&model.Media{}).Where("id = ?", item.ID).Update("expires_at", expiry).Error; err != nil {
 					return err
 				}
 				continue
-			case errors.Is(hold, ErrCanvasMediaInvalidDocument):
-				invalidOwners[item.OwnerUID] = true
-				referenceErrors = append(referenceErrors, fmt.Errorf("owner %s: %w", item.OwnerUID, hold))
-				continue
-			case errors.Is(hold, errMediaInPublicLibrary), errors.Is(hold, errMediaInCanvasOrFlow), errors.Is(hold, errMediaInCanvas):
+			case mediaHoldPublicLibrary, mediaHoldMaterialOrWorkflow, mediaHoldOwnerCanvas:
 				if item.CleanupStatus == model.MediaCleanupDeleting {
 					return errors.New("deleting media has a persisted reference")
 				}
@@ -310,7 +314,7 @@ func ClaimCanvasMediaCleanupBatch(ids []string, current time.Time, lease time.Du
 				}
 				continue
 			default:
-				return hold
+				return hold.refusal()
 			}
 			started := current.UTC()
 			until := started.Add(lease)
@@ -398,8 +402,12 @@ func PreparePrivateMediaDeletion(id, ownerUID string, current time.Time) (model.
 			return ErrCanvasMediaUnavailable
 		}
 		check := mediaReferenceCheck{tx: tx, now: current}
-		if err := check.deletionHold(item, "", false); err != nil {
+		hold, err := check.privateDeletionHold(item, false)
+		if err != nil {
 			return err
+		}
+		if hold != mediaHoldNone {
+			return hold.refusal()
 		}
 		until := current.Add(2 * time.Minute)
 		item.CleanupStatus = model.MediaCleanupDeleting

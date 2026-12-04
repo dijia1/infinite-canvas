@@ -262,11 +262,12 @@ func reconcileCanvasMediaExpiry(tx *gorm.DB, changes []canvasMediaChange, record
 			if _, isPublic := records.public[id]; isPublic {
 				continue
 			}
-			if err := check.ownerCanvasHold(item); err != nil {
-				if errors.Is(err, errMediaInCanvas) {
-					continue
-				}
+			canvasHeld, err := check.ownerCanvasHeld(item)
+			if err != nil {
 				return err
+			}
+			if canvasHeld {
+				continue
 			}
 			held, err := mediaReferencedOutsideCanvasDocuments(tx, id)
 			if err != nil {

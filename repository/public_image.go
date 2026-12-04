@@ -149,8 +149,12 @@ func PreparePublicImageDeletion(publicID string, current time.Time, actorUID ...
 			return err
 		}
 		check := mediaReferenceCheck{tx: tx, now: current}
-		if err := check.deletionHold(media, public.ID, false); err != nil {
+		hold, err := check.publicDeletionHold(media, public.ID)
+		if err != nil {
 			return err
+		}
+		if hold != mediaHoldNone {
+			return hold.refusal()
 		}
 		media.CleanupStatus = model.MediaCleanupDeleting
 		media.CleanupClaimID = uuid.NewString()
