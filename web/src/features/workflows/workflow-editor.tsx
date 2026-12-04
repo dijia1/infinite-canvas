@@ -4,8 +4,8 @@ import { createWorkflowFinalStep } from "./workflow-drafts";
 import { useWorkflowDraft } from "./use-workflow-draft";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { App, Button, Drawer, Dropdown, Empty, Modal, Spin } from "antd";
-import { ChevronDown, Download, Image as ImageIcon, List, Play, Square, Video } from "lucide-react";
+import { App, Button, Drawer, Empty, Modal, Spin } from "antd";
+import { Image as ImageIcon, List, Play, Square, Video } from "lucide-react";
 import { nanoid } from "nanoid";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type SetStateAction } from "react";
@@ -19,8 +19,9 @@ import { useWorkflowFrameGestures } from "./use-workflow-frames";
 import { EditorSyncStatus } from "@/components/canvas/editor-sync-status";
 import { useEditorNavigation } from "@/components/layout/editor-navigation";
 import { useNavigationRoute } from "@/components/layout/use-navigation-route";
-import { downloadWorkflowImages } from "@/services/workflow-download";
-import { ImageDownloadProgress, useImageDownloads } from "@/components/image-download-progress";
+import { useWorkflowDownloads } from "./use-workflow-downloads";
+import { WorkflowRunMenus } from "./workflow-run-menus";
+import { ImageDownloadProgress } from "@/components/image-download-progress";
 import { CanvasConnectionCreateMenu } from "@/components/canvas-connection-create-menu";
 import { CanvasEditorTopBar } from "@/components/canvas/canvas-editor-top-bar";
 import { CanvasToolbar } from "@/components/canvas/canvas-toolbar";
@@ -89,16 +90,13 @@ function WorkflowEditorContent() {
     const router = useRouter();
     const editorNavigation = useEditorNavigation();
     const { home } = useNavigationRoute();
-    const [downloading, setDownloading] = useState(false);
     const [imageMenu, setImageMenu] = useState<WorkflowImageMenu | null>(null);
-    const downloadController = useRef<AbortController | null>(null);
-    useEffect(() => () => downloadController.current?.abort(), []);
     const queryClient = useQueryClient();
     const { message, modal } = App.useApp();
     const session = useQuery({ ...portalSessionQuery, refetchOnMount: "always" });
     const draftOwnerUID = session.data?.user.uid;
-    const imageDownloads = useImageDownloads(JSON.stringify([draftOwnerUID, workflowId]));
-    const downloadBusy = downloading || imageDownloads.busy;
+    const downloads = useWorkflowDownloads(JSON.stringify([draftOwnerUID, workflowId]));
+    const downloadBusy = downloads.busy;
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const aiStatus = useConfigStore((state) => state.status);
     const globalConfig = useConfigStore((state) => state.config);
@@ -804,10 +802,8 @@ function WorkflowEditorContent() {
         setImageMenu({ x: event.clientX, y: event.clientY, selectedIds });
     };
     const downloadImageSelection = async () => {
-        if (!selectedImageDownload?.targets.length || imageDownloadLoading || imageDownloadFailed || downloadController.current) return;
-        const targets = selectedImageDownload.targets;
-        setImageMenu(null);
-        await imageDownloads.queue.start(targets);
+        if (!selectedImageDownload?.targets.length || imageDownloadLoading || imageDownloadFailed) return;
+        await downloads.downloadSelection(selectedImageDownload.targets, () => setImageMenu(null));
     };
     const startNodeDrag = (event: ReactPointerEvent, node: WorkflowNode) => {
         if (event.button !== 0 || (event.target as Element).closest("button,input,textarea,.ant-select,[contenteditable=true],[data-canvas-no-drag]")) return;
@@ -977,33 +973,12 @@ function WorkflowEditorContent() {
     const navigationRef = useRef(navigateAway);
     navigationRef.current = navigateAway;
     useEffect(() => editorNavigation?.register((href) => navigationRef.current(href)), [editorNavigation]);
-    const downloadImages = async (runId = currentRun.data?.run.id) => {
-        if (!runId || downloadController.current || imageDownloads.queue.isBusy()) return;
-        const controller = new AbortController();
-        downloadController.current = controller;
-        setDownloading(true);
-        try {
-            const count = await downloadWorkflowImages(runId, controller.signal);
-            if (count) message.success(`已发起下载，共 ${count} 张图片`);
-        } catch (error) {
-            if (!controller.signal.aborted) message.error(error instanceof Error ? error.message : "发起下载失败");
-        } finally {
-            downloadController.current = null;
-            if (!controller.signal.aborted) setDownloading(false);
-        }
-    };
     const leave = () => navigateAway(home.href);
     const anyActive = Boolean(runs.overview?.activeRuns.total);
     const fullActive = Boolean(scopeStates.get(workflowRunScopeKey({ type: "workflow" }))?.activeRunId);
     const unframedRun = graph.frames?.length ? undefined : scopeStates.get(workflowRunScopeKey({ type: "workflow" }))?.latestRun || undefined;
     const runDisabled = (scope: WorkflowRunScope) => (scope.type === "frame" && !graph.frames?.find((frame) => frame.id === scope.frameId)?.nodeIds.some((id) => nodesById.get(id)?.type.endsWith("_generation"))) || readOnly || resizing || interactions.isNodeDragging || frameGesture.active || startingScopes.has(workflowRunScopeKey(scope)) || (!runs.pendingByScope.has(workflowRunScopeKey(scope)) && (scope.type === "workflow" ? anyActive && !workflowScopeRestartTarget(scopeStates.get(workflowRunScopeKey(scope))) : fullActive || Boolean(scopeStates.get(workflowRunScopeKey(scope))?.activeRunId && !workflowScopeRestartTarget(scopeStates.get(workflowRunScopeKey(scope))))));
     const openRun = (id: string) => { runs.selectRun(id); setRunDetailOpen(true); };
-    const frameLabel = (frame: { id: string; name: string }) => {
-        const duplicates = graph.frames?.filter((item) => item.name === frame.name) || [];
-        if (duplicates.length < 2) return frame.name;
-        const suffix = frame.id.slice(-6);
-        return `${frame.name} · ${duplicates.filter((item) => item.id.endsWith(suffix)).length > 1 ? frame.id : suffix}`;
-    };
     const visibleFrames = (graph.frames || []).filter((frame) => frame.id === targetFrameId || isCanvasNodeNearViewport({ ...frame, type: CanvasNodeType.Text, title: frame.name }, viewport, viewportSize, 128));
     const frameResizeHover = useCanvasFrameResize({
         containerRef, frames: visibleFrames, selectedFrameId: targetFrameId, readOnly: editBlocked, active: frameGesture.active,
@@ -1088,21 +1063,24 @@ function WorkflowEditorContent() {
                         detail={`流程版本 v${revision}`}
                         action={!readOnly && (saveState.status === "conflict" || saveState.status === "error") ? { label: saveState.status === "conflict" ? "处理冲突" : "重试", onClick: () => void retrySave() } : undefined}
                     />}
-                    actions={
-                        <>
-                            {graph.frames?.length ? <Dropdown trigger={["click"]} menu={{ items: latestDownloadRuns.map((run) => ({ key: run.id, label: run.scopeType === "frame" ? run.frameName || "包裹框" : "整个流程", onClick: () => void downloadImages(run.id) })) }}>
-                                <Button type="text" icon={<Download className="size-4" />} loading={downloadBusy} disabled={!latestDownloadRuns.length}>下载 <ChevronDown className="size-3" /></Button>
-                            </Dropdown> : <Button type="text" icon={<Download className="size-4" />} loading={downloadBusy} disabled={!unframedRun || (currentRun.data?.run.id === unframedRun.id && !downloadImageCount)} onClick={() => void downloadImages(unframedRun?.id)}>下载</Button>}
-                            {anyActive ? <Dropdown trigger={["click"]} menu={{ items: (runs.overview?.activeRuns.items || []).map((run) => ({ key: run.id, label: `${run.scopeType === "frame" ? run.frameName || "包裹框" : "整个流程"} · ${workflowRunStatusText(run.status)}`, onClick: () => openRun(run.id) })).concat([{ key: "history", label: "查看全部运行记录", onClick: () => void navigateAway(appPath("/workflow-runs")) }]) }}>
-                                <Button type="text">{runs.overview?.activeRuns.total} 个运行中 <ChevronDown className="size-3" /></Button>
-                            </Dropdown> : runs.selectedRun ? <Button type="text" onClick={() => openRun(runs.selectedRun!.id)}>{workflowRunStatusText(runs.selectedRun.status)}</Button> : unframedRun ? <Button type="text" onClick={() => openRun(unframedRun.id)}>{workflowRunStatusText(unframedRun.status)}</Button> : null}
-                            {graph.frames?.length ? <Dropdown trigger={["click"]} menu={{ items: [
-                                ...graph.frames.map((frame) => { const scope: WorkflowRunScope = { type: "frame", frameId: frame.id }; const state = scopeStates.get(workflowRunScopeKey(scope)); return { key: frame.id, label: `${frameLabel(frame)}${state?.activeRunId ? " · 运行中" : ""}`, disabled: runDisabled(scope), onClick: () => void startRun(scope) }; }),
-                                { type: "divider" as const }, { key: "all", label: "运行全部", disabled: runDisabled({ type: "workflow" }), onClick: () => void startRun() },
-                            ] }}><Button icon={<Play className="size-4" />} disabled={readOnly}>运行 <ChevronDown className="size-3" /></Button></Dropdown>
-                            : <Button icon={<Play className="size-4" />} disabled={runDisabled({ type: "workflow" })} loading={startingScopes.has(workflowRunScopeKey({ type: "workflow" }))} onClick={() => void startRun()}>{runs.pendingByScope.has(workflowRunScopeKey({ type: "workflow" })) ? "确认上次运行" : workflowScopeRestartTarget(scopeStates.get(workflowRunScopeKey({ type: "workflow" }))) ? "重新运行" : "运行"}</Button>}
-                        </>
-                    }
+                    actions={<WorkflowRunMenus
+                        frames={graph.frames}
+                        activeRuns={runs.overview?.activeRuns}
+                        selectedRun={runs.selectedRun}
+                        unframedRun={unframedRun}
+                        latestDownloadRuns={latestDownloadRuns}
+                        downloadBusy={downloadBusy}
+                        canDownloadUnframed={Boolean(unframedRun && (currentRun.data?.run.id !== unframedRun.id || downloadImageCount))}
+                        readOnly={readOnly}
+                        scopeStates={scopeStates}
+                        starting={startingScopes}
+                        pending={runs.pendingByScope}
+                        runDisabled={runDisabled}
+                        startRun={(scope) => void startRun(scope)}
+                        openRun={openRun}
+                        openHistory={() => void navigateAway(appPath("/workflow-runs"))}
+                        downloadRun={(id) => void downloads.downloadRun(id)}
+                    />}
                 />
                 <div className="relative min-h-0 flex-1">
                     <InfiniteCanvas
@@ -1306,7 +1284,7 @@ function WorkflowEditorContent() {
                     </InfiniteCanvas>
                     {imageMenu ? <WorkflowImageContextMenu menu={imageMenu} count={selectedImageDownload?.targets.length || 0} loading={imageDownloadLoading} failed={imageDownloadFailed} busy={downloadBusy}
                         onClose={() => setImageMenu(null)} onDownload={() => void downloadImageSelection()} onRetry={() => void runs.refresh()} /> : null}
-                    <ImageDownloadProgress queue={imageDownloads.queue} />
+                    <ImageDownloadProgress queue={downloads.queue} />
                     {localImages.progress ? <div role="status" aria-live="polite" className="pointer-events-none absolute left-1/2 top-3 z-[70] -translate-x-1/2 rounded-md border px-3 py-1.5 text-xs" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}>
                         正在导入图片 {localImages.progress.completed}/{localImages.progress.total}
                     </div> : null}
