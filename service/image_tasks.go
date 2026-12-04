@@ -47,11 +47,11 @@ type ImageTaskView struct {
 // supplier. A client request ID makes retries safe when the browser loses the
 // create response.
 func CreateImageTask(ctx context.Context, request CreateImageTaskRequest) (ImageTaskView, error) {
-	user, ok := PortalUserFromContext(ctx)
-	if !ok || strings.TrimSpace(user.UID) == "" {
-		return ImageTaskView{}, safeMessageError{message: "未经过 Portal Gateway 身份验证"}
+	user, err := requirePortalUser(ctx)
+	if err != nil {
+		return ImageTaskView{}, err
 	}
-	request, err := normalizeImageTaskRequest(request)
+	request, err = normalizeImageTaskRequest(request)
 	if err != nil {
 		return ImageTaskView{}, err
 	}
@@ -409,9 +409,9 @@ func canonicalizeImageTaskRequestForHash(providerType string, schema *ai.ImageRe
 }
 
 func GetImageTask(ctx context.Context, id string) (ImageTaskView, error) {
-	user, ok := PortalUserFromContext(ctx)
-	if !ok || strings.TrimSpace(user.UID) == "" {
-		return ImageTaskView{}, safeMessageError{message: "未经过 Portal Gateway 身份验证"}
+	user, err := requirePortalUser(ctx)
+	if err != nil {
+		return ImageTaskView{}, err
 	}
 	item, found, err := repository.GetImageGenerationTaskForOwner(strings.TrimSpace(id), user.UID)
 	if err != nil {
@@ -424,9 +424,9 @@ func GetImageTask(ctx context.Context, id string) (ImageTaskView, error) {
 }
 
 func ResumeImageGenerationTask(ctx context.Context, id string) (ImageTaskView, error) {
-	user, ok := PortalUserFromContext(ctx)
-	if !ok || strings.TrimSpace(user.UID) == "" {
-		return ImageTaskView{}, safeMessageError{message: "未经过 Portal Gateway 身份验证"}
+	user, err := requirePortalUser(ctx)
+	if err != nil {
+		return ImageTaskView{}, err
 	}
 	timeout, err := imageTaskWaitTimeout()
 	if err != nil {
@@ -451,9 +451,9 @@ func ResumeImageGenerationTask(ctx context.Context, id string) (ImageTaskView, e
 }
 
 func GetImageTaskByClientRequest(ctx context.Context, clientRequestID string) (ImageTaskView, error) {
-	user, ok := PortalUserFromContext(ctx)
-	if !ok || strings.TrimSpace(user.UID) == "" {
-		return ImageTaskView{}, safeMessageError{message: "未经过 Portal Gateway 身份验证"}
+	user, err := requirePortalUser(ctx)
+	if err != nil {
+		return ImageTaskView{}, err
 	}
 	item, found, err := repository.GetImageGenerationTaskByClientRequest(user.UID, strings.TrimSpace(clientRequestID))
 	if err != nil {

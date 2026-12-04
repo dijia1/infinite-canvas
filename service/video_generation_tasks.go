@@ -100,11 +100,11 @@ func videoTaskAmount(provider model.AIProvider, request CreateVideoTaskRequest) 
 	return decimal.Zero, safeMessageError{message: "请选择已配置价格的视频分辨率"}
 }
 func CreateVideoGenerationTask(ctx context.Context, request CreateVideoTaskRequest) (VideoTaskView, error) {
-	user, ok := PortalUserFromContext(ctx)
-	if !ok || user.UID == "" {
-		return VideoTaskView{}, safeMessageError{message: "未登录"}
+	user, err := requirePortalUser(ctx)
+	if err != nil {
+		return VideoTaskView{}, err
 	}
-	request, err := normalizeVideoTaskRequest(request)
+	request, err = normalizeVideoTaskRequest(request)
 	if err != nil {
 		return VideoTaskView{}, err
 	}
@@ -229,9 +229,9 @@ func validateVideoRequestCapabilities(request CreateVideoTaskRequest, provider m
 	return err
 }
 func GetVideoGenerationTask(ctx context.Context, id string) (VideoTaskView, error) {
-	user, ok := PortalUserFromContext(ctx)
-	if !ok || user.UID == "" {
-		return VideoTaskView{}, safeMessageError{message: "未登录"}
+	user, err := requirePortalUser(ctx)
+	if err != nil {
+		return VideoTaskView{}, err
 	}
 	item, found, err := repository.GetVideoGenerationTask(id, user.UID)
 	if err != nil {
@@ -243,9 +243,9 @@ func GetVideoGenerationTask(ctx context.Context, id string) (VideoTaskView, erro
 	return videoGenerationTaskView(ctx, user, item)
 }
 func ResumeVideoGenerationTask(ctx context.Context, id string) (VideoTaskView, error) {
-	user, ok := PortalUserFromContext(ctx)
-	if !ok || user.UID == "" {
-		return VideoTaskView{}, safeMessageError{message: "未登录"}
+	user, err := requirePortalUser(ctx)
+	if err != nil {
+		return VideoTaskView{}, err
 	}
 	timeout, err := videoTaskTimeout()
 	if err != nil {
@@ -355,9 +355,9 @@ func resolveVideoTaskInputs(ctx context.Context, user PortalUser, request Create
 }
 
 func GetVideoGenerationTaskByClient(ctx context.Context, client string) (VideoTaskView, error) {
-	user, ok := PortalUserFromContext(ctx)
-	if !ok || user.UID == "" {
-		return VideoTaskView{}, safeMessageError{message: "未登录"}
+	user, err := requirePortalUser(ctx)
+	if err != nil {
+		return VideoTaskView{}, err
 	}
 	item, found, err := repository.GetVideoGenerationTaskByClient(user.UID, client)
 	if err != nil {
