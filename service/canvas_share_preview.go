@@ -20,6 +20,25 @@ const (
 	canvasShareReadyOnly  = "ready_only"
 )
 
+// canvasShareNodeState is the send decision for one node. It is separate from
+// task status, which uses some of the same words.
+type canvasShareNodeState string
+
+const (
+	shareNodeReady   canvasShareNodeState = "ready"
+	shareNodeFailed  canvasShareNodeState = "failed"
+	shareNodePending canvasShareNodeState = "pending"
+	shareNodeBlocked canvasShareNodeState = "blocked"
+)
+
+// Image and video tasks use the same status names.
+const (
+	shareTaskFailed     = model.VideoTaskFailed
+	shareTaskPaused     = model.VideoTaskPaused
+	shareTaskUncertain  = model.VideoTaskUncertain
+	shareTaskSubmitting = model.VideoTaskSubmitting
+)
+
 var ErrCanvasSharePreviewChanged = errors.New("节点状态已变化，请重新检查后发送")
 
 type CanvasSharePreview struct {
@@ -35,7 +54,7 @@ type canvasShareNode struct {
 	id, kind string
 	value    map[string]any
 	metadata map[string]any
-	state    string
+	state    canvasShareNodeState
 }
 
 type canvasSharePlan struct {
@@ -130,11 +149,11 @@ func planCanvasShare(source model.CanvasProject, owner string) (canvasSharePlan,
 	plan.repairBatchRoots()
 	for _, node := range plan.nodes {
 		switch node.state {
-		case "failed":
+		case shareNodeFailed:
 			plan.preview.FailedNodeIDs = append(plan.preview.FailedNodeIDs, node.id)
-		case "pending":
+		case shareNodePending:
 			plan.preview.PendingNodeIDs = append(plan.preview.PendingNodeIDs, node.id)
-		case "blocked":
+		case shareNodeBlocked:
 			plan.preview.BlockedNodeIDs = append(plan.preview.BlockedNodeIDs, node.id)
 		default:
 			plan.preview.ReadyCount++
@@ -150,7 +169,7 @@ func planCanvasShare(source model.CanvasProject, owner string) (canvasSharePlan,
 	return plan, nil
 }
 
-func (plan canvasSharePlan) classify(node canvasShareNode, owner string, public map[string]string, taskStatus string) string {
+func (plan canvasSharePlan) classify(node canvasShareNode, owner string, public map[string]string, taskStatus string) canvasShareNodeState {
 	metadata := node.metadata
 	mediaID := shareField(metadata, "mediaId")
 	if mediaID == "" && node.kind == "image" {
@@ -159,56 +178,56 @@ func (plan canvasSharePlan) classify(node canvasShareNode, owner string, public 
 	if mediaID != "" {
 		item, found := plan.sources[mediaID]
 		if found && item.OwnerUID != owner && !item.Public {
-			return "blocked"
+			return shareNodeBlocked
 		}
 		if !found || item.CleanupStatus == model.MediaCleanupDeleting {
-			if taskStatus != "" && taskStatus != "failed" {
-				return "pending"
+			if taskStatus != "" && taskStatus != shareTaskFailed {
+				return shareNodePending
 			}
-			return "failed"
+			return shareNodeFailed
 		}
 		if node.kind == "video" && item.ContentType != "video/mp4" {
-			return "blocked"
+			return shareNodeBlocked
 		}
 		metadata["mediaId"] = mediaID
-		return "ready"
+		return shareNodeReady
 	}
 	if node.kind == "image" {
 		content := shareField(metadata, "content")
 		parsed, err := url.Parse(content)
 		if err == nil && parsed.Hostname() != "" && parsed.User == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && !isTransientCanvasImageContent(content) {
-			return "ready"
+			return shareNodeReady
 		}
 		if shareField(metadata, "publicImageId") != "" {
-			return "failed"
+			return shareNodeFailed
 		}
 	}
 	if taskStatus != "" {
-		if taskStatus == "failed" {
-			return "failed"
+		if taskStatus == shareTaskFailed {
+			return shareNodeFailed
 		}
 		// A completed task without a saved media ID can still be adopted by the editor.
-		return "pending"
+		return shareNodePending
 	}
-	if status := shareField(metadata, node.kind+"TaskStatus"); status == "paused" || status == "uncertain" || status == "submitting" {
-		return "pending"
+	if status := shareField(metadata, node.kind+"TaskStatus"); status == shareTaskPaused || status == shareTaskUncertain || status == shareTaskSubmitting {
+		return shareNodePending
 	}
 	switch shareField(metadata, "localUploadState") {
 	case "failed":
-		return "failed"
+		return shareNodeFailed
 	case "uploading", "verifying":
-		return "pending"
+		return shareNodePending
 	}
 	switch shareField(metadata, "status") {
 	case "error":
-		return "failed"
+		return shareNodeFailed
 	case "loading":
-		return "pending"
+		return shareNodePending
 	}
 	if shareField(metadata, node.kind+"TaskId") != "" || shareField(metadata, node.kind+"TaskClientRequestId") != "" || shareField(metadata, "storageKey") != "" {
-		return "pending"
+		return shareNodePending
 	}
-	return "ready"
+	return shareNodeReady
 }
 
 func (plan *canvasSharePlan) repairBatchRoots() {
@@ -217,7 +236,7 @@ func (plan *canvasSharePlan) repairBatchRoots() {
 		byID[node.id] = node
 	}
 	for i, root := range plan.nodes {
-		if root.kind != "image" || root.metadata["isBatchRoot"] != true || root.state == "blocked" {
+		if root.kind != "image" || root.metadata["isBatchRoot"] != true || root.state == shareNodeBlocked {
 			continue
 		}
 		children, _ := root.metadata["batchChildIds"].([]any)
@@ -225,14 +244,14 @@ func (plan *canvasSharePlan) repairBatchRoots() {
 		for _, value := range children {
 			id, _ := value.(string)
 			child, ok := byID[id]
-			if !ok || child.kind != "image" || child.state != "ready" || (shareField(child.metadata, "mediaId") == "" && shareField(child.metadata, "content") == "") {
+			if !ok || child.kind != "image" || child.state != shareNodeReady || (shareField(child.metadata, "mediaId") == "" && shareField(child.metadata, "content") == "") {
 				continue
 			}
 			if primary.id == "" || id == shareField(root.metadata, "primaryImageId") {
 				primary = child
 			}
 		}
-		if primary.id == "" || (root.state == "ready" && shareField(root.metadata, "primaryImageId") == root.id) {
+		if primary.id == "" || (root.state == shareNodeReady && shareField(root.metadata, "primaryImageId") == root.id) {
 			continue
 		}
 		root.metadata["primaryImageId"] = primary.id
@@ -242,7 +261,7 @@ func (plan *canvasSharePlan) repairBatchRoots() {
 				root.metadata[field] = value
 			}
 		}
-		plan.nodes[i].state = "ready"
+		plan.nodes[i].state = shareNodeReady
 	}
 }
 
@@ -252,7 +271,7 @@ func (plan canvasSharePlan) prepare(mode string) ([]string, map[string]model.Med
 	}
 	if mode != canvasShareReadyOnly && len(plan.preview.PendingNodeIDs) != 0 {
 		for _, node := range plan.nodes {
-			if node.state == "pending" && node.kind == "video" {
+			if node.state == shareNodePending && node.kind == "video" {
 				return nil, nil, canvasProjectValidationError{message: "请先完成视频上传或生成，再分享画布"}
 			}
 		}
