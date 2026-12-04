@@ -480,54 +480,14 @@ func DeleteWorkflowRun(_ context.Context, user PortalUser, id string) error {
 }
 
 func validateWorkflowRunInputs(ctx context.Context, user PortalUser, graph model.WorkflowGraph) error {
-	connectedPorts := make(map[string]struct{}, len(graph.Connections))
-	for _, connection := range graph.Connections {
-		connectedPorts[connection.TargetNodeID+"\x00"+connection.TargetPortID] = struct{}{}
+	if err := validateWorkflowGenerationPortsConnected(graph); err != nil {
+		return err
 	}
-	for _, node := range graph.Nodes {
-		if node.Type != model.WorkflowNodeImageGeneration && node.Type != model.WorkflowNodeVideoGeneration {
-			continue
-		}
-		for _, port := range node.InputPorts {
-			if _, connected := connectedPorts[node.ID+"\x00"+port.ID]; !connected {
-				return workflowValidationError{message: "生成节点输入不完整"}
-			}
-		}
+	if err := validateWorkflowMediaIDsDistinct(graph); err != nil {
+		return err
 	}
-	mediaIDs := workflowGraphMediaIDs(graph)
-	if len(mediaIDs) > 0 {
-		// Ownership and cleanup state are checked atomically when run refs are created.
-		seen := map[string]bool{}
-		for _, id := range mediaIDs {
-			if strings.TrimSpace(id) == "" || seen[id] {
-				return workflowValidationError{message: "流程输入素材无效"}
-			}
-			seen[id] = true
-		}
-	}
-	for _, node := range graph.Nodes {
-		if (node.Type != model.WorkflowNodeImageInput && node.Type != model.WorkflowNodeVideoInput) || node.MediaID == "" {
-			continue
-		}
-		media, found, err := repository.GetMedia(node.MediaID)
-		if err != nil {
-			return err
-		}
-		if !found || media.CleanupStatus != model.MediaCleanupActive {
-			return workflowValidationError{message: "流程输入素材不存在或正在删除"}
-		}
-		if media.OwnerUID != user.UID {
-			_, public, err := repository.GetPublicImageByMediaID(node.MediaID)
-			if err != nil {
-				return err
-			}
-			if !public || node.Type == model.WorkflowNodeVideoInput {
-				return workflowValidationError{message: "无权使用流程输入素材"}
-			}
-		}
-		if node.Type == model.WorkflowNodeImageInput && !strings.HasPrefix(media.ContentType, "image/") || node.Type == model.WorkflowNodeVideoInput && media.ContentType != "video/mp4" {
-			return workflowValidationError{message: "流程输入素材类型不匹配"}
-		}
+	if err := validateWorkflowInputMedia(user, graph); err != nil {
+		return err
 	}
 	validationOutputs := []model.WorkflowOutputExecution{}
 	for _, node := range graph.Nodes {
@@ -552,87 +512,152 @@ func validateWorkflowRunInputs(ctx context.Context, user PortalUser, graph model
 		}
 		switch node.Type {
 		case model.WorkflowNodeImageGeneration:
-			if len(resolved.VideoMediaIDs) > 0 {
-				return workflowValidationError{message: "图片生成节点不支持视频输入"}
-			}
-			mode := ImageTaskModeGeneration
-			if len(resolved.ImageMediaIDs) > 0 {
-				mode = ImageTaskModeEdit
-			}
-			request, err := workflowImageRequest(node, resolved, "workflow-validation-request")
-			if err != nil {
-				return err
-			}
-			request.ReferenceMediaIDs = nil
-			for range resolved.ImageMediaIDs {
-				request.References = append(request.References, ai.ImageReference{ContentType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}})
-			}
-			request, err = normalizeImageTaskRequest(request)
-			if err != nil {
-				return workflowRunValidationError(err, "图片生成节点参数无效")
-			}
-			provider, err := configuredImageTaskProvider(settings.AI, mode, node.Config.ProviderID)
-			if err != nil {
-				return workflowRunValidationError(err, "图片模型不可用")
-			}
-			provider, err = validateImageTaskProvider(provider)
-			if err != nil {
-				return workflowRunValidationError(err, "图片模型不可用")
-			}
-			if _, err := normalizeImageTaskRequestForProvider(provider, request); err != nil {
-				return workflowRunValidationError(err, "图片生成节点参数无效")
-			}
-			if _, err := imageTaskAmount(provider, request.Request.Resolution); err != nil {
-				return workflowRunValidationError(err, "图片生成节点价格未配置")
-			}
+			err = validateWorkflowImageNode(settings.AI, node, resolved)
 		case model.WorkflowNodeVideoGeneration:
-			store, err := newImageStore()
-			if err != nil {
-				return err
-			}
-			if _, ok := store.(*ossImageStore); !ok {
-				return workflowValidationError{message: "视频生成需要 OSS 存储"}
-			}
-			if !providerAvailable(settings.AI, node.Config.ProviderID, ai.CapabilityVideoGenerate) {
-				return workflowValidationError{message: "视频模型不可用"}
-			}
-			if node.Config.VideoMode == "final" {
-				if err := validateWorkflowDraftSource(ctx, graph, node); err != nil {
-					return err
-				}
-				continue
-			}
-			request, err := workflowVideoRequest(node, resolved, "workflow-validation-request")
-			if err != nil {
-				return err
-			}
-			if err := validateVideoTaskRequest(request); err != nil {
-				return workflowRunValidationError(err, "视频生成节点参数无效")
-			}
-			provider, found := findProvider(settings.AI, node.Config.ProviderID)
-			if !found {
-				return workflowValidationError{message: "视频模型不可用"}
-			}
-			typeInfo, found := ai.Type(provider.Type)
-			if !found || typeInfo.New == nil {
-				return workflowValidationError{message: "视频模型不可用"}
-			}
-			instance, err := typeInfo.New(provider.Config)
-			if err != nil {
-				return workflowRunValidationError(err, "视频模型配置无效")
-			}
-			if _, ok := instance.(ai.VideoGenerator); !ok {
-				return workflowValidationError{message: "视频模型不可用"}
-			}
-			if err := validateVideoRequestCapabilities(request, provider, typeInfo); err != nil {
-				return workflowRunValidationError(err, "视频生成节点参数无效")
-			}
-			if err := validateWorkflowVideoReferenceDuration(graph, node.ID, configuredVideoRequestSchema(provider, typeInfo)); err != nil {
-				return err
+			err = validateWorkflowVideoNode(ctx, settings.AI, graph, node, resolved)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateWorkflowGenerationPortsConnected(graph model.WorkflowGraph) error {
+	connectedPorts := make(map[string]struct{}, len(graph.Connections))
+	for _, connection := range graph.Connections {
+		connectedPorts[connection.TargetNodeID+"\x00"+connection.TargetPortID] = struct{}{}
+	}
+	for _, node := range graph.Nodes {
+		if node.Type != model.WorkflowNodeImageGeneration && node.Type != model.WorkflowNodeVideoGeneration {
+			continue
+		}
+		for _, port := range node.InputPorts {
+			if _, connected := connectedPorts[node.ID+"\x00"+port.ID]; !connected {
+				return workflowValidationError{message: "生成节点输入不完整"}
 			}
 		}
 	}
 	return nil
+}
+
+// Ownership and cleanup state are checked atomically when run refs are created.
+func validateWorkflowMediaIDsDistinct(graph model.WorkflowGraph) error {
+	seen := map[string]bool{}
+	for _, id := range workflowGraphMediaIDs(graph) {
+		if strings.TrimSpace(id) == "" || seen[id] {
+			return workflowValidationError{message: "流程输入素材无效"}
+		}
+		seen[id] = true
+	}
+	return nil
+}
+
+func validateWorkflowInputMedia(user PortalUser, graph model.WorkflowGraph) error {
+	for _, node := range graph.Nodes {
+		if (node.Type != model.WorkflowNodeImageInput && node.Type != model.WorkflowNodeVideoInput) || node.MediaID == "" {
+			continue
+		}
+		media, found, err := repository.GetMedia(node.MediaID)
+		if err != nil {
+			return err
+		}
+		if !found || media.CleanupStatus != model.MediaCleanupActive {
+			return workflowValidationError{message: "流程输入素材不存在或正在删除"}
+		}
+		if media.OwnerUID != user.UID {
+			_, public, err := repository.GetPublicImageByMediaID(node.MediaID)
+			if err != nil {
+				return err
+			}
+			if !public || node.Type == model.WorkflowNodeVideoInput {
+				return workflowValidationError{message: "无权使用流程输入素材"}
+			}
+		}
+		if node.Type == model.WorkflowNodeImageInput && !strings.HasPrefix(media.ContentType, "image/") || node.Type == model.WorkflowNodeVideoInput && media.ContentType != "video/mp4" {
+			return workflowValidationError{message: "流程输入素材类型不匹配"}
+		}
+	}
+	return nil
+}
+
+func validateWorkflowImageNode(settings model.AISettings, node model.WorkflowNode, resolved workflowResolvedInputs) error {
+	if len(resolved.VideoMediaIDs) > 0 {
+		return workflowValidationError{message: "图片生成节点不支持视频输入"}
+	}
+	mode := ImageTaskModeGeneration
+	if len(resolved.ImageMediaIDs) > 0 {
+		mode = ImageTaskModeEdit
+	}
+	request, err := workflowImageRequest(node, resolved, "workflow-validation-request")
+	if err != nil {
+		return err
+	}
+	request.ReferenceMediaIDs = nil
+	for range resolved.ImageMediaIDs {
+		request.References = append(request.References, ai.ImageReference{ContentType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}})
+	}
+	request, err = normalizeImageTaskRequest(request)
+	if err != nil {
+		return workflowRunValidationError(err, "图片生成节点参数无效")
+	}
+	provider, err := configuredImageTaskProvider(settings, mode, node.Config.ProviderID)
+	if err != nil {
+		return workflowRunValidationError(err, "图片模型不可用")
+	}
+	provider, err = validateImageTaskProvider(provider)
+	if err != nil {
+		return workflowRunValidationError(err, "图片模型不可用")
+	}
+	if _, err := normalizeImageTaskRequestForProvider(provider, request); err != nil {
+		return workflowRunValidationError(err, "图片生成节点参数无效")
+	}
+	if _, err := imageTaskAmount(provider, request.Request.Resolution); err != nil {
+		return workflowRunValidationError(err, "图片生成节点价格未配置")
+	}
+	return nil
+}
+
+func validateWorkflowVideoNode(ctx context.Context, settings model.AISettings, graph model.WorkflowGraph, node model.WorkflowNode, resolved workflowResolvedInputs) error {
+	store, err := newImageStore()
+	if err != nil {
+		return err
+	}
+	if _, ok := store.(*ossImageStore); !ok {
+		return workflowValidationError{message: "视频生成需要 OSS 存储"}
+	}
+	if !providerAvailable(settings, node.Config.ProviderID, ai.CapabilityVideoGenerate) {
+		return workflowValidationError{message: "视频模型不可用"}
+	}
+	if node.Config.VideoMode == "final" {
+		return validateWorkflowDraftSource(ctx, graph, node)
+	}
+	request, err := workflowVideoRequest(node, resolved, "workflow-validation-request")
+	if err != nil {
+		return err
+	}
+	if err := validateVideoTaskRequest(request); err != nil {
+		return workflowRunValidationError(err, "视频生成节点参数无效")
+	}
+	provider, found := findProvider(settings, node.Config.ProviderID)
+	if !found {
+		return workflowValidationError{message: "视频模型不可用"}
+	}
+	typeInfo, found := ai.Type(provider.Type)
+	if !found || typeInfo.New == nil {
+		return workflowValidationError{message: "视频模型不可用"}
+	}
+	instance, err := typeInfo.New(provider.Config)
+	if err != nil {
+		return workflowRunValidationError(err, "视频模型配置无效")
+	}
+	if _, ok := instance.(ai.VideoGenerator); !ok {
+		return workflowValidationError{message: "视频模型不可用"}
+	}
+	if err := validateVideoRequestCapabilities(request, provider, typeInfo); err != nil {
+		return workflowRunValidationError(err, "视频生成节点参数无效")
+	}
+	return validateWorkflowVideoReferenceDuration(graph, node.ID, configuredVideoRequestSchema(provider, typeInfo))
 }
 
 func workflowRunValidationError(err error, fallback string) error {
