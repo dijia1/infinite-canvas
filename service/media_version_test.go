@@ -28,7 +28,6 @@ func versionIdentityFixture(t *testing.T, version string) (*versionedTaskInputSt
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = repository.DeleteMedia(item.ID) })
 	return store, item
 }
 
@@ -56,7 +55,6 @@ func TestMediaURLsAndShareUseBoundVersion(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = repository.DeleteMedia(copy.ID) })
 		if copy.ObjectVersionID == "" || copy.ObjectETag == "" {
 			t.Fatalf("share identity missing: %+v", copy)
 		}

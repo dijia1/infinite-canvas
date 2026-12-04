@@ -218,7 +218,7 @@ func TestReservedObjectPublicationProtectsAmbiguousCommit(t *testing.T) {
 	if err := reserveMediaObject(ctx, owner, key); err != nil {
 		t.Fatal(err)
 	}
-	item, err := repository.SaveMedia(model.Media{ID: newID("media"), OwnerUID: owner, ObjectKey: key})
+	_, err := repository.SaveMedia(model.Media{ID: newID("media"), OwnerUID: owner, ObjectKey: key})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,5 +227,4 @@ func TestReservedObjectPublicationProtectsAmbiguousCommit(t *testing.T) {
 	if len(f.versions[key]) != 1 {
 		t.Fatal("compensation deleted committed result")
 	}
-	t.Cleanup(func() { _ = repository.DeleteMedia(item.ID) })
 }

@@ -206,10 +206,10 @@ func TestPublicWorkflowInputCannotBeRemovedWhileReferenced(t *testing.T) {
 	if _, err := PreparePublicImageDeletion("public-shared", time.Now()); err == nil {
 		t.Fatal("public deletion bypassed another user's workflow reference")
 	}
-	if err := DeletePublicImageAndMedia("public-shared", "shared"); err == nil {
-		t.Fatal("direct public deletion bypassed workflow reference")
-	}
 	if _, found, err := GetPublicImage("public-shared"); err != nil || !found {
 		t.Fatalf("rejected deletion mutated public entry: %v %v", found, err)
+	}
+	if media, found, err := GetMedia("shared"); err != nil || !found || media.CleanupStatus != model.MediaCleanupActive {
+		t.Fatalf("rejected deletion mutated media: %+v %v %v", media, found, err)
 	}
 }

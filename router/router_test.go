@@ -1642,35 +1642,6 @@ func TestPrivateMediaDeleteRejectsOtherUsers(t *testing.T) {
 	}
 }
 
-func TestDeletePublicImageAndMediaDeletesBothRecords(t *testing.T) {
-	media := model.Media{ID: "media-public-transaction", OwnerUID: fixtureUID("admin"), ObjectKey: "images/public/transaction.png", ContentType: "image/png"}
-	publicImage := model.PublicImage{ID: "public-transaction", MediaID: media.ID, UploaderUID: media.OwnerUID}
-	if _, err := repository.SaveMedia(media); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := repository.SavePublicImage(publicImage); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := repository.DeletePublicImageAndMedia(publicImage.ID, media.ID); err != nil {
-		t.Fatal(err)
-	}
-	_, publicFound, err := repository.GetPublicImage(publicImage.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if publicFound {
-		t.Fatal("public image record still exists after transactional deletion")
-	}
-	_, mediaFound, err := repository.GetMedia(media.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if mediaFound {
-		t.Fatal("media record still exists after transactional deletion")
-	}
-}
-
 func TestAdminPublicImageDeleteHardDeletesObjectAndRecords(t *testing.T) {
 	grantLocalAppRole(t, fixtureUID("admin"), model.AppRoleAdmin, true)
 	media := model.Media{ID: "media-public-hard-delete", OwnerUID: fixtureUID("admin"), ObjectKey: "images/public/hard-delete.png", ContentType: "image/png"}

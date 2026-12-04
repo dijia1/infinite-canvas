@@ -132,53 +132,6 @@ func UpdatePublicImage(id string, title *string, folderID *string) (model.Public
 	return item, found, err
 }
 
-func DeletePublicImageAndMedia(publicImageID, mediaID string) error {
-	db, err := DB()
-	if err != nil {
-		return err
-	}
-	return db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Delete(&model.PublicImage{}, "id = ?", publicImageID).Error; err != nil {
-			return err
-		}
-		var item model.Media
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&item, "id = ?", mediaID).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil
-			}
-			return err
-		}
-		canvasHeld, err := publicImageCanvasReferenced(tx, publicImageID, item.ID)
-		if err != nil {
-			return err
-		}
-		if canvasHeld {
-			return ErrPublicImageCanvasReferenced
-		}
-		if err := ensureCanvasMaterialNotFavorited(tx, item.ID); err != nil {
-			return err
-		}
-		importing, err := publicImageImportReferenced(tx, item.ID, time.Now().UTC())
-		if err != nil {
-			return err
-		}
-		if importing {
-			return errors.New("素材正在被个人画板导入")
-		}
-		held, err := workflowMediaReferenced(tx, item.ID)
-		if err != nil {
-			return err
-		}
-		if held {
-			return errors.New("素材正在被自动化流程或运行记录使用")
-		}
-		if err := tx.Delete(&item).Error; err != nil {
-			return err
-		}
-		return recordMediaLifecycle(tx, item, "", "deleted", "", "public_resource_removed")
-	})
-}
-
 // Remove public discoverability under the media lock before external deletion.
 // Active video tasks keep their input even when an administrator deletes it.
 func PreparePublicImageDeletion(publicID string, current time.Time, actorUID ...string) (model.Media, error) {

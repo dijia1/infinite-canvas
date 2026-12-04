@@ -71,39 +71,6 @@ func GetCanvasShareMedia(ids []string) (map[string]CanvasShareMedia, error) {
 	return byID, nil
 }
 
-func DeleteMedia(id string, contexts ...context.Context) error {
-	db, err := DB()
-	if err != nil {
-		return err
-	}
-	if len(contexts) > 0 {
-		db = db.WithContext(contexts[0])
-	}
-	return db.Transaction(func(tx *gorm.DB) error {
-		var item model.Media
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&item, "id = ?", id).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil
-			}
-			return err
-		}
-		held, err := mediaReferencedOutsideCanvasDocuments(tx, item.ID)
-		if err != nil {
-			return err
-		}
-		if held {
-			return errors.New("素材正在被画布素材栏或自动化流程使用")
-		}
-		if err := ensureCanvasMaterialNotFavorited(tx, item.ID); err != nil {
-			return err
-		}
-		if err := tx.Delete(&item).Error; err != nil {
-			return err
-		}
-		return recordMediaLifecycle(tx, item, "", "deleted", "", "resource_removed")
-	})
-}
-
 type PrivateMediaKind string
 
 const (
