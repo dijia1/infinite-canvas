@@ -72,15 +72,7 @@ type OperationLogQuery struct {
 }
 
 func (q *OperationLogQuery) Normalize() {
-	if q.Page < 1 {
-		q.Page = 1
-	}
-	if q.PageSize < 1 {
-		q.PageSize = 20
-	}
-	if q.PageSize > MaxPageSize {
-		q.PageSize = MaxPageSize
-	}
+	q.Page, q.PageSize = normalizePagination(q.Page, q.PageSize)
 }
 
 func (q *OperationLogQuery) Offset() int { return (q.Page - 1) * q.PageSize }

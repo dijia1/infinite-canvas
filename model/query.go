@@ -14,15 +14,14 @@ type Query struct {
 }
 
 func (q *Query) Normalize() {
-	if q.Page < 1 {
-		q.Page = 1
+	q.Page, q.PageSize = normalizePagination(q.Page, q.PageSize)
+}
+
+func normalizePagination(page, pageSize int) (int, int) {
+	if pageSize < 1 {
+		pageSize = 20
 	}
-	if q.PageSize < 1 {
-		q.PageSize = 20
-	}
-	if q.PageSize > MaxPageSize {
-		q.PageSize = MaxPageSize
-	}
+	return max(page, 1), min(pageSize, MaxPageSize)
 }
 
 func (q *Query) Offset() int {
