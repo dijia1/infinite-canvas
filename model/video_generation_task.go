@@ -1,8 +1,20 @@
 package model
 
 import (
-	"github.com/shopspring/decimal"
 	"time"
+
+	"github.com/shopspring/decimal"
+)
+
+const (
+	VideoTaskQueued     = "queued"
+	VideoTaskSubmitting = "submitting"
+	VideoTaskRunning    = "running"
+	VideoTaskSaving     = "saving"
+	VideoTaskPaused     = "paused"
+	VideoTaskUncertain  = "uncertain"
+	VideoTaskSucceeded  = "succeeded"
+	VideoTaskFailed     = "failed"
 )
 
 // VideoGenerationTask owns durable input references until it reaches a terminal state.

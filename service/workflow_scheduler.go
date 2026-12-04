@@ -153,24 +153,24 @@ func reevaluateWorkflowRun(ownerUID, runID string) error {
 	updates := []model.WorkflowOutputExecution{}
 	for index := range record.Outputs {
 		output := &record.Outputs[index]
-		if output.Status != "waiting" && output.Status != "ready" && output.Status != "blocked" {
+		if output.Status != model.WorkflowStatusWaiting && output.Status != model.WorkflowStatusReady && output.Status != model.WorkflowStatusBlocked {
 			continue
 		}
 		previousError := output.Error
 		next := output.Status
 		if record.Run.StopRequested {
-			next = "stopped"
+			next = model.WorkflowStatusStopped
 		} else {
 			resolved, resolveErr := resolveWorkflowInputs(graph, output.NodeID, record.Outputs)
 			switch {
 			case resolveErr != nil:
-				next, output.Error = "failed", resolveErr.Error()
+				next, output.Error = model.WorkflowStatusFailed, resolveErr.Error()
 			case resolved.State == "blocked":
-				next, output.Error = "blocked", "上游输出失败"
+				next, output.Error = model.WorkflowStatusBlocked, "上游输出失败"
 			case resolved.State == "waiting":
-				next, output.Error = "waiting", ""
+				next, output.Error = model.WorkflowStatusWaiting, ""
 			default:
-				next, output.Error = "ready", ""
+				next, output.Error = model.WorkflowStatusReady, ""
 			}
 		}
 		if next != output.Status || output.Error != previousError {
@@ -212,29 +212,29 @@ func aggregateWorkflowSteps(runID string, outputs []model.WorkflowOutputExecutio
 	}
 	steps := make([]model.WorkflowStepExecution, 0, len(grouped))
 	for nodeID, slots := range grouped {
-		status, firstError := "succeeded", ""
+		status, firstError := model.WorkflowStatusSucceeded, ""
 		for _, slot := range slots {
 			if firstError == "" && slot.Error != "" {
 				firstError = slot.Error
 			}
 			switch slot.Status {
-			case "uncertain":
-				status = "uncertain"
-			case "submitting", "running":
-				if status != "uncertain" {
-					status = "running"
+			case model.WorkflowStatusUncertain:
+				status = model.WorkflowStatusUncertain
+			case model.WorkflowStatusSubmitting, model.WorkflowStatusRunning:
+				if status != model.WorkflowStatusUncertain {
+					status = model.WorkflowStatusRunning
 				}
-			case "waiting", "ready":
-				if status != "uncertain" && status != "running" {
-					status = "waiting"
+			case model.WorkflowStatusWaiting, model.WorkflowStatusReady:
+				if status != model.WorkflowStatusUncertain && status != model.WorkflowStatusRunning {
+					status = model.WorkflowStatusWaiting
 				}
-			case "failed", "blocked":
-				if status == "succeeded" {
+			case model.WorkflowStatusFailed, model.WorkflowStatusBlocked:
+				if status == model.WorkflowStatusSucceeded {
 					status = slot.Status
 				}
-			case "stopped":
-				if status == "succeeded" {
-					status = "stopped"
+			case model.WorkflowStatusStopped:
+				if status == model.WorkflowStatusSucceeded {
+					status = model.WorkflowStatusStopped
 				}
 			}
 		}
@@ -246,41 +246,41 @@ func aggregateWorkflowSteps(runID string, outputs []model.WorkflowOutputExecutio
 func aggregateWorkflowRun(run model.WorkflowRun, outputs []model.WorkflowOutputExecution) (string, *time.Time) {
 	if len(outputs) == 0 {
 		current := time.Now().UTC()
-		return "completed", &current
+		return model.WorkflowStatusCompleted, &current
 	}
 	success, active, pending, uncertain := 0, 0, 0, 0
 	for _, output := range outputs {
 		switch output.Status {
-		case "succeeded":
+		case model.WorkflowStatusSucceeded:
 			success++
-		case "submitting", "running":
+		case model.WorkflowStatusSubmitting, model.WorkflowStatusRunning:
 			active++
-		case "waiting", "ready":
+		case model.WorkflowStatusWaiting, model.WorkflowStatusReady:
 			pending++
-		case "uncertain":
+		case model.WorkflowStatusUncertain:
 			uncertain++
 		}
 	}
 	if uncertain > 0 {
-		return "attention_required", nil
+		return model.WorkflowStatusAttentionRequired, nil
 	}
 	if active > 0 || pending > 0 {
 		if run.StopRequested {
-			return "stopping", nil
+			return model.WorkflowStatusStopping, nil
 		}
-		return "running", nil
+		return model.WorkflowStatusRunning, nil
 	}
 	current := time.Now().UTC()
 	if run.StopRequested {
-		return "stopped", &current
+		return model.WorkflowStatusStopped, &current
 	}
 	if success == len(outputs) {
-		return "completed", &current
+		return model.WorkflowStatusCompleted, &current
 	}
 	if success > 0 {
-		return "partially_completed", &current
+		return model.WorkflowStatusPartiallyCompleted, &current
 	}
-	return "failed", &current
+	return model.WorkflowStatusFailed, &current
 }
 
 func processWorkflowAttempt(ctx context.Context, attempt model.WorkflowOutputAttempt) error {
@@ -292,12 +292,12 @@ func processWorkflowAttempt(ctx context.Context, attempt model.WorkflowOutputAtt
 	if err := json.Unmarshal([]byte(record.Run.Snapshot), &graph); err != nil {
 		return failWorkflowAttempt(attempt, err)
 	}
-	if attempt.TaskID == "" && attempt.Status == "claimed" {
+	if attempt.TaskID == "" && attempt.Status == model.WorkflowStatusClaimed {
 		authorized, err := repository.AuthorizeWorkflowAttemptSubmission(attempt, workflowsEnabled(), time.Now().UTC())
 		if err != nil || !authorized {
 			return err
 		}
-		attempt.Status = "submitting"
+		attempt.Status = model.WorkflowStatusSubmitting
 	}
 	var node model.WorkflowNode
 	for _, candidate := range graph.Nodes {
@@ -438,15 +438,15 @@ func workflowTaskCreationError(attempt model.WorkflowOutputAttempt, kind string,
 }
 
 func deferWorkflowAttempt(attempt model.WorkflowOutputAttempt) error {
-	if attempt.Status == "uncertain" {
-		return persistWorkflowAttempt(attempt, "uncertain", time.Now().UTC().Add(5*workflowPollDelay), false, "")
+	if attempt.Status == model.WorkflowStatusUncertain {
+		return persistWorkflowAttempt(attempt, model.WorkflowStatusUncertain, time.Now().UTC().Add(5*workflowPollDelay), false, "")
 	}
-	outputStatus := "running"
+	outputStatus := model.WorkflowStatusRunning
 	if attempt.TaskID == "" {
-		attempt.Status = "submitting"
-		outputStatus = "submitting"
+		attempt.Status = model.WorkflowStatusSubmitting
+		outputStatus = model.WorkflowStatusSubmitting
 	} else {
-		attempt.Status = "running"
+		attempt.Status = model.WorkflowStatusRunning
 	}
 	attempt.Error = ""
 	return persistWorkflowAttempt(attempt, outputStatus, time.Now().UTC().Add(2*workflowPollDelay), false, "")
@@ -510,54 +510,54 @@ func applyWorkflowImageView(attempt model.WorkflowOutputAttempt, view ImageTaskV
 		if len(view.Images) != 1 || strings.TrimSpace(view.Images[0].MediaID) == "" {
 			return failWorkflowAttempt(attempt, errors.New("image task succeeded without one persisted media result"))
 		}
-		attempt.Status, attempt.MediaID, attempt.Error = "succeeded", view.Images[0].MediaID, ""
-		return persistWorkflowAttempt(attempt, "succeeded", nextPoll, true, "succeeded")
+		attempt.Status, attempt.MediaID, attempt.Error = model.WorkflowStatusSucceeded, view.Images[0].MediaID, ""
+		return persistWorkflowAttempt(attempt, model.WorkflowStatusSucceeded, nextPoll, true, model.WorkflowStatusSucceeded)
 	case string(model.ImageTaskFailed):
-		attempt.Status, attempt.Error = "failed", strings.TrimSpace(view.Error)
+		attempt.Status, attempt.Error = model.WorkflowStatusFailed, strings.TrimSpace(view.Error)
 		if attempt.Error == "" {
 			attempt.Error = "图片生成失败"
 		}
-		return persistWorkflowAttempt(attempt, "failed", nextPoll, true, "failed")
+		return persistWorkflowAttempt(attempt, model.WorkflowStatusFailed, nextPoll, true, model.WorkflowStatusFailed)
 	case string(model.ImageTaskUncertain), string(model.ImageTaskPaused):
-		attempt.Status, attempt.Error = "uncertain", strings.TrimSpace(view.Error)
-		return persistWorkflowAttempt(attempt, "uncertain", time.Now().UTC().Add(5*time.Second), false, "uncertain")
+		attempt.Status, attempt.Error = model.WorkflowStatusUncertain, strings.TrimSpace(view.Error)
+		return persistWorkflowAttempt(attempt, model.WorkflowStatusUncertain, time.Now().UTC().Add(5*time.Second), false, model.WorkflowStatusUncertain)
 	default:
-		attempt.Status, attempt.Error = "running", strings.TrimSpace(view.Error)
-		return persistWorkflowAttempt(attempt, "running", nextPoll, false, "")
+		attempt.Status, attempt.Error = model.WorkflowStatusRunning, strings.TrimSpace(view.Error)
+		return persistWorkflowAttempt(attempt, model.WorkflowStatusRunning, nextPoll, false, "")
 	}
 }
 
 func applyWorkflowVideoView(attempt model.WorkflowOutputAttempt, view VideoTaskView) error {
 	nextPoll := time.Now().UTC().Add(workflowPollDelay)
 	switch view.Status {
-	case "succeeded":
+	case model.VideoTaskSucceeded:
 		if len(view.ResultMediaIDs) != 1 || strings.TrimSpace(view.ResultMediaIDs[0]) == "" {
 			return failWorkflowAttempt(attempt, errors.New("video task succeeded without one persisted media result"))
 		}
-		attempt.Status, attempt.MediaID, attempt.Error = "succeeded", view.ResultMediaIDs[0], ""
-		return persistWorkflowAttempt(attempt, "succeeded", nextPoll, true, "succeeded")
-	case "failed":
-		attempt.Status, attempt.Error = "failed", strings.TrimSpace(view.Error)
+		attempt.Status, attempt.MediaID, attempt.Error = model.WorkflowStatusSucceeded, view.ResultMediaIDs[0], ""
+		return persistWorkflowAttempt(attempt, model.WorkflowStatusSucceeded, nextPoll, true, model.WorkflowStatusSucceeded)
+	case model.VideoTaskFailed:
+		attempt.Status, attempt.Error = model.WorkflowStatusFailed, strings.TrimSpace(view.Error)
 		if attempt.Error == "" {
 			attempt.Error = "视频生成失败"
 		}
-		return persistWorkflowAttempt(attempt, "failed", nextPoll, true, "failed")
-	case "uncertain", "paused":
-		attempt.Status, attempt.Error = "uncertain", strings.TrimSpace(view.Error)
-		return persistWorkflowAttempt(attempt, "uncertain", time.Now().UTC().Add(5*time.Second), false, "uncertain")
-	case "queued", "submitting", "running", "saving":
-		attempt.Status, attempt.Error = "running", strings.TrimSpace(view.Error)
-		return persistWorkflowAttempt(attempt, "running", nextPoll, false, "")
+		return persistWorkflowAttempt(attempt, model.WorkflowStatusFailed, nextPoll, true, model.WorkflowStatusFailed)
+	case model.VideoTaskUncertain, model.VideoTaskPaused:
+		attempt.Status, attempt.Error = model.WorkflowStatusUncertain, strings.TrimSpace(view.Error)
+		return persistWorkflowAttempt(attempt, model.WorkflowStatusUncertain, time.Now().UTC().Add(5*time.Second), false, model.WorkflowStatusUncertain)
+	case model.VideoTaskQueued, model.VideoTaskSubmitting, model.VideoTaskRunning, model.VideoTaskSaving:
+		attempt.Status, attempt.Error = model.WorkflowStatusRunning, strings.TrimSpace(view.Error)
+		return persistWorkflowAttempt(attempt, model.WorkflowStatusRunning, nextPoll, false, "")
 	default:
-		attempt.Status, attempt.Error = "uncertain", "视频任务状态需要确认"
-		return persistWorkflowAttempt(attempt, "uncertain", time.Now().UTC().Add(5*time.Second), false, "uncertain")
+		attempt.Status, attempt.Error = model.WorkflowStatusUncertain, "视频任务状态需要确认"
+		return persistWorkflowAttempt(attempt, model.WorkflowStatusUncertain, time.Now().UTC().Add(5*time.Second), false, model.WorkflowStatusUncertain)
 	}
 }
 
 func failWorkflowAttempt(attempt model.WorkflowOutputAttempt, err error) error {
 	log.Printf("workflow failure run=%s node=%s slot=%s attempt=%d task=%s category=%s", attempt.RunID, attempt.NodeID, attempt.SlotID, attempt.Attempt, attempt.TaskID, TaskErrorCategory(err))
-	attempt.Status, attempt.Error = "failed", workflowAttemptError(err)
-	return persistWorkflowAttempt(attempt, "failed", time.Now().UTC(), true, "failed")
+	attempt.Status, attempt.Error = model.WorkflowStatusFailed, workflowAttemptError(err)
+	return persistWorkflowAttempt(attempt, model.WorkflowStatusFailed, time.Now().UTC(), true, model.WorkflowStatusFailed)
 }
 
 func persistWorkflowAttempt(attempt model.WorkflowOutputAttempt, outputStatus string, nextPollAt time.Time, terminal bool, logStatus string) error {
@@ -596,7 +596,7 @@ func retryWorkflowTaskCreation(attempt model.WorkflowOutputAttempt, err error) e
 		return failWorkflowAttempt(attempt, safeMessageError{message: "创建生成任务超时，尚未提交供应商；请检查参考素材或网络后重试"})
 	}
 	log.Printf("workflow create retry run=%s node=%s slot=%s attempt=%d request=%s category=%s", attempt.RunID, attempt.NodeID, attempt.SlotID, attempt.Attempt, attempt.RequestID, TaskErrorCategory(err))
-	attempt.Status = "submitting"
+	attempt.Status = model.WorkflowStatusSubmitting
 	attempt.Error = "创建生成任务暂时失败，正在重试（最多等待 60 秒）"
-	return persistWorkflowAttempt(attempt, "submitting", time.Now().UTC().Add(workflowCreateRetryDelay), false, "")
+	return persistWorkflowAttempt(attempt, model.WorkflowStatusSubmitting, time.Now().UTC().Add(workflowCreateRetryDelay), false, "")
 }

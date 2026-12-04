@@ -70,7 +70,7 @@ func processVideoTaskStep(ctx context.Context, item model.VideoGenerationTask, c
 		if updates["attempts"] == 0 {
 			updates["error"], updates["error_kind"], updates["error_stage"] = "", "", ""
 		}
-		if updates["status"] == "uncertain" && updates["error_kind"] == nil {
+		if updates["status"] == model.VideoTaskUncertain && updates["error_kind"] == nil {
 			updates["error_kind"], updates["error_stage"] = ai.TaskIssueUnknown, "submit"
 		}
 		updates["lease_until"] = nil
@@ -81,20 +81,20 @@ func processVideoTaskStep(ctx context.Context, item model.VideoGenerationTask, c
 		return repository.UpdateClaimedVideoTask(item, updates)
 	}
 	// Submission ambiguity takes precedence over an elapsed waiting deadline.
-	if item.Status == "submitting" && item.ProviderTaskID == "" {
-		return release(map[string]any{"status": "uncertain", "error": "提交结果不确定，请核对供应商任务，系统不会自动重复生成"})
+	if item.Status == model.VideoTaskSubmitting && item.ProviderTaskID == "" {
+		return release(map[string]any{"status": model.VideoTaskUncertain, "error": "提交结果不确定，请核对供应商任务，系统不会自动重复生成"})
 	}
 	if !current.Before(item.Deadline) {
-		if item.Status == "queued" {
+		if item.Status == model.VideoTaskQueued {
 			return failVideoTask(item, "排队超时，尚未提交供应商")
 		}
-		return release(map[string]any{"status": "paused", "error": "等待超时，可继续检查原任务", "error_kind": ai.TaskIssueTransient, "error_stage": "query"})
+		return release(map[string]any{"status": model.VideoTaskPaused, "error": "等待超时，可继续检查原任务", "error_kind": ai.TaskIssueTransient, "error_stage": "query"})
 	}
 	configurationFailure := func(message string) error {
-		if item.Status == "queued" {
+		if item.Status == model.VideoTaskQueued {
 			return failVideoTask(item, message)
 		}
-		return release(map[string]any{"status": "paused", "error": "供应商配置不可用，请修正后恢复查询", "error_kind": ai.TaskIssueConfiguration, "error_stage": "query"})
+		return release(map[string]any{"status": model.VideoTaskPaused, "error": "供应商配置不可用，请修正后恢复查询", "error_kind": ai.TaskIssueConfiguration, "error_stage": "query"})
 	}
 	providerType, ok := ai.Type(item.ProviderType)
 	if !ok {
@@ -108,7 +108,7 @@ func processVideoTaskStep(ctx context.Context, item model.VideoGenerationTask, c
 	if !ok {
 		return configurationFailure("供应商不支持视频")
 	}
-	if item.Status == "queued" {
+	if item.Status == model.VideoTaskQueued {
 		var request CreateVideoTaskRequest
 		if json.Unmarshal([]byte(item.RequestJSON), &request) != nil {
 			return failVideoTask(item, "视频任务参数损坏")
@@ -123,7 +123,7 @@ func processVideoTaskStep(ctx context.Context, item model.VideoGenerationTask, c
 		if attempt > len(videoSubmitRetryDelays)+1 {
 			return failVideoTask(item, "生成失败，未能连接视频供应商")
 		}
-		if err := repository.UpdateClaimedVideoTask(item, map[string]any{"status": "submitting", "attempts": attempt}); err != nil {
+		if err := repository.UpdateClaimedVideoTask(item, map[string]any{"status": model.VideoTaskSubmitting, "attempts": attempt}); err != nil {
 			return err
 		}
 		started := time.Now()
@@ -150,7 +150,7 @@ func processVideoTaskStep(ctx context.Context, item model.VideoGenerationTask, c
 				if attempt <= len(videoSubmitRetryDelays) {
 					retryAt := finished.UTC().Add(videoSubmitRetryDelays[attempt-1])
 					if retryAt.Before(item.Deadline) {
-						return release(map[string]any{"status": "queued", "next_poll_at": retryAt})
+						return release(map[string]any{"status": model.VideoTaskQueued, "next_poll_at": retryAt})
 					}
 				}
 				return failVideoTask(item, "生成失败，"+AuditErrorSummary(err, "未能连接视频供应商"))
@@ -158,23 +158,23 @@ func processVideoTaskStep(ctx context.Context, item model.VideoGenerationTask, c
 			if submission != nil && !submission.Uncertain {
 				return failVideoTask(item, AuditErrorSummary(err, "视频提交失败"))
 			}
-			return release(map[string]any{"status": "uncertain", "error": "提交结果不确定，请核对供应商任务，系统不会自动重复生成"})
+			return release(map[string]any{"status": model.VideoTaskUncertain, "error": "提交结果不确定，请核对供应商任务，系统不会自动重复生成"})
 		}
 		if upstreamID == "" {
-			return release(map[string]any{"status": "uncertain", "error": "供应商未返回任务 ID，请核对任务"})
+			return release(map[string]any{"status": model.VideoTaskUncertain, "error": "供应商未返回任务 ID，请核对任务"})
 		}
-		return release(map[string]any{"status": "running", "provider_task_id": upstreamID, "attempts": 0})
+		return release(map[string]any{"status": model.VideoTaskRunning, "provider_task_id": upstreamID, "attempts": 0})
 	}
-	if item.Status == "running" {
+	if item.Status == model.VideoTaskRunning {
 		task, err := provider.GetVideo(ctx, item.ProviderTaskID)
 		if err != nil {
 			log.Printf("video task query failed id=%s provider_task=%s category=%s", item.ID, item.ProviderTaskID, TaskErrorCategory(err))
 			kind, message := generationQueryIssue(err)
 			switch kind {
 			case ai.TaskIssueConfiguration:
-				return release(map[string]any{"status": "paused", "error": message, "error_kind": kind, "error_stage": "query"})
+				return release(map[string]any{"status": model.VideoTaskPaused, "error": message, "error_kind": kind, "error_stage": "query"})
 			case ai.TaskIssueMissing, ai.TaskIssueUnknown:
-				return release(map[string]any{"status": "uncertain", "error": message, "error_kind": kind, "error_stage": "query"})
+				return release(map[string]any{"status": model.VideoTaskUncertain, "error": message, "error_kind": kind, "error_stage": "query"})
 			default:
 				return retryVideoTask(item, current, message)
 			}
@@ -187,7 +187,7 @@ func processVideoTaskStep(ctx context.Context, item model.VideoGenerationTask, c
 				return retryVideoTask(item, current, "供应商返回的视频结果无效")
 			}
 			urls, _ := json.Marshal(task.ResultURLs)
-			return release(map[string]any{"status": "saving", "result_urls_json": string(urls), "upstream_cost": task.Cost, "upstream_currency": task.Currency, "attempts": 0})
+			return release(map[string]any{"status": model.VideoTaskSaving, "result_urls_json": string(urls), "upstream_cost": task.Cost, "upstream_currency": task.Currency, "attempts": 0})
 		case "processing", "running", "queued", "pending", "submitted":
 			progress := task.Progress
 			if progress < 0 {
@@ -198,10 +198,10 @@ func processVideoTaskStep(ctx context.Context, item model.VideoGenerationTask, c
 			}
 			return release(map[string]any{"progress": progress, "attempts": 0})
 		default:
-			return release(map[string]any{"status": "uncertain", "error": "供应商返回未知任务状态，请确认原任务", "error_kind": ai.TaskIssueUnknown, "error_stage": "query"})
+			return release(map[string]any{"status": model.VideoTaskUncertain, "error": "供应商返回未知任务状态，请确认原任务", "error_kind": ai.TaskIssueUnknown, "error_stage": "query"})
 		}
 	}
-	if item.Status == "saving" {
+	if item.Status == model.VideoTaskSaving {
 		media, err := saveVideoTaskResults(ctx, item)
 		if err != nil {
 			log.Printf("video task result save failed id=%s provider_task=%s category=%s", item.ID, item.ProviderTaskID, TaskErrorCategory(err))
@@ -218,12 +218,12 @@ func processVideoTaskStep(ctx context.Context, item model.VideoGenerationTask, c
 func retryVideoTask(item model.VideoGenerationTask, current time.Time, message string) error {
 	status := item.Status
 	stage := "query"
-	if item.Status == "saving" {
+	if item.Status == model.VideoTaskSaving {
 		stage = "save"
 	}
 	attempts := item.Attempts + 1
 	if attempts >= 5 {
-		status = "paused"
+		status = model.VideoTaskPaused
 		message += "，请继续检查"
 	}
 	return repository.UpdateClaimedVideoTask(item, map[string]any{"status": status, "attempts": attempts, "error": message, "error_kind": ai.TaskIssueTransient, "error_stage": stage, "lease_until": nil, "claim_id": "", "next_poll_at": current.Add(videoPollInterval * time.Duration(attempts))})

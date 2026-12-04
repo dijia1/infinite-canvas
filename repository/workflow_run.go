@@ -110,7 +110,7 @@ func AdmitWorkflowRun(run model.WorkflowRun, steps []model.WorkflowStepExecution
 }
 
 func workflowActiveStatuses() []string {
-	return []string{"pending", "running", "stopping", "attention_required"}
+	return []string{model.WorkflowStatusPending, model.WorkflowStatusRunning, model.WorkflowStatusStopping, model.WorkflowStatusAttentionRequired}
 }
 
 func normalizeWorkflowRunScopeType(value model.WorkflowRunScopeType) model.WorkflowRunScopeType {
@@ -235,7 +235,7 @@ func UpdateWorkflowEvaluation(runID string, expectedStateVersion int64, outputUp
 		for _, output := range outputUpdates {
 			updates := map[string]any{"status": output.Status, "error": output.Error, "updated_at": current}
 			if err := tx.Model(&model.WorkflowOutputExecution{}).
-				Where("run_id = ? AND node_id = ? AND slot_id = ? AND status IN ?", output.RunID, output.NodeID, output.SlotID, []string{"waiting", "ready", "blocked"}).
+				Where("run_id = ? AND node_id = ? AND slot_id = ? AND status IN ?", output.RunID, output.NodeID, output.SlotID, []string{model.WorkflowStatusWaiting, model.WorkflowStatusReady, model.WorkflowStatusBlocked}).
 				Updates(updates).Error; err != nil {
 				return err
 			}
@@ -266,7 +266,7 @@ func ClaimWorkflowAttempt(globalLimit, runLimit int, allowNew bool, current time
 		}
 		var due model.WorkflowOutputAttempt
 		dueResult := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
-			Where("status IN ? AND next_poll_at <= ? AND (lease_until IS NULL OR lease_until < ?)", []string{"claimed", "submitting", "running", "uncertain"}, current, current).
+			Where("status IN ? AND next_poll_at <= ? AND (lease_until IS NULL OR lease_until < ?)", []string{model.WorkflowStatusClaimed, model.WorkflowStatusSubmitting, model.WorkflowStatusRunning, model.WorkflowStatusUncertain}, current, current).
 			Order("next_poll_at, created_at, id").Limit(1).Find(&due)
 		if dueResult.Error != nil {
 			return dueResult.Error
@@ -294,12 +294,16 @@ func ClaimWorkflowAttempt(globalLimit, runLimit int, allowNew bool, current time
 			SELECT run.id
 			FROM workflow_runs run
 			WHERE run.stop_requested = false
-			  AND run.status IN ('pending','running','attention_required')
-			  AND EXISTS (SELECT 1 FROM workflow_output_executions output WHERE output.run_id = run.id AND output.status = 'ready')
+			  AND run.status IN ?
+			  AND EXISTS (SELECT 1 FROM workflow_output_executions output WHERE output.run_id = run.id AND output.status = ?)
 			  AND (SELECT COUNT(*) FROM workflow_output_attempts attempt
-			       WHERE attempt.run_id = run.id AND attempt.status IN ('claimed','submitting','running','uncertain')) < ?
+			       WHERE attempt.run_id = run.id AND attempt.status IN ?) < ?
 			ORDER BY run.created_at, run.id
-			LIMIT 1`, runLimit).Scan(&runID)
+			LIMIT 1`,
+			[]string{model.WorkflowStatusPending, model.WorkflowStatusRunning, model.WorkflowStatusAttentionRequired},
+			model.WorkflowStatusReady,
+			[]string{model.WorkflowStatusClaimed, model.WorkflowStatusSubmitting, model.WorkflowStatusRunning, model.WorkflowStatusUncertain},
+			runLimit).Scan(&runID)
 		if result.Error != nil || runID == "" {
 			return result.Error
 		}
@@ -308,18 +312,18 @@ func ClaimWorkflowAttempt(globalLimit, runLimit int, allowNew bool, current time
 		if result.Error != nil {
 			return result.Error
 		}
-		if run.StopRequested || (run.Status != "pending" && run.Status != "running" && run.Status != "attention_required") {
+		if run.StopRequested || (run.Status != model.WorkflowStatusPending && run.Status != model.WorkflowStatusRunning && run.Status != model.WorkflowStatusAttentionRequired) {
 			return nil
 		}
 		var active int64
-		if err := tx.Model(&model.WorkflowOutputAttempt{}).Where("status IN ?", []string{"claimed", "submitting", "running"}).Count(&active).Error; err != nil {
+		if err := tx.Model(&model.WorkflowOutputAttempt{}).Where("status IN ?", []string{model.WorkflowStatusClaimed, model.WorkflowStatusSubmitting, model.WorkflowStatusRunning}).Count(&active).Error; err != nil {
 			return err
 		}
 		if int(active) >= globalLimit {
 			return nil
 		}
 		var activeForRun int64
-		if err := tx.Model(&model.WorkflowOutputAttempt{}).Where("run_id = ? AND status IN ?", run.ID, []string{"claimed", "submitting", "running", "uncertain"}).Count(&activeForRun).Error; err != nil {
+		if err := tx.Model(&model.WorkflowOutputAttempt{}).Where("run_id = ? AND status IN ?", run.ID, []string{model.WorkflowStatusClaimed, model.WorkflowStatusSubmitting, model.WorkflowStatusRunning, model.WorkflowStatusUncertain}).Count(&activeForRun).Error; err != nil {
 			return err
 		}
 		if int(activeForRun) >= runLimit {
@@ -327,7 +331,7 @@ func ClaimWorkflowAttempt(globalLimit, runLimit int, allowNew bool, current time
 		}
 		var output model.WorkflowOutputExecution
 		result = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("run_id = ? AND status = 'ready'", run.ID).
+			Where("run_id = ? AND status = ?", run.ID, model.WorkflowStatusReady).
 			Order("node_id, slot_id").Limit(1).Find(&output)
 		if result.Error != nil || result.RowsAffected == 0 {
 			return result.Error
@@ -339,15 +343,15 @@ func ClaimWorkflowAttempt(globalLimit, runLimit int, allowNew bool, current time
 			ID: workflowAttemptID(), RunID: output.RunID, NodeID: output.NodeID, SlotID: output.SlotID,
 			Attempt: output.Attempt, RequestID: workflowAttemptRequestID(output.RunID, output.NodeID, output.SlotID, output.Attempt),
 			RetryRequestID: output.RetryRequestID,
-			Status:         "claimed", ClaimID: claimID, LeaseUntil: &leaseUntil, NextPollAt: current,
+			Status:         model.WorkflowStatusClaimed, ClaimID: claimID, LeaseUntil: &leaseUntil, NextPollAt: current,
 			QueuedAt: &queuedAt, CreatedAt: current, UpdatedAt: current,
 		}
 		attempt.OwnerUID = run.OwnerUID
 		if err := tx.Create(&attempt).Error; err != nil {
 			return err
 		}
-		result = tx.Model(&model.WorkflowOutputExecution{}).Where("run_id = ? AND node_id = ? AND slot_id = ? AND status = 'ready'", output.RunID, output.NodeID, output.SlotID).
-			Updates(map[string]any{"status": "submitting", "updated_at": current})
+		result = tx.Model(&model.WorkflowOutputExecution{}).Where("run_id = ? AND node_id = ? AND slot_id = ? AND status = ?", output.RunID, output.NodeID, output.SlotID, model.WorkflowStatusReady).
+			Updates(map[string]any{"status": model.WorkflowStatusSubmitting, "updated_at": current})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -390,11 +394,11 @@ func UpdateClaimedWorkflowAttempt(item model.WorkflowOutputAttempt, outputStatus
 			return ErrWorkflowLeaseLost
 		}
 		outputUpdates := map[string]any{"status": outputStatus, "error": item.Error, "updated_at": current}
-		if terminal && item.Status == "succeeded" {
+		if terminal && item.Status == model.WorkflowStatusSucceeded {
 			outputUpdates["media_id"] = item.MediaID
 		}
 		outputResult := tx.Model(&model.WorkflowOutputExecution{}).
-			Where("run_id = ? AND node_id = ? AND slot_id = ? AND attempt = ? AND status IN ?", item.RunID, item.NodeID, item.SlotID, item.Attempt, []string{"submitting", "running", "uncertain"}).
+			Where("run_id = ? AND node_id = ? AND slot_id = ? AND attempt = ? AND status IN ?", item.RunID, item.NodeID, item.SlotID, item.Attempt, []string{model.WorkflowStatusSubmitting, model.WorkflowStatusRunning, model.WorkflowStatusUncertain}).
 			Updates(outputUpdates)
 		if outputResult.Error != nil {
 			return outputResult.Error
@@ -421,8 +425,8 @@ func AuthorizeWorkflowAttemptSubmission(item model.WorkflowOutputAttempt, allowS
 			return err
 		}
 		if run.StopRequested {
-			updates := map[string]any{"status": "stopped", "error": "运行已停止", "claim_id": "", "lease_until": nil, "finished_at": current, "updated_at": current}
-			result := tx.Model(&model.WorkflowOutputAttempt{}).Where("id = ? AND claim_id = ? AND lease_until > ? AND status = 'claimed'", item.ID, item.ClaimID, current).Updates(updates)
+			updates := map[string]any{"status": model.WorkflowStatusStopped, "error": "运行已停止", "claim_id": "", "lease_until": nil, "finished_at": current, "updated_at": current}
+			result := tx.Model(&model.WorkflowOutputAttempt{}).Where("id = ? AND claim_id = ? AND lease_until > ? AND status = ?", item.ID, item.ClaimID, current, model.WorkflowStatusClaimed).Updates(updates)
 			if result.Error != nil || result.RowsAffected != 1 {
 				if result.Error != nil {
 					return result.Error
@@ -430,13 +434,13 @@ func AuthorizeWorkflowAttemptSubmission(item model.WorkflowOutputAttempt, allowS
 				return ErrWorkflowLeaseLost
 			}
 			if err := tx.Model(&model.WorkflowOutputExecution{}).Where("run_id = ? AND node_id = ? AND slot_id = ? AND attempt = ?", item.RunID, item.NodeID, item.SlotID, item.Attempt).
-				Updates(map[string]any{"status": "stopped", "error": "运行已停止", "updated_at": current}).Error; err != nil {
+				Updates(map[string]any{"status": model.WorkflowStatusStopped, "error": "运行已停止", "updated_at": current}).Error; err != nil {
 				return err
 			}
 			return tx.Model(&model.WorkflowRun{}).Where("id = ?", item.RunID).Updates(map[string]any{"updated_at": current, "state_version": gorm.Expr("state_version + 1")}).Error
 		}
 		if !allowSubmission {
-			result := tx.Model(&model.WorkflowOutputAttempt{}).Where("id = ? AND claim_id = ? AND lease_until > ? AND status = 'claimed'", item.ID, item.ClaimID, current).
+			result := tx.Model(&model.WorkflowOutputAttempt{}).Where("id = ? AND claim_id = ? AND lease_until > ? AND status = ?", item.ID, item.ClaimID, current, model.WorkflowStatusClaimed).
 				Updates(map[string]any{"claim_id": "", "lease_until": nil, "next_poll_at": current.Add(5 * time.Second), "updated_at": current})
 			if result.Error != nil {
 				return result.Error
@@ -446,8 +450,8 @@ func AuthorizeWorkflowAttemptSubmission(item model.WorkflowOutputAttempt, allowS
 			}
 			return nil
 		}
-		result := tx.Model(&model.WorkflowOutputAttempt{}).Where("id = ? AND claim_id = ? AND lease_until > ? AND status = 'claimed'", item.ID, item.ClaimID, current).
-			Updates(map[string]any{"status": "submitting", "started_at": gorm.Expr("COALESCE(started_at, ?)", current), "updated_at": current})
+		result := tx.Model(&model.WorkflowOutputAttempt{}).Where("id = ? AND claim_id = ? AND lease_until > ? AND status = ?", item.ID, item.ClaimID, current, model.WorkflowStatusClaimed).
+			Updates(map[string]any{"status": model.WorkflowStatusSubmitting, "started_at": gorm.Expr("COALESCE(started_at, ?)", current), "updated_at": current})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -466,7 +470,7 @@ func RequestWorkflowRunStop(ownerUID, id string, current time.Time) (bool, error
 		return false, err
 	}
 	result := database.Model(&model.WorkflowRun{}).Where("owner_uid = ? AND id = ? AND status IN ?", ownerUID, id, workflowActiveStatuses()).
-		Updates(map[string]any{"stop_requested": true, "status": "stopping", "updated_at": current, "state_version": gorm.Expr("state_version + 1")})
+		Updates(map[string]any{"stop_requested": true, "status": model.WorkflowStatusStopping, "updated_at": current, "state_version": gorm.Expr("state_version + 1")})
 	return result.RowsAffected > 0, result.Error
 }
 
@@ -512,10 +516,10 @@ func RetryWorkflowOutput(ownerUID, runID, nodeID, slotID, retryRequestID string,
 		if priorRetry > 0 {
 			return nil
 		}
-		if run.StopRequested || run.Status == "stopped" {
+		if run.StopRequested || run.Status == model.WorkflowStatusStopped {
 			return ErrWorkflowRunActive
 		}
-		if output.Status != "failed" && (output.Status != "uncertain" || confirmation == nil) {
+		if output.Status != model.WorkflowStatusFailed && (output.Status != model.WorkflowStatusUncertain || confirmation == nil) {
 			return ErrWorkflowRunActive
 		}
 		var steps []model.WorkflowStepExecution
@@ -527,12 +531,12 @@ func RetryWorkflowOutput(ownerUID, runID, nodeID, slotID, retryRequestID string,
 		} else if conflict != nil {
 			return conflict
 		}
-		if output.Status == "uncertain" {
+		if output.Status == model.WorkflowStatusUncertain {
 			var attempt model.WorkflowOutputAttempt
 			if err := tx.Where("run_id = ? AND node_id = ? AND slot_id = ? AND attempt = ? AND owner_uid = ?", runID, nodeID, slotID, output.Attempt, ownerUID).First(&attempt).Error; err != nil {
 				return err
 			}
-			if attempt.Status != "uncertain" {
+			if attempt.Status != model.WorkflowStatusUncertain {
 				return ErrGenerationTaskResolutionConflict
 			}
 			table := "image_generation_tasks"
@@ -558,8 +562,8 @@ func RetryWorkflowOutput(ownerUID, runID, nodeID, slotID, retryRequestID string,
 			} else if err := tx.Create(confirmation).Error; err != nil {
 				return err
 			}
-			result := tx.Model(&attempt).Where("status = 'uncertain' AND (lease_until IS NULL OR lease_until <= ?)", current).
-				Updates(map[string]any{"status": "failed", "error": "用户已确认结束原尝试并重新生成", "task_id": taskID, "claim_id": "", "lease_until": nil, "finished_at": current, "updated_at": current})
+			result := tx.Model(&attempt).Where("status = ? AND (lease_until IS NULL OR lease_until <= ?)", model.WorkflowStatusUncertain, current).
+				Updates(map[string]any{"status": model.WorkflowStatusFailed, "error": "用户已确认结束原尝试并重新生成", "task_id": taskID, "claim_id": "", "lease_until": nil, "finished_at": current, "updated_at": current})
 			if result.Error != nil {
 				return result.Error
 			}
@@ -568,11 +572,11 @@ func RetryWorkflowOutput(ownerUID, runID, nodeID, slotID, retryRequestID string,
 			}
 		}
 		output.Attempt++
-		output.Status, output.Error, output.MediaID, output.RetryRequestID, output.UpdatedAt = "waiting", "", "", retryRequestID, current
+		output.Status, output.Error, output.MediaID, output.RetryRequestID, output.UpdatedAt = model.WorkflowStatusWaiting, "", "", retryRequestID, current
 		if err := tx.Save(&output).Error; err != nil {
 			return err
 		}
-		return tx.Model(&model.WorkflowRun{}).Where("id = ?", runID).Updates(map[string]any{"status": "running", "finished_at": nil, "updated_at": current, "state_version": gorm.Expr("state_version + 1")}).Error
+		return tx.Model(&model.WorkflowRun{}).Where("id = ?", runID).Updates(map[string]any{"status": model.WorkflowStatusRunning, "finished_at": nil, "updated_at": current, "state_version": gorm.Expr("state_version + 1")}).Error
 	})
 	return WorkflowOutputRetryResult{Output: output, ClosedImageTaskID: closedImageTaskID}, err
 }
@@ -634,7 +638,7 @@ func DeleteWorkflowRun(ownerUID, id string) error {
 			}
 			return err
 		}
-		if run.Status == "pending" || run.Status == "running" || run.Status == "stopping" || run.Status == "attention_required" {
+		if run.Status == model.WorkflowStatusPending || run.Status == model.WorkflowStatusRunning || run.Status == model.WorkflowStatusStopping || run.Status == model.WorkflowStatusAttentionRequired {
 			return ErrWorkflowRunActive
 		}
 		if err := ReplaceWorkflowMediaRefs(tx, ownerUID, "run", id, nil); err != nil {

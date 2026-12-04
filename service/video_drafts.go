@@ -47,7 +47,7 @@ func mediaVideoGenerationSource(media model.Media) (*VideoGenerationSource, erro
 	if err != nil {
 		return nil, err
 	}
-	if !found || !supportsVideoDraft(task.ProviderType) || task.Status != "succeeded" {
+	if !found || !supportsVideoDraft(task.ProviderType) || task.Status != model.VideoTaskSucceeded {
 		return nil, nil
 	}
 	var request CreateVideoTaskRequest
@@ -66,7 +66,7 @@ func resolveDraftVideoRequest(user PortalUser, request CreateVideoTaskRequest) (
 	if err != nil {
 		return request, source, err
 	}
-	if !found || source.Status != "succeeded" || !supportsVideoDraft(source.ProviderType) {
+	if !found || source.Status != model.VideoTaskSucceeded || !supportsVideoDraft(source.ProviderType) {
 		return request, source, safeMessageError{message: "请选择本人已完成的 Seedance 2.5 样片"}
 	}
 	var original CreateVideoTaskRequest

@@ -53,9 +53,9 @@ func resolveWorkflowInputs(graph model.WorkflowGraph, nodeID string, outputs []m
 				return result, fmt.Errorf("workflow output slot not found")
 			}
 			switch output.Status {
-			case "succeeded":
+			case model.WorkflowStatusSucceeded:
 				mediaID = output.MediaID
-			case "failed", "blocked", "stopped":
+			case model.WorkflowStatusFailed, model.WorkflowStatusBlocked, model.WorkflowStatusStopped:
 				result.State = "blocked"
 				continue
 			default:

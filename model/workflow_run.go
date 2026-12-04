@@ -9,6 +9,24 @@ const (
 	WorkflowRunScopeFrame    WorkflowRunScopeType = "frame"
 )
 
+const (
+	WorkflowStatusPending            = "pending"
+	WorkflowStatusWaiting            = "waiting"
+	WorkflowStatusReady              = "ready"
+	WorkflowStatusClaimed            = "claimed"
+	WorkflowStatusSubmitting         = "submitting"
+	WorkflowStatusRunning            = "running"
+	WorkflowStatusUncertain          = "uncertain"
+	WorkflowStatusAttentionRequired  = "attention_required"
+	WorkflowStatusSucceeded          = "succeeded"
+	WorkflowStatusCompleted          = "completed"
+	WorkflowStatusPartiallyCompleted = "partially_completed"
+	WorkflowStatusFailed             = "failed"
+	WorkflowStatusBlocked            = "blocked"
+	WorkflowStatusStopping           = "stopping"
+	WorkflowStatusStopped            = "stopped"
+)
+
 type WorkflowRunScope struct {
 	Type    WorkflowRunScopeType `json:"type"`
 	FrameID string               `json:"frameId,omitempty"`

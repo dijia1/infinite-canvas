@@ -29,18 +29,18 @@ func retireWorkflowRun(tx *gorm.DB, candidate model.WorkflowRun, restart *Workfl
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND owner_uid = ? AND workflow_id = ?", restart.RunID, candidate.OwnerUID, candidate.WorkflowID).First(&previous).Error; err != nil {
 		return ErrWorkflowRunNotFound
 	}
-	if previous.Status != "attention_required" || normalizeWorkflowRunScopeType(previous.ScopeType) != normalizeWorkflowRunScopeType(candidate.ScopeType) || previous.FrameID != candidate.FrameID {
+	if previous.Status != model.WorkflowStatusAttentionRequired || normalizeWorkflowRunScopeType(previous.ScopeType) != normalizeWorkflowRunScopeType(candidate.ScopeType) || previous.FrameID != candidate.FrameID {
 		return ErrWorkflowRunRestartUnavailable
 	}
 	var active int64
-	if err := tx.Model(&model.WorkflowOutputAttempt{}).Where("run_id = ? AND status IN ?", previous.ID, []string{"claimed", "submitting", "running"}).Count(&active).Error; err != nil {
+	if err := tx.Model(&model.WorkflowOutputAttempt{}).Where("run_id = ? AND status IN ?", previous.ID, []string{model.WorkflowStatusClaimed, model.WorkflowStatusSubmitting, model.WorkflowStatusRunning}).Count(&active).Error; err != nil {
 		return err
 	}
 	if active != 0 {
 		return ErrWorkflowRunRestartUnavailable
 	}
 	var attempts []model.WorkflowOutputAttempt
-	if err := tx.Where("run_id = ? AND status = ?", previous.ID, "uncertain").Order("id").Find(&attempts).Error; err != nil {
+	if err := tx.Where("run_id = ? AND status = ?", previous.ID, model.WorkflowStatusUncertain).Order("id").Find(&attempts).Error; err != nil {
 		return err
 	}
 	current := candidate.CreatedAt
@@ -71,20 +71,20 @@ func retireWorkflowRun(tx *gorm.DB, candidate model.WorkflowRun, restart *Workfl
 				restart.ClosedImageTaskIDs = append(restart.ClosedImageTaskIDs, taskID)
 			}
 		}
-		if err := tx.Model(&model.WorkflowOutputAttempt{}).Where("id = ?", attempt.ID).Updates(map[string]any{"status": "failed", "error": message, "finished_at": current, "updated_at": current, "claim_id": "", "lease_until": nil}).Error; err != nil {
+		if err := tx.Model(&model.WorkflowOutputAttempt{}).Where("id = ?", attempt.ID).Updates(map[string]any{"status": model.WorkflowStatusFailed, "error": message, "finished_at": current, "updated_at": current, "claim_id": "", "lease_until": nil}).Error; err != nil {
 			return err
 		}
 	}
-	if err := tx.Model(&model.WorkflowOutputExecution{}).Where("run_id = ? AND status = ?", previous.ID, "uncertain").Updates(map[string]any{"status": "failed", "error": message, "updated_at": current}).Error; err != nil {
+	if err := tx.Model(&model.WorkflowOutputExecution{}).Where("run_id = ? AND status = ?", previous.ID, model.WorkflowStatusUncertain).Updates(map[string]any{"status": model.WorkflowStatusFailed, "error": message, "updated_at": current}).Error; err != nil {
 		return err
 	}
-	if err := tx.Model(&model.WorkflowOutputExecution{}).Where("run_id = ? AND status IN ?", previous.ID, []string{"waiting", "ready"}).Updates(map[string]any{"status": "stopped", "updated_at": current}).Error; err != nil {
+	if err := tx.Model(&model.WorkflowOutputExecution{}).Where("run_id = ? AND status IN ?", previous.ID, []string{model.WorkflowStatusWaiting, model.WorkflowStatusReady}).Updates(map[string]any{"status": model.WorkflowStatusStopped, "updated_at": current}).Error; err != nil {
 		return err
 	}
-	if err := tx.Model(&model.WorkflowStepExecution{}).Where("run_id = ? AND status NOT IN ?", previous.ID, []string{"succeeded", "failed", "blocked", "stopped"}).Update("status", "stopped").Error; err != nil {
+	if err := tx.Model(&model.WorkflowStepExecution{}).Where("run_id = ? AND status NOT IN ?", previous.ID, []string{model.WorkflowStatusSucceeded, model.WorkflowStatusFailed, model.WorkflowStatusBlocked, model.WorkflowStatusStopped}).Update("status", model.WorkflowStatusStopped).Error; err != nil {
 		return err
 	}
-	if err := tx.Model(&previous).Updates(map[string]any{"status": "stopped", "stop_requested": true, "finished_at": current, "updated_at": current, "state_version": gorm.Expr("state_version + 1")}).Error; err != nil {
+	if err := tx.Model(&previous).Updates(map[string]any{"status": model.WorkflowStatusStopped, "stop_requested": true, "finished_at": current, "updated_at": current, "state_version": gorm.Expr("state_version + 1")}).Error; err != nil {
 		return err
 	}
 	return tx.Create(&restart.Audit).Error

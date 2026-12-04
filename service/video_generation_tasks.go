@@ -176,7 +176,7 @@ func CreateVideoGenerationTask(ctx context.Context, request CreateVideoTaskReque
 	body, _ := json.Marshal(request)
 	inputs := append(append([]string{}, request.ImageMediaIDs...), request.VideoMediaIDs...)
 	inputJSON, _ := json.Marshal(inputs)
-	item := model.VideoGenerationTask{ID: newID("video-task"), OwnerUID: user.UID, ClientRequestID: request.ClientRequestID, RequestHash: requestHash, Status: "queued", ProviderID: provider.ID, ProviderName: provider.Name, ProviderType: provider.Type, ProviderConfig: string(provider.Config), RequestJSON: string(body), InputMediaIDsJSON: string(inputJSON), ResultMediaIDsJSON: "[]", ResultURLsJSON: "[]", Amount: amount, OperationLogID: newID("operation"), CreatedAt: current, UpdatedAt: current, NextPollAt: current, Deadline: current.Add(timeout)}
+	item := model.VideoGenerationTask{ID: newID("video-task"), OwnerUID: user.UID, ClientRequestID: request.ClientRequestID, RequestHash: requestHash, Status: model.VideoTaskQueued, ProviderID: provider.ID, ProviderName: provider.Name, ProviderType: provider.Type, ProviderConfig: string(provider.Config), RequestJSON: string(body), InputMediaIDsJSON: string(inputJSON), ResultMediaIDsJSON: "[]", ResultURLsJSON: "[]", Amount: amount, OperationLogID: newID("operation"), CreatedAt: current, UpdatedAt: current, NextPollAt: current, Deadline: current.Add(timeout)}
 	operation := model.OperationLog{ID: item.OperationLogID, ActorUID: user.UID, ActorName: PortalDisplayName(user), ActorRoles: user.Roles, Action: "video_generate", Status: model.OperationStatusSubmitted, TargetType: "video_generation", TargetID: item.ID, Prompt: request.Prompt, RequestSummary: string(body), CreatedAt: current}
 	replacement, err := taskReplacement(user, "video", request.ReplaceTaskID, request.ClientRequestID, request.ConfirmUncertain)
 	if err != nil {
@@ -273,7 +273,7 @@ func videoGenerationTaskView(ctx context.Context, user PortalUser, item model.Vi
 	if err := json.Unmarshal([]byte(item.ResultMediaIDsJSON), &view.ResultMediaIDs); err != nil {
 		return view, err
 	}
-	if item.Status == "succeeded" {
+	if item.Status == model.VideoTaskSucceeded {
 		for _, id := range view.ResultMediaIDs {
 			access, err := MediaAccessURL(ctx, user, id)
 			if err != nil {

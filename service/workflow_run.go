@@ -131,7 +131,7 @@ func CreateWorkflowRun(ctx context.Context, user PortalUser, workflowID string, 
 	current := time.Now().UTC()
 	run := model.WorkflowRun{
 		ID: newID("workflow-run"), OwnerUID: user.UID, RequestID: requestID, WorkflowID: workflow.ID,
-		Revision: workflow.Revision, Title: workflow.Name, ScopeType: scope.Type, FrameID: scope.FrameID, Snapshot: string(snapshot), Status: "pending", StateVersion: 1,
+		Revision: workflow.Revision, Title: workflow.Name, ScopeType: scope.Type, FrameID: scope.FrameID, Snapshot: string(snapshot), Status: model.WorkflowStatusPending, StateVersion: 1,
 		CreatedAt: current, UpdatedAt: current,
 	}
 	if scope.Type == model.WorkflowRunScopeFrame {
@@ -148,9 +148,9 @@ func CreateWorkflowRun(ctx context.Context, user PortalUser, workflowID string, 
 		if node.Type != model.WorkflowNodeImageGeneration && node.Type != model.WorkflowNodeVideoGeneration {
 			continue
 		}
-		steps = append(steps, model.WorkflowStepExecution{RunID: run.ID, NodeID: node.ID, Status: "waiting"})
+		steps = append(steps, model.WorkflowStepExecution{RunID: run.ID, NodeID: node.ID, Status: model.WorkflowStatusWaiting})
 		for _, slot := range node.Outputs {
-			outputs = append(outputs, model.WorkflowOutputExecution{RunID: run.ID, NodeID: node.ID, SlotID: slot.ID, Status: "waiting", Attempt: 1, UpdatedAt: current})
+			outputs = append(outputs, model.WorkflowOutputExecution{RunID: run.ID, NodeID: node.ID, SlotID: slot.ID, Status: model.WorkflowStatusWaiting, Attempt: 1, UpdatedAt: current})
 		}
 	}
 	var restart *repository.WorkflowRunRestart
@@ -373,7 +373,7 @@ func GetWorkflowRun(_ context.Context, user PortalUser, id string) (WorkflowRunD
 		if !found {
 			continue
 		}
-		if attempt.Status == "uncertain" && state.Status == "paused" && state.ProviderTaskID != "" {
+		if attempt.Status == model.WorkflowStatusUncertain && state.Status == "paused" && state.ProviderTaskID != "" {
 			attempt.ResumeTaskID = attempt.TaskID
 		}
 		for outputIndex := range record.Outputs {
@@ -387,7 +387,7 @@ func GetWorkflowRun(_ context.Context, user PortalUser, id string) (WorkflowRunD
 				next = nil
 			}
 			output.Issue = generationTaskIssue(state.ErrorKind, state.ErrorStage, state.Failures, next)
-			if output.Status == "running" || output.Status == "uncertain" {
+			if output.Status == model.WorkflowStatusRunning || output.Status == model.WorkflowStatusUncertain {
 				output.Error = state.Error
 			}
 		}
@@ -532,7 +532,7 @@ func validateWorkflowRunInputs(ctx context.Context, user PortalUser, graph model
 	validationOutputs := []model.WorkflowOutputExecution{}
 	for _, node := range graph.Nodes {
 		for _, slot := range node.Outputs {
-			validationOutputs = append(validationOutputs, model.WorkflowOutputExecution{NodeID: node.ID, SlotID: slot.ID, Status: "succeeded", MediaID: "workflow-validation-media"})
+			validationOutputs = append(validationOutputs, model.WorkflowOutputExecution{NodeID: node.ID, SlotID: slot.ID, Status: model.WorkflowStatusSucceeded, MediaID: "workflow-validation-media"})
 		}
 	}
 	settings, err := AdminSettings()

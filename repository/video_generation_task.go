@@ -102,7 +102,7 @@ func ClaimNextVideoGenerationTask(current time.Time) (model.VideoGenerationTask,
 	}
 	var item model.VideoGenerationTask
 	err = db.Transaction(func(tx *gorm.DB) error {
-		result := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).Where("status IN ? AND next_poll_at <= ? AND (lease_until IS NULL OR lease_until <= ?)", []string{"queued", "submitting", "running", "saving"}, current, current).Order("next_poll_at,id").Limit(1).Find(&item)
+		result := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).Where("status IN ? AND next_poll_at <= ? AND (lease_until IS NULL OR lease_until <= ?)", []string{model.VideoTaskQueued, model.VideoTaskSubmitting, model.VideoTaskRunning, model.VideoTaskSaving}, current, current).Order("next_poll_at,id").Limit(1).Find(&item)
 		if result.Error != nil || result.RowsAffected == 0 {
 			return result.Error
 		}
@@ -138,11 +138,11 @@ func ResumeVideoGenerationTask(id, owner string, current time.Time, timeout time
 		if err := reserveWorkflowTaskCapacity(tx, "video", id, owner, globalLimit, current); err != nil {
 			return err
 		}
-		updates := map[string]any{"status": gorm.Expr("CASE WHEN result_urls_json <> '[]' THEN 'saving' ELSE 'running' END"), "error": "", "attempts": 0, "deadline": current.Add(timeout), "next_poll_at": current, "lease_until": nil, "claim_id": "", "error_kind": "", "error_stage": ""}
+		updates := map[string]any{"status": gorm.Expr("CASE WHEN result_urls_json <> '[]' THEN ? ELSE ? END", model.VideoTaskSaving, model.VideoTaskRunning), "error": "", "attempts": 0, "deadline": current.Add(timeout), "next_poll_at": current, "lease_until": nil, "claim_id": "", "error_kind": "", "error_stage": ""}
 		if providerConfig != "" {
 			updates["provider_config"] = providerConfig
 		}
-		result := tx.Model(&model.VideoGenerationTask{}).Where("id = ? AND owner_uid = ? AND status = ? AND provider_task_id <> ''", id, owner, "paused").Updates(updates)
+		result := tx.Model(&model.VideoGenerationTask{}).Where("id = ? AND owner_uid = ? AND status = ? AND provider_task_id <> ''", id, owner, model.VideoTaskPaused).Updates(updates)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -156,7 +156,7 @@ func ResumeVideoGenerationTask(id, owner string, current time.Time, timeout time
 // Read while media locks are held. Task creation takes these same locks.
 func videoTaskReferences(tx *gorm.DB, mediaID string, current time.Time) (bool, error) {
 	var count int64
-	err := tx.Model(&model.VideoGenerationTask{}).Where("(status NOT IN ? OR (status = ? AND finished_at > ?))", []string{"succeeded", "failed"}, "succeeded", current.Add(-24*time.Hour)).Where("input_media_ids_json::jsonb @> ?::jsonb OR result_media_ids_json::jsonb @> ?::jsonb", mustJSON([]string{mediaID}), mustJSON([]string{mediaID})).Count(&count).Error
+	err := tx.Model(&model.VideoGenerationTask{}).Where("(status NOT IN ? OR (status = ? AND finished_at > ?))", []string{model.VideoTaskSucceeded, model.VideoTaskFailed}, model.VideoTaskSucceeded, current.Add(-24*time.Hour)).Where("input_media_ids_json::jsonb @> ?::jsonb OR result_media_ids_json::jsonb @> ?::jsonb", mustJSON([]string{mediaID}), mustJSON([]string{mediaID})).Count(&count).Error
 	return count > 0, err
 }
 func mustJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
@@ -172,7 +172,7 @@ func CompleteVideoGenerationTask(item model.VideoGenerationTask, media []model.M
 			return err
 		}
 		current := time.Now().UTC()
-		if task.ClaimID != item.ClaimID || task.Status != "saving" || task.LeaseUntil == nil || !task.LeaseUntil.After(current) {
+		if task.ClaimID != item.ClaimID || task.Status != model.VideoTaskSaving || task.LeaseUntil == nil || !task.LeaseUntil.After(current) {
 			return ErrVideoLeaseLost
 		}
 		ids := make([]string, 0, len(media))
@@ -188,7 +188,7 @@ func CompleteVideoGenerationTask(item model.VideoGenerationTask, media []model.M
 			}
 			ids = append(ids, m.ID)
 		}
-		if err := tx.Model(&task).Updates(map[string]any{"status": "succeeded", "progress": 100, "result_media_ids_json": mustJSON(ids), "finished_at": current, "lease_until": nil, "error": "", "error_kind": "", "error_stage": "", "provider_config": ""}).Error; err != nil {
+		if err := tx.Model(&task).Updates(map[string]any{"status": model.VideoTaskSucceeded, "progress": 100, "result_media_ids_json": mustJSON(ids), "finished_at": current, "lease_until": nil, "error": "", "error_kind": "", "error_stage": "", "provider_config": ""}).Error; err != nil {
 			return err
 		}
 		return tx.Model(&model.OperationLog{}).Where("id = ?", task.OperationLogID).Updates(map[string]any{"status": model.OperationStatusSuccess, "provider_task_id": task.ProviderTaskID, "media_ids": mustJSON(ids)}).Error
@@ -202,7 +202,7 @@ func FinishFailedVideoTask(item model.VideoGenerationTask, message string, curre
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		leaseCheckAt := time.Now().UTC()
-		result := tx.Model(&model.VideoGenerationTask{}).Where("id = ? AND claim_id = ? AND lease_until > ?", item.ID, item.ClaimID, leaseCheckAt).Updates(map[string]any{"status": "failed", "error": message, "error_kind": "", "error_stage": "", "finished_at": current, "lease_until": nil, "provider_config": ""})
+		result := tx.Model(&model.VideoGenerationTask{}).Where("id = ? AND claim_id = ? AND lease_until > ?", item.ID, item.ClaimID, leaseCheckAt).Updates(map[string]any{"status": model.VideoTaskFailed, "error": message, "error_kind": "", "error_stage": "", "finished_at": current, "lease_until": nil, "provider_config": ""})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -232,6 +232,6 @@ func ListSucceededVideoGenerationTasksFinishedBetween(start, end time.Time) ([]m
 		return nil, err
 	}
 	items := make([]model.VideoGenerationTask, 0)
-	err = db.Select("id", "status", "owner_uid", "provider_id", "provider_name", "request_json", "result_media_ids_json", "amount", "upstream_cost", "upstream_currency").Where("status = ? AND finished_at >= ? AND finished_at < ?", "succeeded", start, end).Find(&items).Error
+	err = db.Select("id", "status", "owner_uid", "provider_id", "provider_name", "request_json", "result_media_ids_json", "amount", "upstream_cost", "upstream_currency").Where("status = ? AND finished_at >= ? AND finished_at < ?", model.VideoTaskSucceeded, start, end).Find(&items).Error
 	return items, err
 }
