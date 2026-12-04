@@ -12,9 +12,8 @@ import (
 const maxWorkflowRequestBytes = (4 << 20) + (64 << 10)
 
 func Workflows(w http.ResponseWriter, r *http.Request) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
@@ -28,9 +27,8 @@ func Workflows(w http.ResponseWriter, r *http.Request) {
 }
 
 func CreateWorkflow(w http.ResponseWriter, r *http.Request) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	input := service.WorkflowCreateInput{}
@@ -46,9 +44,8 @@ func CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 }
 
 func Workflow(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	item, err := service.GetWorkflow(r.Context(), user, id)
@@ -60,9 +57,8 @@ func Workflow(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func UpdateWorkflow(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	input := service.WorkflowUpdateInput{}
@@ -82,9 +78,8 @@ func UpdateWorkflow(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func CopyWorkflow(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	input := service.WorkflowCopyInput{}
@@ -100,9 +95,8 @@ func CopyWorkflow(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func DeleteWorkflow(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	input := struct {

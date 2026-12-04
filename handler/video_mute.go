@@ -8,9 +8,8 @@ import (
 )
 
 func CanvasVideoMute(w http.ResponseWriter, r *http.Request, projectID, requestID string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	var result service.VideoMuteView

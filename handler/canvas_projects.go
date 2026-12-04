@@ -16,9 +16,8 @@ const maxCanvasRequestBytes = service.MaxCanvasDocumentBytes + (64 << 10)
 const maxCanvasImportRequestBytes = (16 << 20) + (64 << 10)
 
 func CanvasProjects(w http.ResponseWriter, r *http.Request) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	items, err := service.ListCanvasProjects(r.Context(), user)
@@ -30,9 +29,8 @@ func CanvasProjects(w http.ResponseWriter, r *http.Request) {
 }
 
 func CreateCanvasProject(w http.ResponseWriter, r *http.Request) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	var input service.CanvasProjectInput
@@ -53,9 +51,8 @@ func CreateCanvasProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func ImportCanvasProjects(w http.ResponseWriter, r *http.Request) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	var input struct {
@@ -74,9 +71,8 @@ func ImportCanvasProjects(w http.ResponseWriter, r *http.Request) {
 }
 
 func ImportCanvasPublicImages(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	var input struct {
@@ -95,9 +91,8 @@ func ImportCanvasPublicImages(w http.ResponseWriter, r *http.Request, id string)
 }
 
 func CanvasProject(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	item, err := service.GetCanvasProject(r.Context(), user, id)
@@ -110,9 +105,8 @@ func CanvasProject(w http.ResponseWriter, r *http.Request, id string) {
 
 func UpdateCanvasProject(w http.ResponseWriter, r *http.Request, id string) {
 	startedAt := time.Now()
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	requestID := strings.TrimSpace(r.Header.Get("X-Canvas-Request-Id"))
@@ -185,9 +179,8 @@ func UpdateCanvasProject(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func DeleteCanvasProject(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	var input struct {

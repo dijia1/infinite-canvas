@@ -10,9 +10,8 @@ import (
 )
 
 func CreateWorkflowRun(w http.ResponseWriter, r *http.Request, workflowID string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	input := service.CreateWorkflowRunInput{}
@@ -28,9 +27,8 @@ func CreateWorkflowRun(w http.ResponseWriter, r *http.Request, workflowID string
 }
 
 func WorkflowRuns(w http.ResponseWriter, r *http.Request) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
@@ -47,9 +45,8 @@ func WorkflowRuns(w http.ResponseWriter, r *http.Request) {
 }
 
 func WorkflowRunState(w http.ResponseWriter, r *http.Request, workflowID string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	page, _ := strconv.Atoi(r.URL.Query().Get("activePage"))
@@ -63,9 +60,8 @@ func WorkflowRunState(w http.ResponseWriter, r *http.Request, workflowID string)
 }
 
 func WorkflowRun(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	item, err := service.GetWorkflowRun(r.Context(), user, id)
@@ -77,9 +73,8 @@ func WorkflowRun(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func StopWorkflowRun(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	item, err := service.StopWorkflowRun(r.Context(), user, id)
@@ -91,9 +86,8 @@ func StopWorkflowRun(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func RetryWorkflowRunOutput(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	input := service.RetryWorkflowOutputInput{}
@@ -109,9 +103,8 @@ func RetryWorkflowRunOutput(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func DeleteWorkflowRun(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	if err := service.DeleteWorkflowRun(r.Context(), user, id); err != nil {

@@ -10,9 +10,8 @@ import (
 )
 
 func CanvasSharePreview(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	revision, err := strconv.Atoi(r.URL.Query().Get("revision"))
@@ -29,9 +28,8 @@ func CanvasSharePreview(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func CanvasShareRecipients(w http.ResponseWriter, r *http.Request) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
@@ -45,9 +43,8 @@ func CanvasShareRecipients(w http.ResponseWriter, r *http.Request) {
 }
 
 func ShareCanvasProject(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	var input service.CanvasShareInput

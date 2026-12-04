@@ -10,9 +10,8 @@ import (
 )
 
 func WorkflowRunImages(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusUnauthorized)
 	if !ok {
-		FailStatus(w, http.StatusUnauthorized, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	timeout := service.WorkflowDownloadTimeout

@@ -10,9 +10,8 @@ import (
 
 func SharedCanvasList(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusUnauthorized)
 	if !ok {
-		FailStatus(w, http.StatusUnauthorized, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	items, err := service.ListSharedCanvases(user)
@@ -21,9 +20,8 @@ func SharedCanvasList(w http.ResponseWriter, r *http.Request) {
 
 func SharedCanvasRequest(w http.ResponseWriter, r *http.Request, owner, project, action, id string) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusUnauthorized)
 	if !ok {
-		FailStatus(w, http.StatusUnauthorized, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	scope := repository.CanvasScope{OwnerUID: owner, ProjectID: project, ActorUID: user.UID}

@@ -42,9 +42,8 @@ func UploadImage(w http.ResponseWriter, r *http.Request) {
 		Fail(w, "读取图片失败")
 		return
 	}
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	result, err := service.SaveUploadedImage(r.Context(), user, header.Filename, header.Header.Get("Content-Type"), data, r.FormValue("intent"))
@@ -57,9 +56,8 @@ func UploadImage(w http.ResponseWriter, r *http.Request) {
 }
 
 func CreateMediaUploadIntent(w http.ResponseWriter, r *http.Request) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	var input service.MediaUploadIntentInput
@@ -76,9 +74,8 @@ func CreateMediaUploadIntent(w http.ResponseWriter, r *http.Request) {
 }
 
 func CompleteMediaUploadIntent(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	var input service.MediaUploadCompletionInput
@@ -98,9 +95,8 @@ func CompleteMediaUploadIntent(w http.ResponseWriter, r *http.Request, id string
 }
 
 func MediaAccess(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	var download []string
@@ -116,9 +112,8 @@ func MediaAccess(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func TrimVideo(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	var input service.VideoTrimInput
@@ -135,9 +130,8 @@ func TrimVideo(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func DeletePrivateMedia(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	if err := service.DeletePrivateMedia(r.Context(), user, id); err != nil {
@@ -149,9 +143,8 @@ func DeletePrivateMedia(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func PrivateImages(w http.ResponseWriter, r *http.Request) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	kind := strings.TrimSpace(r.URL.Query().Get("kind"))
@@ -168,9 +161,8 @@ func PrivateImages(w http.ResponseWriter, r *http.Request) {
 }
 
 func UpdatePrivateImage(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	var input mediaUpdateInput
@@ -194,9 +186,8 @@ func UpdatePrivateImage(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func PrivateFolders(w http.ResponseWriter, r *http.Request) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	result, err := service.ListPrivateFolders(r.Context(), user)
@@ -208,9 +199,8 @@ func PrivateFolders(w http.ResponseWriter, r *http.Request) {
 }
 
 func CreatePrivateFolder(w http.ResponseWriter, r *http.Request) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	var input folderCreateInput
@@ -228,9 +218,8 @@ func CreatePrivateFolder(w http.ResponseWriter, r *http.Request) {
 }
 
 func RenamePrivateFolder(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	var input titleInput
@@ -248,9 +237,8 @@ func RenamePrivateFolder(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func DeletePrivateFolder(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	if err := service.DeletePrivateFolder(r.Context(), user, id); err != nil {
@@ -280,9 +268,8 @@ func PublicFolders(w http.ResponseWriter, _ *http.Request) {
 }
 
 func ImportPublicImage(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	var input struct {
@@ -301,9 +288,8 @@ func ImportPublicImage(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func PublicImageAccess(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	result, err := service.PublicImageAccessURL(r.Context(), user, id)
@@ -315,9 +301,8 @@ func PublicImageAccess(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func LocalMediaContent(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	file, contentType, err := service.OpenLocalMedia(r.Context(), user, id)
@@ -334,9 +319,8 @@ func LocalMediaContent(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func PublicImageContent(w http.ResponseWriter, r *http.Request, id string) {
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	file, contentType, err := service.OpenPublicImage(r.Context(), user, id)
@@ -366,9 +350,8 @@ func AdminUploadPublicImage(w http.ResponseWriter, r *http.Request) {
 		Fail(w, "读取图片失败")
 		return
 	}
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	item, access, err := service.SavePublicImage(r.Context(), user, header.Filename, header.Header.Get("Content-Type"), data, strings.TrimSpace(r.FormValue("title")), r.FormValue("folderId"))
@@ -451,9 +434,8 @@ func AdminUpdatePublicImage(w http.ResponseWriter, r *http.Request, id string) {
 
 func PortalSession(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	user, ok := service.PortalUserFromContext(r.Context())
+	user, ok := requirePortalUser(w, r, http.StatusOK)
 	if !ok {
-		Fail(w, "未经过 Portal Gateway 身份验证")
 		return
 	}
 	permissions, err := service.ResolveAppPermissions(r.Context(), user)
