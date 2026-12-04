@@ -351,8 +351,9 @@ func TestDeletingCanvasMediaCannotBeAccessedOrShared(t *testing.T) {
 	if _, err := MediaAccessURL(context.Background(), user, item.ID); err == nil {
 		t.Error("deleting media receives a signed URL")
 	}
-	if _, err := canvasShareSourceMedia(user, []string{item.ID}); err == nil {
-		t.Error("deleting media accepted as a share source")
+	plan, err := planCanvasShare(model.CanvasProject{Document: muteTestDocument(t, map[string]any{"mediaId": item.ID})}, user.UID)
+	if err != nil || len(plan.preview.FailedNodeIDs) != 1 {
+		t.Fatalf("deleting media misclassified: %+v %v", plan.preview, err)
 	}
 }
 

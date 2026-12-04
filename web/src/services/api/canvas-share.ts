@@ -14,6 +14,17 @@ export type CanvasShareRecipientList = {
 export type CanvasShareInput = {
     revision: number;
     recipientUserUids: string[];
+    mode?: "all" | "drop_failed" | "ready_only";
+    previewToken?: string;
+};
+
+export type CanvasSharePreview = {
+    revision: number;
+    readyCount: number;
+    failedNodeIds: string[];
+    pendingNodeIds: string[];
+    blockedNodeIds: string[];
+    previewToken: string;
 };
 
 export type CanvasShareDelivery = {
@@ -33,4 +44,8 @@ export function fetchCanvasShareRecipients(query: { page?: number; pageSize?: nu
 
 export function shareCanvasProject(id: string, input: CanvasShareInput) {
     return apiPost<CanvasShareResult>(`/api/v1/canvas/projects/${encodeURIComponent(id)}/share`, input, 120_000);
+}
+
+export function fetchCanvasSharePreview(id: string, revision: number, signal?: AbortSignal) {
+    return apiGet<CanvasSharePreview>(`/api/v1/canvas/projects/${encodeURIComponent(id)}/share-preview`, { revision }, { signal });
 }

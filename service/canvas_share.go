@@ -10,7 +10,6 @@ import (
 	"io"
 	"log"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -24,6 +23,8 @@ const canvasShareTimeout = 105 * time.Second
 type CanvasShareInput struct {
 	Revision          int      `json:"revision"`
 	RecipientUserUIDs []string `json:"recipientUserUids"`
+	Mode              string   `json:"mode"`
+	PreviewToken      string   `json:"previewToken"`
 }
 
 type CanvasShareDelivery struct {
@@ -104,6 +105,14 @@ func ShareCanvasProject(ctx context.Context, user PortalUser, sourceID string, i
 	if input.Revision < 1 {
 		return CanvasShareResult{}, ErrCanvasProjectConflict
 	}
+	if input.Mode == "" {
+		input.Mode = canvasShareAll
+	}
+	switch input.Mode {
+	case canvasShareAll, canvasShareDropFailed, canvasShareReadyOnly:
+	default:
+		return CanvasShareResult{}, canvasProjectValidationError{message: "发送方式无效"}
+	}
 	recipients, err := normalizeCanvasShareRecipients(user.UID, input.RecipientUserUIDs)
 	if err != nil {
 		return CanvasShareResult{}, err
@@ -115,11 +124,15 @@ func ShareCanvasProject(ctx context.Context, user PortalUser, sourceID string, i
 	if source.Revision != input.Revision {
 		return CanvasShareResult{}, ErrCanvasProjectConflict
 	}
-	document, mediaIDs, err := canvasShareDocument(source.Document)
+	plan, err := planCanvasShare(source, user.UID)
 	if err != nil {
 		return CanvasShareResult{}, err
 	}
-	transfer.sources, err = canvasShareSourceMedia(user, mediaIDs)
+	if (input.Mode != canvasShareAll || input.PreviewToken != "") && input.PreviewToken != plan.preview.PreviewToken {
+		return CanvasShareResult{}, ErrCanvasSharePreviewChanged
+	}
+	mediaIDs, sources, err := plan.prepare(input.Mode)
+	transfer.sources = sources
 	transfer.lookup = time.Since(started)
 	if err != nil {
 		return CanvasShareResult{}, err
@@ -131,6 +144,9 @@ func ShareCanvasProject(ctx context.Context, user PortalUser, sourceID string, i
 			continue
 		}
 		projectID := canvasShareProjectID(source.ID, source.Revision, recipient.UserUID)
+		if input.Mode != canvasShareAll {
+			projectID = canvasShareProjectID(source.ID, source.Revision, recipient.UserUID, input.Mode, input.PreviewToken)
+		}
 		if existing, found, err := repository.GetCanvasProject(recipient.UserUID, projectID); err != nil {
 			return CanvasShareResult{}, err
 		} else if found {
@@ -143,7 +159,7 @@ func ShareCanvasProject(ctx context.Context, user PortalUser, sourceID string, i
 				return CanvasShareResult{}, err
 			}
 		}
-		project, err := transfer.copyProject(ctx, source, document, mediaIDs, recipient, projectID, user)
+		project, err := transfer.copyProject(ctx, source, plan.document, mediaIDs, recipient, projectID, user)
 		if err != nil {
 			message := "分享失败，请稍后重试"
 			if ctx.Err() != nil {
@@ -186,59 +202,6 @@ func normalizeCanvasShareRecipients(senderUID string, values []string) ([]model.
 			return nil, canvasProjectValidationError{message: "分享成员不可用"}
 		}
 		items = append(items, member)
-	}
-	return items, nil
-}
-
-func canvasShareDocument(raw model.CanvasProjectDocument) (map[string]any, []string, error) {
-	var document map[string]any
-	if err := json.Unmarshal(raw, &document); err != nil {
-		return nil, nil, errors.New("画布内容格式无效")
-	}
-	nodes, _ := document["nodes"].([]any)
-	mediaSet := make(map[string]struct{})
-	for _, item := range nodes {
-		node, _ := item.(map[string]any)
-		typeName, _ := node["type"].(string)
-		if typeName != "image" && typeName != "video" {
-			continue
-		}
-		metadata, _ := node["metadata"].(map[string]any)
-		mediaID, _ := metadata["mediaId"].(string)
-		if pending, _ := metadata["videoMuteRequestId"].(string); typeName == "video" && pending != "" {
-			return nil, nil, canvasProjectValidationError{message: "请等待视频静音完成后再分享"}
-		}
-		if typeName == "video" && (strings.TrimSpace(mediaID) == "" || metadata["status"] == "loading") {
-			return nil, nil, canvasProjectValidationError{message: "请先完成视频上传或生成，再分享画布"}
-		}
-		if strings.TrimSpace(mediaID) == "" {
-			return nil, nil, canvasProjectValidationError{message: "画布包含无法复制的图片"}
-		}
-		mediaSet[mediaID] = struct{}{}
-	}
-	mediaIDs := make([]string, 0, len(mediaSet))
-	for id := range mediaSet {
-		mediaIDs = append(mediaIDs, id)
-	}
-	sort.Strings(mediaIDs)
-	return document, mediaIDs, nil
-}
-
-func canvasShareSourceMedia(user PortalUser, ids []string) (map[string]model.Media, error) {
-	rows, err := repository.GetCanvasShareMedia(ids)
-	if err != nil {
-		return nil, err
-	}
-	items := make(map[string]model.Media, len(ids))
-	for _, id := range ids {
-		item, found := rows[id]
-		if !found || item.CleanupStatus == model.MediaCleanupDeleting {
-			return nil, canvasProjectValidationError{message: "画布素材不存在"}
-		}
-		if item.OwnerUID != user.UID && !item.Public {
-			return nil, canvasProjectValidationError{message: "画布包含无权分享的素材"}
-		}
-		items[id] = item.Media
 	}
 	return items, nil
 }
@@ -462,25 +425,31 @@ func rewriteCanvasShareMedia(document map[string]any, replacements map[string]st
 			continue
 		}
 		metadata, _ := node["metadata"].(map[string]any)
-		sourceID, _ := metadata["mediaId"].(string)
-		targetID, ok := replacements[sourceID]
-		if !ok {
-			return errors.New("分享图片引用无效")
-		}
-		metadata["mediaId"] = targetID
-		if node["type"] == "video" {
-			for key := range metadata {
-				if strings.HasPrefix(key, "videoTask") {
-					delete(metadata, key)
-				}
+		sourceID := shareField(metadata, "mediaId")
+		if sourceID != "" {
+			targetID, ok := replacements[sourceID]
+			if !ok {
+				return errors.New("分享素材引用无效")
 			}
-			for _, key := range []string{"storageKey", "content", "url", "previewUrl", "thumbnailUrl", "coverUrl", "access", "errorDetails", "videoOriginalMediaId", "videoMutedMediaId", "videoMuteRequestId"} {
+			metadata["mediaId"] = targetID
+			if node["type"] == "image" {
+				metadata["storageKey"] = "media:" + targetID + ":v1:original"
+			}
+		}
+		for key := range metadata {
+			if strings.HasPrefix(key, "videoTask") || strings.HasPrefix(key, "imageTask") || strings.HasPrefix(key, "localUpload") {
 				delete(metadata, key)
 			}
-			metadata["status"] = "success"
-		} else {
-			metadata["storageKey"] = "media:" + targetID + ":v1:original"
 		}
+		if node["type"] == "video" {
+			for _, key := range []string{"storageKey", "content", "url", "previewUrl", "thumbnailUrl", "coverUrl", "access", "videoOriginalMediaId", "videoMutedMediaId", "videoMuteRequestId", "sourceDraftTaskId"} {
+				delete(metadata, key)
+			}
+		}
+		if sourceID != "" || shareField(metadata, "content") != "" {
+			metadata["status"] = "success"
+		}
+		delete(metadata, "errorDetails")
 		delete(metadata, "mediaExpiresAt")
 		delete(metadata, "publicImageId")
 		delete(metadata, "assetId")
@@ -488,8 +457,9 @@ func rewriteCanvasShareMedia(document map[string]any, replacements map[string]st
 	return nil
 }
 
-func canvasShareProjectID(sourceID string, revision int, recipientUID string) string {
-	sum := sha256.Sum256([]byte(sourceID + "\x00" + fmt.Sprint(revision) + "\x00" + recipientUID))
+func canvasShareProjectID(sourceID string, revision int, recipientUID string, options ...string) string {
+	parts := append([]string{sourceID, fmt.Sprint(revision), recipientUID}, options...)
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return "share-" + hex.EncodeToString(sum[:16])
 }
 

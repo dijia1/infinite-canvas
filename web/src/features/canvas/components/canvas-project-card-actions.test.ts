@@ -114,24 +114,14 @@ test("card action gate ignores a repeated click and permits a retry after failur
     assert.equal(calls, 2);
 });
 
-test("sharing requires a current saved revision and rejects local uploads", () => {
-    assert.deepEqual(shareCanvasProjectStatus(project, cleanSync), { allowed: true, revision: 3 });
-    assert.deepEqual(shareCanvasProjectStatus(project, { ...cleanSync, dirty: true }), { allowed: false, reason: "等待画布保存后再分享" });
+test("sharing requires a current saved revision", () => {
+    assert.deepEqual(shareCanvasProjectStatus(cleanSync), { allowed: true, revision: 3 });
+    assert.deepEqual(shareCanvasProjectStatus({ ...cleanSync, dirty: true }), { allowed: false, reason: "等待画布保存后再分享" });
     assert.deepEqual(
-        shareCanvasProjectStatus(project, {
+        shareCanvasProjectStatus({
             ...cleanSync,
             unknownRequest: { baseRevision: 3, title: project.title, document: project, trace: { tabId: "tab", requestId: "request", requestSeq: 1, reason: "autosave" } },
         }),
         { allowed: false, reason: "等待画布保存后再分享" },
-    );
-    assert.deepEqual(
-        shareCanvasProjectStatus(
-            {
-                ...project,
-                nodes: [{ id: "image", type: "image" as never, title: "", position: { x: 0, y: 0 }, width: 10, height: 10, metadata: { storageKey: "image:local", localUploadState: "uploading" } }],
-            },
-            cleanSync,
-        ),
-        { allowed: false, reason: "请等待本地图片上传完成后再分享" },
     );
 });

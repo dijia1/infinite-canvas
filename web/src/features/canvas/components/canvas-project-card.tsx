@@ -12,6 +12,7 @@ import { useCanvasUiStore } from "../stores/use-canvas-ui-store";
 import type { CanvasScope } from "@/services/api/shared-canvas";
 import { CanvasInviteDialog } from "./canvas-invite-dialog";
 import { CanvasShareDialog } from "./canvas-share-dialog";
+import { isLocalImageUploadNode } from "../utils/canvas-local-image-upload";
 import { CanvasSyncFeedback } from "./canvas-sync-feedback";
 import { createCanvasProjectCardActionGate, describeCanvasSummaryCounts, loadCanvasProjectForCardAction, shareCanvasProjectStatus } from "./canvas-project-card-actions";
 
@@ -46,7 +47,9 @@ export function CanvasProjectCard({ project, scope, shared = false, invitation =
         [project.id],
     );
     const editing = editingId === project.id;
-    const shareStatus = shareCanvasProjectStatus(localProject, projectSync);
+    const shareStatus = shareCanvasProjectStatus(projectSync);
+    const localUploads = localProject?.nodes.filter(isLocalImageUploadNode) || [];
+    const localFailed = localUploads.filter((node) => node.metadata?.localUploadState === "failed").length;
     const open = () => router.push(appPath(`/canvas/${project.id}`));
     const runDetailAction = async (kind: CanvasProjectCardAction, callback: (context: Awaited<ReturnType<typeof loadCanvasProjectForCardAction>>) => Promise<void> | void, revalidate = false) => {
         let succeeded = false;
@@ -82,8 +85,8 @@ export function CanvasProjectCard({ project, scope, shared = false, invitation =
     const share = () => {
         void runDetailAction(
             "share",
-            ({ project: loadedProject, sync }) => {
-                const current = shareCanvasProjectStatus(loadedProject, sync);
+            ({ sync }) => {
+                const current = shareCanvasProjectStatus(sync);
                 if (!current.allowed) throw new Error(current.reason);
                 setShareRevision(current.revision);
                 setShareOpen(true);
@@ -165,7 +168,7 @@ export function CanvasProjectCard({ project, scope, shared = false, invitation =
                     )}
                 </div>
             </div>
-            {shareRevision !== null && shareStatus.allowed && shareStatus.revision === shareRevision ? <CanvasShareDialog scope={scope} shared={shared} title={project.title} projectId={project.id} revision={shareRevision} open={shareOpen} onClose={() => setShareOpen(false)} /> : null}
+            {shareRevision !== null && shareStatus.allowed && shareStatus.revision === shareRevision ? <CanvasShareDialog scope={scope} shared={shared} title={project.title} projectId={project.id} revision={shareRevision} open={shareOpen} localFailed={localFailed} localPending={localUploads.length - localFailed} onRefreshRevision={share} onClose={() => setShareOpen(false)} /> : null}
             {scope && invitation ? <CanvasInviteDialog scope={scope} title={project.title} open={inviteOpen} onClose={() => setInviteOpen(false)} /> : null}
         </article>
     );

@@ -91,6 +91,7 @@ function environment(ensureProjectDetail: () => Promise<typeof loadedProject>) {
         "../stores/use-canvas-ui-store": { useCanvasUiStore: (selector: (value: typeof ui) => unknown) => selector(ui) },
         "./canvas-invite-dialog": { CanvasInviteDialog: "CanvasInviteDialog" },
         "./canvas-share-dialog": { CanvasShareDialog: "CanvasShareDialog" },
+        "../utils/canvas-local-image-upload": { isLocalImageUploadNode: () => false },
         "./canvas-sync-feedback": { CanvasSyncFeedback: "CanvasSyncFeedback" },
         "./canvas-project-card-actions": cardActions,
     });

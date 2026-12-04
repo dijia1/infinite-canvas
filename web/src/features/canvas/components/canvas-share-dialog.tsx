@@ -4,7 +4,8 @@ import { useDeferredValue, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Button, Checkbox, Empty, Input, Modal, Pagination, Segmented, Spin } from "antd";
 
-import { fetchCanvasShareRecipients, shareCanvasProject, type CanvasShareRecipient } from "@/services/api/canvas-share";
+import { fetchCanvasSharePreview, fetchCanvasShareRecipients, shareCanvasProject, type CanvasShareInput, type CanvasShareRecipient } from "@/services/api/canvas-share";
+import { ApiRequestError } from "@/services/api/request";
 
 import { publishSharedCanvas, sharedCanvasListKey, canvasRevisionKey, type CanvasScope } from "@/services/api/shared-canvas";
 
@@ -19,7 +20,7 @@ export function stopCanvasShareEvent(event: { stopPropagation: () => void }) {
     event.stopPropagation();
 }
 
-export function CanvasShareDialog({ projectId, title, revision, open, onClose, scope, shared }: { projectId: string; title: string; revision: number; open: boolean; onClose: () => void; scope?: CanvasScope; shared: boolean }) {
+export function CanvasShareDialog({ projectId, title, revision, open, localFailed, localPending, onClose, onRefreshRevision, scope, shared }: { projectId: string; title: string; revision: number; open: boolean; localFailed: number; localPending: number; onClose: () => void; onRefreshRevision: () => void; scope?: CanvasScope; shared: boolean }) {
     const { message } = App.useApp();
     const queryClient = useQueryClient();
     const [mode, setMode] = useState<"copy" | "publish">("copy");
@@ -43,16 +44,38 @@ export function CanvasShareDialog({ projectId, title, revision, open, onClose, s
         enabled: open && mode === "copy",
         retry: false,
     });
+    const preview = useQuery({
+        queryKey: ["canvas-share-preview", projectId, revision],
+        queryFn: ({ signal }) => fetchCanvasSharePreview(projectId, revision, signal),
+        enabled: open && mode === "copy",
+        refetchOnMount: "always",
+        retry: false,
+    });
+    const failedCount = (preview.data?.failedNodeIds.length || 0) + localFailed;
+    const pendingCount = (preview.data?.pendingNodeIds.length || 0) + localPending;
+    const blockedCount = preview.data?.blockedNodeIds.length || 0;
+    const sendMode = pendingCount ? "ready_only" : failedCount ? "drop_failed" : "all";
+    const refreshPreview = () => {
+        if (preview.error instanceof ApiRequestError && preview.error.status === 409) onRefreshRevision();
+        else void preview.refetch();
+    };
     const share = useMutation({
-        mutationFn: () => shareCanvasProject(projectId, { revision, recipientUserUids: selected }),
+        mutationFn: (input: CanvasShareInput) => shareCanvasProject(projectId, input),
         onSuccess: (result) => {
             const shared = result.deliveries.filter((item) => item.status === "shared").length;
             const failed = result.deliveries.length - shared;
             if (shared) message.success(`已分享给 ${shared} 位成员`);
             if (failed) message.error(`${failed} 位成员未完成分享：${result.deliveries.find((item) => item.status === "failed")?.message || "请稍后重试"}`);
+            if (shared && failed) setSelected(result.deliveries.filter((item) => item.status === "failed").map((item) => item.recipientUserUid));
             if (shared && !failed) onClose();
         },
-        onError: (error) => message.error(error instanceof Error ? error.message : "分享失败，请稍后重试"),
+        onError: (error) => {
+            message.error(error.message);
+            if (error instanceof ApiRequestError && error.status === 409) {
+                if ((error.data as { code?: string } | undefined)?.code === "share_preview_changed") void preview.refetch();
+                else onRefreshRevision();
+            }
+        },
     });
 
     useEffect(() => {
@@ -78,8 +101,8 @@ export function CanvasShareDialog({ projectId, title, revision, open, onClose, s
             footer={
                 <>
                     <Button onClick={onClose}>取消</Button>
-                    {mode === "copy" ? <Button type="primary" loading={share.isPending} disabled={!selected.length} onClick={() => share.mutate()}>
-                        分享给 {selected.length} 位成员
+                    {mode === "copy" ? <Button type="primary" loading={share.isPending} disabled={!selected.length || !preview.data || preview.isFetching || preview.isError || blockedCount > 0 || (sendMode !== "all" && preview.data.readyCount === 0)} onClick={() => share.mutate({ revision, mode: sendMode, previewToken: preview.data?.previewToken, recipientUserUids: selected })}>
+                        {sendMode === "ready_only" ? "仅发送已就绪内容" : sendMode === "drop_failed" ? "清理失败节点并发送" : `分享给 ${selected.length} 位成员`}
                     </Button> : <Button type="primary" loading={publish.isPending} disabled={shared || !scope} onClick={() => publish.mutate()}>
                         {shared ? "已分享" : "分享到共享画布"}
                     </Button>}
@@ -88,7 +111,19 @@ export function CanvasShareDialog({ projectId, title, revision, open, onClose, s
         >
             <div className="mb-4"><Segmented block value={mode} onChange={setMode} options={[{ label: "发送副本", value: "copy" }, { label: "分享到共享画布", value: "publish" }]} /></div>
             {mode === "copy" ? <>
-            <p className="mb-4 text-sm text-stone-500 dark:text-stone-400">接收者会获得可独立编辑的画布副本，图片和视频会复制为接收者独立拥有的资源。视频需先完成上传或生成。</p>
+            <div className="mb-4 space-y-1 text-sm" aria-live="polite">
+                {preview.isError ? <div className="flex flex-wrap items-center gap-2"><span>{preview.error.message}</span><Button type="link" size="small" onClick={refreshPreview}>重新检查</Button></div>
+                    : preview.isFetching || !preview.data ? <span>正在检查节点…</span> : <>
+                        <div className="flex flex-wrap items-center gap-3">
+                            <span>{preview.data.readyCount} 个可发送</span>
+                            {failedCount > 0 && <span className="text-amber-700 dark:text-amber-300">{failedCount} 个失败</span>}
+                            {pendingCount > 0 && <span className="text-amber-700 dark:text-amber-300">{pendingCount} 个处理中</span>}
+                            {pendingCount > 0 && <Button type="link" size="small" onClick={refreshPreview}>重新检查</Button>}
+                        </div>
+                        {blockedCount > 0 ? <p className="text-red-600 dark:text-red-400">有 {blockedCount} 个素材无权分享或格式不支持。</p>
+                            : sendMode !== "all" ? <p className="text-stone-600 dark:text-stone-400">{preview.data.readyCount === 0 ? "画布没有可发送的节点。" : pendingCount > 0 ? "副本会跳过失败和处理中节点，原画布保留。" : "副本会移除失败节点，原画布保留。"}</p> : null}
+                    </>}
+            </div>
             <Input.Search
                 value={search}
                 allowClear

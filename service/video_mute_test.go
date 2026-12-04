@@ -119,25 +119,30 @@ func TestCanvasVideoMuteRecoversLostUploadResponseAndRetainsBothVersions(t *test
 }
 
 func TestCanvasVideoMuteShareUsesOnlyActiveVersion(t *testing.T) {
-	doc := muteTestDocument(t, map[string]any{
-		"mediaId": "quiet", "videoOriginalMediaId": "audible", "videoMutedMediaId": "quiet", "videoHasAudio": false,
-	})
-	document, ids, err := canvasShareDocument(doc)
-	if err != nil || len(ids) != 1 || ids[0] != "quiet" {
-		t.Fatalf("share sources: %v %v", ids, err)
-	}
-	if err := rewriteCanvasShareMedia(document, map[string]string{"quiet": "recipient-quiet"}); err != nil {
+	owner := newID("mute-share-owner")
+	mediaID := newID("quiet")
+	if _, err := repository.SaveMedia(model.Media{ID: mediaID, OwnerUID: owner, ObjectKey: mediaID + ".mp4", ContentType: "video/mp4"}); err != nil {
 		t.Fatal(err)
 	}
-	node := document["nodes"].([]any)[0].(map[string]any)
+	doc := muteTestDocument(t, map[string]any{
+		"mediaId": mediaID, "videoOriginalMediaId": "audible", "videoMutedMediaId": mediaID, "videoHasAudio": false, "videoMuteRequestId": uuid.NewString(),
+	})
+	plan, err := planCanvasShare(model.CanvasProject{Document: doc}, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, _, err := plan.prepare(canvasShareAll)
+	if err != nil || len(ids) != 1 || ids[0] != mediaID {
+		t.Fatalf("share sources: %v %v", ids, err)
+	}
+	if err := rewriteCanvasShareMedia(plan.document, map[string]string{mediaID: "recipient-quiet"}); err != nil {
+		t.Fatal(err)
+	}
+	node := plan.document["nodes"].([]any)[0].(map[string]any)
 	metadata := node["metadata"].(map[string]any)
 	if metadata["mediaId"] != "recipient-quiet" || metadata["videoHasAudio"] != false ||
-		metadata["videoOriginalMediaId"] != nil || metadata["videoMutedMediaId"] != nil {
+		metadata["videoOriginalMediaId"] != nil || metadata["videoMutedMediaId"] != nil || metadata["videoMuteRequestId"] != nil {
 		t.Fatalf("share metadata: %#v", metadata)
-	}
-	doc = muteTestDocument(t, map[string]any{"mediaId": "audible", "videoMuteRequestId": uuid.NewString()})
-	if _, _, err := canvasShareDocument(doc); err == nil {
-		t.Fatal("cannot share while the video mute is pending")
 	}
 }
 

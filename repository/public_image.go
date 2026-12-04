@@ -50,6 +50,25 @@ func GetPublicImageByMediaID(mediaID string) (model.PublicImage, bool, error) {
 	return item, err == nil, err
 }
 
+func GetCanvasSharePublicImages(ids []string) (map[string]string, error) {
+	mediaIDs := make(map[string]string, len(ids))
+	if len(ids) == 0 {
+		return mediaIDs, nil
+	}
+	db, err := DB()
+	if err != nil {
+		return nil, err
+	}
+	var rows []model.PublicImage
+	if err := db.Select("id", "media_id").Where("id IN ?", ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		mediaIDs[row.ID] = row.MediaID
+	}
+	return mediaIDs, nil
+}
+
 func ListPublicImages(q model.Query) ([]model.PublicImage, int64, error) {
 	db, err := DB()
 	if err != nil {

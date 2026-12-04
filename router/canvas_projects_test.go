@@ -460,6 +460,120 @@ func TestCanvasProjectShareRejectsLocalOnlyVideos(t *testing.T) {
 	}
 }
 
+func TestCanvasProjectSharePreviewCleansOnlyRecipientCopy(t *testing.T) {
+	owner, recipient := fixtureUID("cleanup-share-owner"), fixtureUID("cleanup-share-recipient")
+	projectID := "cleanup-share-project"
+	if err := repository.UpsertPortalMembers([]model.PortalMember{{UserUID: recipient, Enabled: true}}); err != nil {
+		t.Fatal(err)
+	}
+	db, err := repository.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := model.VideoGenerationTask{ID: "cleanup-share-task", ClientRequestID: "cleanup-share-client", OwnerUID: owner, Status: "saving"}
+	if err := db.Create(&task).Error; err != nil {
+		t.Fatal(err)
+	}
+	node := func(id, kind string, metadata map[string]any) map[string]any {
+		return map[string]any{"id": id, "type": kind, "title": id, "width": 100, "height": 100, "position": map[string]int{"x": 0, "y": 0}, "metadata": metadata}
+	}
+	link := func(id, from, to string) map[string]string {
+		return map[string]string{"id": id, "fromNodeId": from, "toNodeId": to}
+	}
+	document := map[string]any{
+		"nodes": []any{
+			node("root", "image", map[string]any{"status": "error", "isBatchRoot": true, "primaryImageId": "failed", "batchChildIds": []string{"failed", "external"}}),
+			node("failed", "image", map[string]any{"status": "error", "batchRootId": "root"}),
+			node("external", "image", map[string]any{"content": "https://example.com/image.png", "batchRootId": "root", "sourceNodeId": "failed", "maskId": "shared-mask"}),
+			node("video", "video", map[string]any{"status": "error", "videoTaskClientRequestId": task.ClientRequestID}),
+			node("config", "config", map[string]any{"inputOrder": []string{"failed", "external", "video"}}),
+		},
+		"connections":    []any{link("bad-link", "failed", "config"), link("good-link", "external", "config"), link("pending-link", "video", "config")},
+		"maskResources":  map[string]any{"shared-mask": map[string]any{"width": 100}},
+		"backgroundMode": "lines", "showImageInfo": false, "viewport": map[string]int{"x": 0, "y": 0, "k": 1},
+	}
+	body, err := json.Marshal(map[string]any{"id": projectID, "title": "清理测试", "document": document})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response := canvasRequest(t, http.MethodPost, "/api/v1/canvas/projects", owner, string(body)); response.Code != http.StatusOK {
+		t.Fatalf("create source: %d %s", response.Code, response.Body.String())
+	}
+	before, found, err := repository.GetCanvasProject(owner, projectID)
+	if err != nil || !found {
+		t.Fatalf("read source: found=%v err=%v", found, err)
+	}
+	path := "/api/v1/canvas/projects/" + projectID
+	preview := func() service.CanvasSharePreview {
+		response := canvasRequest(t, http.MethodGet, path+"/share-preview?revision=1", owner, "")
+		var result service.CanvasSharePreview
+		if response.Code != http.StatusOK || json.Unmarshal(decodeCanvasResponse(t, response).Data, &result) != nil {
+			t.Fatalf("preview: %d %s", response.Code, response.Body.String())
+		}
+		return result
+	}
+	send := func(mode, token string) *httptest.ResponseRecorder {
+		return canvasRequest(t, http.MethodPost, path+"/share", owner, fmt.Sprintf(`{"revision":1,"recipientUserUids":[%q],"mode":%q,"previewToken":%q}`, recipient, mode, token))
+	}
+	first := preview()
+	if first.ReadyCount != 3 || strings.Join(first.FailedNodeIDs, ",") != "failed" || strings.Join(first.PendingNodeIDs, ",") != "video" {
+		t.Fatalf("unexpected classification: %+v", first)
+	}
+	if response := send("drop_failed", first.PreviewToken); response.Code != http.StatusBadRequest {
+		t.Fatalf("drop_failed skipped a pending task: %s", response.Body.String())
+	}
+	for range 2 {
+		if response := send("ready_only", first.PreviewToken); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"status":"shared"`) {
+			t.Fatalf("send ready only: %d %s", response.Code, response.Body.String())
+		}
+	}
+	if err := db.Model(&task).Update("status", "failed").Error; err != nil {
+		t.Fatal(err)
+	}
+	if response := send("drop_failed", first.PreviewToken); response.Code != http.StatusConflict {
+		t.Fatalf("stale preview accepted: %d %s", response.Code, response.Body.String())
+	}
+	second := preview()
+	if strings.Join(second.FailedNodeIDs, ",") != "failed,video" || len(second.PendingNodeIDs) != 0 {
+		t.Fatalf("updated classification: %+v", second)
+	}
+	if response := send("drop_failed", second.PreviewToken); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"status":"shared"`) {
+		t.Fatalf("send failed cleanup: %d %s", response.Code, response.Body.String())
+	}
+	copies, err := repository.ListCanvasProjects(recipient)
+	if err != nil || len(copies) != 2 {
+		t.Fatalf("copies: %+v %v", copies, err)
+	}
+	for _, copy := range copies {
+		row, found, err := repository.GetCanvasProject(recipient, copy.ID)
+		if err != nil || !found {
+			t.Fatalf("recipient canvas: %v %v", found, err)
+		}
+		var clean struct {
+			Nodes []struct {
+				ID       string         `json:"id"`
+				Metadata map[string]any `json:"metadata"`
+			} `json:"nodes"`
+			Connections   []map[string]string `json:"connections"`
+			MaskResources map[string]any      `json:"maskResources"`
+		}
+		if err := json.Unmarshal(row.Document, &clean); err != nil {
+			t.Fatal(err)
+		}
+		if len(clean.Nodes) != 3 || clean.Nodes[0].ID != "root" || clean.Nodes[0].Metadata["primaryImageId"] != "external" || clean.Nodes[0].Metadata["content"] != "https://example.com/image.png" || clean.Nodes[1].ID != "external" || clean.Nodes[1].Metadata["sourceNodeId"] != nil || clean.Nodes[1].Metadata["maskId"] != nil || clean.Nodes[2].ID != "config" || len(clean.Connections) != 1 || clean.Connections[0]["id"] != "good-link" || len(clean.MaskResources) != 0 {
+			t.Fatalf("bad cleaned document: %s", row.Document)
+		}
+		order, _ := clean.Nodes[2].Metadata["inputOrder"].([]any)
+		if len(order) != 1 || order[0] != "external" {
+			t.Fatalf("bad input order: %v", order)
+		}
+	}
+	after, found, err := repository.GetCanvasProject(owner, projectID)
+	if err != nil || !found || after.Revision != before.Revision || !bytes.Equal(after.Document, before.Document) || after.UpdatedAt != before.UpdatedAt {
+		t.Fatalf("source changed: before=%+v after=%+v err=%v", before, after, err)
+	}
+}
+
 func TestCanvasProjectShareRollsBackRecipientMediaAfterCopyFailure(t *testing.T) {
 	stamp := time.Now().Format("20060102150405.000000000")
 	owner := fixtureUID("canvas-share-rollback-owner-" + stamp)

@@ -64,6 +64,7 @@ func New() *gin.Engine {
 
 	v1.GET("/canvas/share-recipients", gin.WrapF(handler.CanvasShareRecipients))
 	v1.POST("/canvas/projects/:id/share", func(c *gin.Context) { handler.ShareCanvasProject(c.Writer, c.Request, c.Param("id")) })
+	v1.GET("/canvas/projects/:id/share-preview", func(c *gin.Context) { handler.CanvasSharePreview(c.Writer, c.Request, c.Param("id")) })
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		v1.Handle(method, "/canvas/projects/:id/video-mute/:request", func(c *gin.Context) {
 			handler.CanvasVideoMute(c.Writer, c.Request, c.Param("id"), c.Param("request"))

@@ -91,9 +91,10 @@ func TestVideoCanvasShareCopiesIndependentResourceAndClearsTaskIdentity(t *testi
 }
 
 func TestVideoShareRejectsUnfinishedAndLocalResources(t *testing.T) {
-	for _, metadata := range []string{`{"storageKey":"video:old"}`, `{"status":"loading","mediaId":"persisted"}`, `{"videoTaskId":"running"}`} {
-		if _, _, err := canvasShareDocument(model.CanvasProjectDocument(`{"nodes":[{"type":"video","metadata":` + metadata + `}]}`)); err == nil {
-			t.Fatal("unfinished video accepted")
+	for _, metadata := range []map[string]any{{"storageKey": "video:old"}, {"status": "loading"}, {"videoTaskId": "running"}} {
+		plan, err := planCanvasShare(model.CanvasProject{Document: muteTestDocument(t, metadata)}, "owner")
+		if err != nil || len(plan.preview.PendingNodeIDs) != 1 {
+			t.Fatalf("unfinished video misclassified: %+v %v", plan.preview, err)
 		}
 	}
 }
@@ -102,12 +103,12 @@ func TestVideoShareCopyFailureDoesNotCreateRecipientCanvas(t *testing.T) {
 	store := localImageStore{directory: t.TempDir()}
 	source := model.CanvasProject{ID: "missing-video", Title: "missing", Revision: 1}
 	item := model.Media{ID: "missing-video", OwnerUID: "owner", ObjectKey: "missing.mp4", ContentType: "video/mp4", Bytes: 12}
-	doc, ids, err := canvasShareDocument(model.CanvasProjectDocument(`{"nodes":[{"type":"video","metadata":{"mediaId":"missing-video"}}]}`))
+	doc, err := decodeCanvasDocument(muteTestDocument(t, map[string]any{"mediaId": item.ID}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	transfer := canvasShareTransfer{store: store, sources: map[string]model.Media{item.ID: item}}
-	if _, err := transfer.copyProject(context.Background(), source, doc, ids, model.PortalMember{UserUID: "missing-recipient"}, "missing-copy", PortalUser{UID: "owner"}); err == nil {
+	if _, err := transfer.copyProject(context.Background(), source, doc, []string{item.ID}, model.PortalMember{UserUID: "missing-recipient"}, "missing-copy", PortalUser{UID: "owner"}); err == nil {
 		t.Fatal("missing video copied")
 	}
 	if _, found, err := repository.GetCanvasProject("missing-recipient", "missing-copy"); err != nil || found {

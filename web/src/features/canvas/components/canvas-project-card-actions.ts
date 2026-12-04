@@ -1,6 +1,5 @@
 import type { CanvasSummary } from "@/services/api/canvas-projects";
 import { selectCanvasProjectSummaries, type CanvasProject, type CanvasProjectSync, type CanvasStore } from "../stores/use-canvas-store";
-import { hasLocalImageUploads } from "../utils/canvas-local-image-upload";
 
 type CanvasProjectCardState = Pick<CanvasStore, "syncScope" | "summaries" | "projects" | "projectSync" | "summariesLoaded">;
 
@@ -34,9 +33,7 @@ export function createCanvasProjectCardActionGate() {
     };
 }
 
-export function shareCanvasProjectStatus(project: Pick<CanvasProject, "nodes"> | null, sync?: CanvasProjectSync): { allowed: true; revision: number } | { allowed: false; reason: string } {
-    if (project && hasLocalImageUploads(project.nodes)) return { allowed: false, reason: "请等待本地图片上传完成后再分享" };
-    if (project?.nodes.some((node) => node.type === "video" && node.metadata?.videoMuteRequestId)) return { allowed: false, reason: "请等待视频静音完成后再分享" };
+export function shareCanvasProjectStatus(sync?: CanvasProjectSync): { allowed: true; revision: number } | { allowed: false; reason: string } {
     if (typeof sync?.serverRevision !== "number" || sync.dirty || sync.pending || sync.saving || sync.conflict || sync.unknownRequest) return { allowed: false, reason: "等待画布保存后再分享" };
     return { allowed: true, revision: sync.serverRevision };
 }
