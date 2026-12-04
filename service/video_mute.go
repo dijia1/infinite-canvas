@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log"
 	"os"
@@ -15,6 +14,7 @@ import (
 	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss"
 	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss/retry"
 	"github.com/basketikun/infinite-canvas/config"
+	"github.com/basketikun/infinite-canvas/internal/canvasdocument"
 	"github.com/basketikun/infinite-canvas/model"
 	"github.com/basketikun/infinite-canvas/repository"
 	"github.com/google/uuid"
@@ -60,21 +60,19 @@ func StartCanvasVideoMute(ctx context.Context, user PortalUser, projectID, reque
 			return VideoMuteView{}, safeMessageError{message: "视频静音需要 OSS 存储"}
 		}
 		// The saved marker authorizes this particular node and survives a lost response.
-		var document struct {
-			Nodes []struct {
-				ID       string
-				Type     string
-				Metadata struct {
-					MediaID            string
-					VideoMuteRequestID string
-				}
+		nodes, _, err := canvasdocument.DecodeNodes[struct {
+			ID       string
+			Type     string
+			Metadata struct {
+				MediaID            string
+				VideoMuteRequestID string
 			}
-		}
-		if err := json.Unmarshal(project.Document, &document); err != nil {
+		}](project.Document)
+		if err != nil {
 			return VideoMuteView{}, err
 		}
 		matched := false
-		for _, node := range document.Nodes {
+		for _, node := range nodes {
 			if node.ID == input.NodeID && node.Type == "video" &&
 				node.Metadata.MediaID == input.MediaID && node.Metadata.VideoMuteRequestID == requestID {
 				matched = true

@@ -1,10 +1,8 @@
 package repository
 
 import (
-	"encoding/json"
 	"errors"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/basketikun/infinite-canvas/model"
@@ -13,54 +11,14 @@ import (
 )
 
 var ErrCanvasMediaUnavailable = errors.New("canvas media is missing or unavailable")
-var ErrCanvasMediaInvalidDocument = errors.New("canvas media document is invalid")
 
 const canvasMediaCleanupDelay = 5 * time.Minute
-
-// CanvasDocumentMediaIDs fails closed so malformed persisted JSON cannot make
-// referenced media appear safe to delete. Image nodes without media IDs may
-// contain external images and do not own a stored-media reference.
-func CanvasDocumentMediaIDs(document []byte) (map[string]struct{}, error) {
-	var parsed *struct {
-		Nodes []struct {
-			Type     string         `json:"type"`
-			Metadata map[string]any `json:"metadata"`
-		} `json:"nodes"`
-	}
-	if err := json.Unmarshal(document, &parsed); err != nil || parsed == nil {
-		return nil, ErrCanvasMediaInvalidDocument
-	}
-	ids := make(map[string]struct{})
-	for _, node := range parsed.Nodes {
-		if node.Type != "image" && node.Type != "video" {
-			continue
-		}
-		keys := []string{"mediaId"}
-		if node.Type == "video" {
-			keys = append(keys, "videoOriginalMediaId", "videoMutedMediaId")
-		}
-		for _, key := range keys {
-			raw := node.Metadata[key]
-			if raw == nil {
-				continue
-			}
-			id, ok := raw.(string)
-			if !ok {
-				return nil, ErrCanvasMediaInvalidDocument
-			}
-			if id = strings.TrimSpace(id); id != "" {
-				ids[id] = struct{}{}
-			}
-		}
-	}
-	return ids, nil
-}
 
 type canvasMediaChange struct {
 	ownerUID                string
 	projectID               string
 	before, after           map[string]struct{}
-	beforeNodes, afterNodes []canvasImageReference
+	beforeNodes, afterNodes []canvasDocumentNode
 	unchanged               map[string]bool
 }
 
@@ -68,24 +26,16 @@ func newCanvasMediaChange(ownerUID, projectID string, before, after []byte) (can
 	change := canvasMediaChange{ownerUID: ownerUID, projectID: projectID, before: make(map[string]struct{})}
 	var err error
 	if before != nil {
-		change.before, err = CanvasDocumentMediaIDs(before)
+		change.beforeNodes, change.before, err = readCanvasMediaChangeDocument(before)
 		if err != nil {
 			return change, err
 		}
 	}
-	change.after, err = CanvasDocumentMediaIDs(after)
+	change.afterNodes, change.after, err = readCanvasMediaChangeDocument(after)
 	if err != nil {
 		return change, err
 	}
-	change.beforeNodes, err = canvasImageReferences(before)
-	if err != nil {
-		return change, err
-	}
-	change.afterNodes, err = canvasImageReferences(after)
-	if err != nil {
-		return change, err
-	}
-	previous := map[string]canvasImageReference{}
+	previous := map[string]canvasDocumentNode{}
 	for _, node := range change.beforeNodes {
 		previous[node.ID] = node
 	}
@@ -178,7 +128,7 @@ func applyCanvasMediaChanges(tx *gorm.DB, changes []canvasMediaChange) error {
 		byPublicID[item.ID] = item
 	}
 	for _, change := range changes {
-		previous := map[string]canvasImageReference{}
+		previous := map[string]canvasDocumentNode{}
 		for _, node := range change.beforeNodes {
 			previous[node.ID] = node
 		}
