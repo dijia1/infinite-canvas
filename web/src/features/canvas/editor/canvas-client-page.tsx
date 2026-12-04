@@ -289,7 +289,7 @@ function InfiniteCanvasPage() {
     const canvasSharing = useQuery({
         queryKey: canvasRevisionKey(canvasScope), queryFn: ({ signal }) => fetchCanvasRevision(canvasScope, signal),
         enabled: Boolean(ownerUid && projectId), retry: false,
-        // Only a shared canvas has other people adding sidebar uploads, and only
+        // Only a shared canvas has other people changing sidebar materials, and only
         // an open sidebar shows them.
         refetchInterval: (query) => query.state.data?.shared && canvasMaterialsOpen ? 5_000 : false,
     });
@@ -2354,7 +2354,8 @@ function InfiniteCanvasPage() {
                 {ownerUid ? <>
                     <CanvasInviteDialog scope={canvasScope} title={currentProject?.title} open={canvasInviteOpen} onClose={() => setCanvasInviteOpen(false)} />
                     <CanvasMaterialPanel key={JSON.stringify([ownerUid, projectId])} scope={canvasScope} open={canvasMaterialsOpen} onClose={() => setCanvasMaterialsOpen(false)}
-                        revision={projectSync?.serverRevision ?? undefined} materialsVersion={canvasSharing.data?.materials} referencedIDs={materialIDs} onLocate={locateMaterial} onDragAsset={isProjectReadonly ? undefined : onCanvasMaterialDrag} />
+                        revision={projectSync?.serverRevision ?? undefined} materialsVersion={canvasSharing.data?.materials} favoritesVersion={canvasSharing.data?.materialFavorites}
+                        canAddFavorite={canvasSharing.data?.materialFavoritesEnabled} referencedIDs={materialIDs} onLocate={locateMaterial} onDragAsset={isProjectReadonly ? undefined : onCanvasMaterialDrag} />
                 </> : null}
 
                 <InfiniteCanvas

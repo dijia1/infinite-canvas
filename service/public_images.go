@@ -273,7 +273,7 @@ func DeletePublicImage(ctx context.Context, id string) error {
 	}
 	actor, _ := PortalUserFromContext(ctx)
 	media, err := repository.PreparePublicImageDeletion(id, time.Now().UTC(), actor.UID)
-	if errors.Is(err, repository.ErrPublicImageCanvasReferenced) {
+	if errors.Is(err, repository.ErrPublicImageCanvasReferenced) || errors.Is(err, repository.ErrCanvasMaterialFavorited) {
 		return safeMessageError{message: err.Error()}
 	}
 	if err != nil {

@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 
+	"github.com/basketikun/infinite-canvas/config"
 	"github.com/basketikun/infinite-canvas/model"
 	"github.com/basketikun/infinite-canvas/repository"
 	"gorm.io/gorm"
@@ -19,7 +20,9 @@ func GetSharedCanvas(scope repository.CanvasScope) (model.CanvasProject, error) 
 }
 
 func SharedCanvasRevision(scope repository.CanvasScope) (repository.SharedCanvasState, error) {
-	return repository.ReadSharedCanvas(scope, nil)
+	state, err := repository.ReadSharedCanvas(scope, nil)
+	state.MaterialFavoritesEnabled = config.Cfg.CanvasMaterialFavoritesEnabled
+	return state, err
 }
 
 func SetCanvasShared(scope repository.CanvasScope, value bool) error {

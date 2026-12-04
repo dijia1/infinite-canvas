@@ -162,11 +162,22 @@ func HasCanvasMaterialRegistration(scope CanvasScope, mediaID string) (bool, err
 	if err != nil {
 		return false, err
 	}
+	return hasCanvasMaterialRegistration(db, scope, mediaID)
+}
+
+func hasCanvasMaterialRegistration(db *gorm.DB, scope CanvasScope, mediaID string) (bool, error) {
 	result := scope.rows(db).Select("id").Where("media_id = ?", mediaID).Limit(1).Find(&model.CanvasMaterial{})
 	return result.RowsAffected != 0, result.Error
 }
 
 func CanvasVisibleMaterialIDs(document []byte) (map[string]bool, map[string]bool, error) {
+	media, public, _, err := CanvasMaterialReferences(document)
+	return media, public, err
+}
+
+// mutedOrigins includes only active muted versions. The other side of a pair
+// is retained by the document but does not represent another visible node.
+func CanvasMaterialReferences(document []byte) (media, public map[string]bool, mutedOrigins map[string]string, err error) {
 	var parsed struct {
 		Nodes []struct {
 			Type     string `json:"type"`
@@ -174,13 +185,15 @@ func CanvasVisibleMaterialIDs(document []byte) (map[string]bool, map[string]bool
 				MediaID    string `json:"mediaId"`
 				PublicID   string `json:"publicImageId"`
 				StorageKey string `json:"storageKey"`
+				OriginalID string `json:"videoOriginalMediaId"`
+				MutedID    string `json:"videoMutedMediaId"`
 			} `json:"metadata"`
 		} `json:"nodes"`
 	}
 	if err := json.Unmarshal(document, &parsed); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	media, public := map[string]bool{}, map[string]bool{}
+	media, public, mutedOrigins = map[string]bool{}, map[string]bool{}, map[string]string{}
 	for _, node := range parsed.Nodes {
 		if node.Type != "image" && node.Type != "video" {
 			continue
@@ -191,11 +204,14 @@ func CanvasVisibleMaterialIDs(document []byte) (map[string]bool, map[string]bool
 			public[meta.PublicID] = true
 		case meta.MediaID != "":
 			media[meta.MediaID] = true
+			if node.Type == "video" && meta.MediaID == meta.MutedID && meta.OriginalID != "" && meta.OriginalID != meta.MutedID {
+				mutedOrigins[meta.MutedID] = meta.OriginalID
+			}
 		case strings.HasPrefix(meta.StorageKey, "media:"):
 			if id := strings.SplitN(strings.TrimPrefix(meta.StorageKey, "media:"), ":", 2)[0]; id != "" {
 				media[id] = true
 			}
 		}
 	}
-	return media, public, nil
+	return media, public, mutedOrigins, nil
 }

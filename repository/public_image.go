@@ -155,6 +155,9 @@ func DeletePublicImageAndMedia(publicImageID, mediaID string) error {
 		if canvasHeld {
 			return ErrPublicImageCanvasReferenced
 		}
+		if err := ensureCanvasMaterialNotFavorited(tx, item.ID); err != nil {
+			return err
+		}
 		importing, err := publicImageImportReferenced(tx, item.ID, time.Now().UTC())
 		if err != nil {
 			return err
@@ -190,6 +193,9 @@ func PreparePublicImageDeletion(publicID string, current time.Time, actorUID ...
 			return err
 		}
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&media, "id = ?", public.MediaID).Error; err != nil {
+			return err
+		}
+		if err := ensureCanvasMaterialNotFavorited(tx, media.ID); err != nil {
 			return err
 		}
 		canvasHeld, err := publicImageCanvasReferenced(tx, public.ID, media.ID)

@@ -54,16 +54,18 @@ export function CanvasVideoControls({ videoRef, playing, onTogglePlayback }: {
     const time = Math.min(media.time, media.duration);
     const progress = media.duration > 0 ? `${formatTime(time)} / ${formatTime(media.duration)}` : formatTime(time);
     const silent = media.muted || media.volume === 0;
+    const playbackLabel = playing ? "暂停视频" : "播放视频";
     return (
         <div className="pointer-events-none absolute inset-0 text-white"
             onMouseDown={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
-            <button type="button" aria-label={playing ? "暂停视频" : "播放视频"} onClick={onTogglePlayback}
-                className={playing
-                    ? `${buttonClass} absolute bottom-1 left-2 z-10`
-                    : "pointer-events-auto absolute left-1/2 top-1/2 z-10 flex size-12 max-h-[42%] max-w-[32%] -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/65 hover:bg-black/85 focus-visible:outline focus-visible:outline-white"}>
+            <button type="button" aria-label={`${playbackLabel}（中央）`} onClick={onTogglePlayback}
+                className="pointer-events-auto absolute left-1/2 top-1/2 z-10 flex size-12 max-h-[42%] max-w-[32%] -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/65 hover:bg-black/85 focus-visible:outline focus-visible:outline-white">
                 {playing ? <Pause aria-hidden="true" className="size-4" /> : <Play aria-hidden="true" className="size-5 fill-current" />}
             </button>
-            <div className={`absolute inset-x-0 bottom-0 flex h-12 items-center gap-1.5 bg-gradient-to-t from-black/90 to-transparent px-2 pt-4 pb-1 ${playing ? "pl-10" : ""}`}>
+            <div className="absolute inset-x-0 bottom-0 flex h-12 items-center gap-1.5 bg-gradient-to-t from-black/90 to-transparent px-2 pt-4 pb-1">
+                <button type="button" aria-label={`${playbackLabel}（控制栏）`} className={buttonClass} onClick={onTogglePlayback}>
+                    {playing ? <Pause aria-hidden="true" className="size-4" /> : <Play aria-hidden="true" className="size-4 fill-current" />}
+                </button>
                 <input type="range" aria-label="视频进度" aria-valuetext={progress}
                     min={0} max={media.duration} step={0.01} value={time} disabled={media.duration <= 0}
                     className="pointer-events-auto h-7 min-w-0 flex-1 cursor-pointer accent-white disabled:pointer-events-none"

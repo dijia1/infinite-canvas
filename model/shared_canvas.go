@@ -26,6 +26,13 @@ type CanvasMaterial struct {
 	CreatedAt   time.Time
 }
 
+type CanvasMaterialFavorite struct {
+	OwnerUID  string `gorm:"primaryKey"`
+	ProjectID string `gorm:"primaryKey"`
+	MediaID   string `gorm:"primaryKey;index"`
+	PublicID  string
+}
+
 type SharedCanvasSummary struct {
 	CanvasSummary
 	OwnerUID  string `json:"ownerUid"`

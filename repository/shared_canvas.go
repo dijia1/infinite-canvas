@@ -76,7 +76,9 @@ type SharedCanvasState struct {
 	// Materials is a fingerprint of the sidebar uploads. Adding or removing one
 	// leaves the canvas revision alone, so pages compare this value instead of
 	// reloading the whole material list on a timer.
-	Materials string `json:"materials"`
+	Materials                string `json:"materials"`
+	MaterialFavoritesEnabled bool   `json:"materialFavoritesEnabled"`
+	MaterialFavorites        string `json:"materialFavorites"`
 }
 
 func ReadSharedCanvas(scope CanvasScope, project *model.CanvasProject) (SharedCanvasState, error) {
@@ -92,7 +94,8 @@ func ReadSharedCanvas(scope CanvasScope, project *model.CanvasProject) (SharedCa
 	var state SharedCanvasState
 	err = scope.readable(db).
 		Select("canvas_projects.revision, s.project_id IS NOT NULL AS shared, COALESCE(NULLIF(m.display_name, ''), canvas_projects.owner_uid) AS owner_name, " +
-			"COALESCE((SELECT md5(string_agg(cm.id, ',' ORDER BY cm.id)) FROM canvas_materials cm WHERE cm.owner_uid = canvas_projects.owner_uid AND cm.project_id = canvas_projects.id AND cm.media_id <> ''), '') AS materials").
+			"COALESCE((SELECT md5(string_agg(cm.id, ',' ORDER BY cm.id)) FROM canvas_materials cm WHERE cm.owner_uid = canvas_projects.owner_uid AND cm.project_id = canvas_projects.id AND cm.media_id <> ''), '') AS materials, " +
+			"COALESCE((SELECT md5(string_agg(cf.media_id, ',' ORDER BY cf.media_id)) FROM canvas_material_favorites cf WHERE cf.owner_uid = canvas_projects.owner_uid AND cf.project_id = canvas_projects.id), '') AS material_favorites").
 		Joins("LEFT JOIN shared_canvases s ON s.owner_uid = canvas_projects.owner_uid AND s.project_id = canvas_projects.id").
 		Joins("LEFT JOIN portal_members m ON m.user_uid = canvas_projects.owner_uid").
 		Take(&state).Error
@@ -173,6 +176,9 @@ func UpdateSharedCanvasViewers(scope CanvasScope, invite []string, remove string
 
 func deleteCanvasSharing(tx *gorm.DB, scope CanvasScope) error {
 	if err := clearCanvasSharing(tx, scope); err != nil {
+		return err
+	}
+	if err := scope.rows(tx).Delete(&model.CanvasMaterialFavorite{}).Error; err != nil {
 		return err
 	}
 	return scope.rows(tx).Delete(&model.CanvasMaterial{}).Error

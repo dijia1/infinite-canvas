@@ -25,6 +25,12 @@ docker compose -f docker-compose.local.yml logs --tail=100 app
 
 若只是旧版本在 Docker 同时启动时后端退出，数据库恢复健康后可用 `docker compose -f docker-compose.local.yml restart app` 临时恢复。新版镜像会管理前后端退出联动；健康检查失败本身不会触发 Docker 重启，不能把 healthcheck 当作进程监护。
 
+## 开启画布素材收藏
+
+先使用迁移入口发布支持 `canvas_material_favorites` 表及删除保护的兼容镜像。确认线上运行和回退候选镜像均包含删除保护后，再设置 `CANVAS_MATERIAL_FAVORITES_ENABLED=true`，使用现有镜像重新创建 `app` 容器并检查健康状态。
+
+首次创建收藏后，兼容镜像是回退的最低版本。关闭开关会暂停新增收藏，已有收藏仍可查看、取消并继续保护素材。旧镜像的删除代码无法识别收藏引用，不能作为回退候选。
+
 ## OSS 公网区域 Endpoint
 
 `OSS_PUBLIC_ENDPOINT` 填写区域 Endpoint，不包含 Bucket 名。公网客户端使用 SDK 默认的虚拟主机寻址，由 `OSS_BUCKET` 自动拼接完整资源域名，不再使用自定义域名模式。例如：

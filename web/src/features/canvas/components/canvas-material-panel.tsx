@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type PointerEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Button, Dropdown, Empty, Progress, Segmented, Spin } from "antd";
-import { Download, Image, Images, LocateFixed, Trash2, Upload, Video } from "lucide-react";
+import { Download, Image, Images, LocateFixed, Star, Trash2, Upload, Video } from "lucide-react";
 import { saveAs } from "file-saver";
-import { canvasMaterialAccess, canvasMaterialsKey, canvasMaterialURL, fetchCanvasMaterials, isCanvasAccessRevoked, removeCanvasMaterial, uploadCanvasMaterial, type CanvasMaterial, type CanvasScope } from "@/services/api/shared-canvas";
+import { canvasMaterialAccess, canvasMaterialsKey, canvasMaterialURL, canvasRevisionKey, fetchCanvasMaterials, isCanvasAccessRevoked, removeCanvasMaterial, setCanvasMaterialFavorite, uploadCanvasMaterial, type CanvasMaterial, type CanvasScope } from "@/services/api/shared-canvas";
 import { createDownloadQueue } from "@/services/download-queue";
 import { readImageDownload } from "@/services/image-download";
 import { issueVideoDownload } from "@/services/video-download";
@@ -23,6 +23,8 @@ type PanelProps = {
     revision?: number;
     // Fingerprint of the sidebar uploads; it changes when anyone adds or removes one.
     materialsVersion?: string;
+    favoritesVersion?: string;
+    canAddFavorite?: boolean;
     referencedIDs: ReadonlySet<string>;
     onLocate: (id: string) => void;
     onDragAsset?: (asset: MediaAsset | null) => void;
@@ -49,11 +51,15 @@ function MaterialThumbnail({ url }: { url: string }) {
     return failed ? null : <img src={src} alt="" draggable={false} loading="lazy" className="absolute inset-0 size-full object-cover" onError={() => setFailed(true)} />;
 }
 
-export function CanvasMaterialPanel({ scope, open, onClose, revision, materialsVersion, referencedIDs, onLocate, onDragAsset, onAccessRevoked }: PanelProps) {
+export function CanvasMaterialPanel({ scope, open, onClose, revision, materialsVersion, favoritesVersion, canAddFavorite, referencedIDs, onLocate, onDragAsset, onAccessRevoked }: PanelProps) {
     const { message, modal } = App.useApp();
+    const queryClient = useQueryClient();
     const { ownerUid, projectId } = scope;
     const list = useRef<HTMLDivElement>(null);
-    const [category, setCategory] = useState<"upload" | "generated">("upload");
+    const [category, setCategory] = useState<"upload" | "generated" | "favorites">("upload");
+    const showFavorites = Boolean(canAddFavorite || favoritesVersion);
+    const currentCategory = category === "favorites" && !showFavorites ? "upload" : category;
+    const favoritesOnly = currentCategory === "favorites";
     const [selected, setSelected] = useState<Set<string>>(new Set());
     const [box, setBox] = useState<{ left: number; top: number; width: number; height: number }>();
     const boxDrag = useRef<{ x: number; y: number; base: Set<string>; moved: boolean } | null>(null);
@@ -64,8 +70,8 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, materialsV
     const previewRequest = useRef<AbortController | null>(null);
     const loadAccess = useCallback((id: string, signal: AbortSignal) => canvasMaterialAccess({ ownerUid, projectId }, id, false, signal), [ownerUid, projectId]);
     const materials = useQuery({
-        queryKey: canvasMaterialsKey(scope),
-        queryFn: ({ signal }) => fetchCanvasMaterials(scope, signal),
+        queryKey: canvasMaterialsKey(scope, favoritesOnly),
+        queryFn: ({ signal }) => fetchCanvasMaterials(scope, signal, favoritesOnly),
         enabled: open,
         retry: false,
     });
@@ -73,10 +79,31 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, materialsV
     // The list is reloaded when the canvas or its sidebar uploads change, not on a timer.
     useEffect(() => {
         if (open && (revision !== undefined || materialsVersion !== undefined)) void refetch();
-    }, [open, refetch, revision, materialsVersion]);
+    }, [open, refetch, revision, materialsVersion, favoritesVersion]);
     useEffect(() => {
         if (open && isCanvasAccessRevoked(materials.error)) onAccessRevoked?.();
     }, [materials.error, onAccessRevoked, open]);
+    useEffect(() => {
+        if (!materials.data) return;
+        const available = new Set(materials.data.map((item) => item.id));
+        setSelected((previous) => {
+            const next = new Set([...previous].filter((id) => available.has(id)));
+            return next.size === previous.size ? previous : next;
+        });
+    }, [materials.data]);
+    const favorite = useMutation({
+        mutationFn: (item: CanvasMaterial) => setCanvasMaterialFavorite(scope, item.id, !item.favorited),
+        onSuccess: (_, item) => {
+            if (favoritesOnly && item.favorited) setSelected((previous) => {
+                const next = new Set(previous);
+                next.delete(item.id);
+                return next;
+            });
+            void queryClient.invalidateQueries({ queryKey: canvasMaterialsKey(scope) });
+            void queryClient.invalidateQueries({ queryKey: canvasRevisionKey(scope) });
+        },
+        onError: (error) => message.error(error.message),
+    });
 
     const queue = useMemo(() => createDownloadQueue(async (target: DownloadTarget, signal) => {
         const access = await canvasMaterialAccess({ ownerUid, projectId }, target.id, true, signal, target.filename);
@@ -93,9 +120,7 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, materialsV
 
     const days = new Map<string, CanvasMaterial[]>();
     for (const item of materials.data ?? []) {
-        if (item.source !== category) continue;
-        // Uploaded entries stay visible after their last node is removed.
-        if (item.referenced && !item.uploader && !referencedIDs.has(item.id)) continue;
+        if (!favoritesOnly && item.source !== currentCategory) continue;
         const date = new Date(item.createdAt);
         const label = Number.isNaN(date.getTime()) ? "日期未知" : dateLabel.format(date);
         const group = days.get(label) ?? [];
@@ -112,7 +137,7 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, materialsV
         return next;
     });
     const downloadItems = (ids: Iterable<string>) => {
-        const available = new Map(materials.data?.filter((item) => item.uploader || referencedIDs.has(item.id)).map((item) => [item.id, item]));
+        const available = new Map(materials.data?.map((item) => [item.id, item]));
         const targets: DownloadTarget[] = [];
         let skipped = 0;
         for (const id of ids) {
@@ -239,12 +264,13 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, materialsV
     };
 
     return <>
-        <MaterialDrawer open={open} title="画布素材" closeLabel="关闭画布素材" onClose={onClose} side="right" dropHandlers={dropHandlers}>
+        <MaterialDrawer open={open} title="画布素材" closeLabel="关闭画布素材" onClose={onClose} side="right" dropHandlers={dropHandlers} header={
+            <Segmented block aria-label="画布素材分类" value={currentCategory} onChange={setCategory} options={[{ label: "素材", value: "upload" }, { label: "成品", value: "generated" }, ...(showFavorites ? [{ label: "收藏", value: "favorites" as const }] : [])]} />
+        }>
             {dropping ? <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center border-2 border-dashed border-blue-500 bg-background/85">
                 <span className="flex items-center gap-2 text-sm"><Upload className="size-4" />{upload ? "上一批还在上传" : "松开上传到素材栏"}</span>
             </div> : null}
-            <div className="flex flex-col gap-3 border-b border-stone-200 p-4 dark:border-stone-800">
-                <Segmented block value={category} onChange={setCategory} options={[{ label: "素材", value: "upload" }, { label: "成品", value: "generated" }]} />
+            {selected.size || upload || download ? <div className="flex flex-col gap-3 border-b border-stone-200 p-4 dark:border-stone-800">
                 {selected.size ? <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <Button type="primary" icon={<Download className="size-4" />} disabled={downloading} onClick={() => downloadItems(selected)}>下载 {selected.size} 项</Button>
                     <Button onClick={() => setSelected(new Set())}>取消选择</Button>
@@ -259,12 +285,12 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, materialsV
                         <Button size="small" onClick={queue.dismiss}>关闭进度</Button>
                     </div>}
                 </div> : null}
-            </div>
+            </div> : null}
             <div ref={list} className="relative min-h-0 flex-1 select-none space-y-5 overflow-y-auto p-4" onPointerDown={beginBox} onPointerMove={moveBox} onPointerUp={endBox} onPointerCancel={endBox}>
                 {box ? <div aria-hidden className="pointer-events-none absolute z-10 border border-blue-500 bg-blue-500/15" style={box} /> : null}
                 {materials.isPending && open ? <div className="text-center"><Spin /></div> : materials.isError ? <div role="alert" className="space-y-2 text-sm">
                     <p>{materials.error.message}</p><Button size="small" onClick={() => void refetch()}>重新加载</Button>
-                </div> : !days.size ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={category === "generated" ? "暂无成品" : "暂无素材"} /> : null}
+                </div> : !days.size ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={favoritesOnly ? "暂无收藏" : currentCategory === "generated" ? "暂无成品" : "暂无素材"} /> : null}
                 {Array.from(days, ([day, items]) => {
                     return <section key={day} className="space-y-3">
                         <h3 className="text-sm font-medium">{day}</h3>
@@ -281,11 +307,12 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, materialsV
                                             { key: "locate", label: "定位到画布", icon: <LocateFixed className="size-4" />, disabled: !referencedIDs.has(item.id), onClick: () => onLocate(item.id) },
                                             // Right-clicking one of several selected items acts on the whole selection.
                                             { key: "download", label: isSelected && selected.size > 1 ? `下载 ${selected.size} 项` : "下载", icon: <Download className="size-4" />, disabled: downloading, onClick: () => downloadItems(isSelected && selected.size > 1 ? selected : [item.id]) },
+                                            ...(canAddFavorite || item.favorited ? [{ key: "favorite", label: item.favorited ? "取消收藏" : "添加到收藏", icon: <Star className="size-4" />, disabled: favorite.isPending || materials.isFetching, onClick: () => favorite.mutate(item) }] : []),
                                             ...(item.canRemove ? [{ key: "remove", label: "移除", danger: true, icon: <Trash2 className="size-4" />, onClick: () => modal.confirm({
                                                 title: "移除上传登记？", content: filename, okText: "移除", cancelText: "取消",
                                                 onOk: async () => {
                                                     try {
-                                                        await removeCanvasMaterial(scope, item.id);
+                                                        await removeCanvasMaterial(scope, item.registrationMediaId || item.id);
                                                         void refetch();
                                                     } catch (error) {
                                                         message.error(error instanceof Error ? error.message : "移除素材失败");
@@ -305,6 +332,7 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, materialsV
                                                     {item.previewUrl ? <MaterialThumbnail url={canvasMaterialURL(item.previewUrl)} /> : null}
                                                     {type === "video" ? <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 text-[10px] leading-4 text-white">{item.duration > 0 ? formatMaterialDuration(item.duration) : "视频"}</span> : null}
                                                     {item.uploader ? <span className="absolute left-1 top-1 max-w-[70%] truncate rounded bg-black/70 px-1 text-[10px] leading-4 text-white" title={item.uploader}>{item.uploader}</span> : null}
+                                                    {item.favorited && !favoritesOnly && !isSelected ? <span aria-label="已收藏" className="absolute right-1 top-1 rounded bg-black/70 p-0.5 text-amber-300"><Star className="size-3 fill-current" /></span> : null}
                                                     {isSelected ? <span aria-hidden className="absolute right-1 top-1 grid size-4 place-items-center rounded border border-white bg-blue-600 text-xs text-white">✓</span> : null}
                                                 </div>
                                             </button>

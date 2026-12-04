@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/basketikun/infinite-canvas/config"
 	"github.com/basketikun/infinite-canvas/repository"
 	"github.com/basketikun/infinite-canvas/service"
 )
@@ -20,7 +21,15 @@ func sharedCanvasMaterialRequest(w http.ResponseWriter, r *http.Request, scope r
 	case "graph-media-access":
 		result, err = service.CanvasGraphMediaAccess(ctx, scope)
 	case "materials":
-		result, err = service.ListCanvasMaterials(ctx, scope)
+		result, err = service.ListCanvasMaterials(ctx, scope, r.URL.Query().Get("view") == "favorites")
+	case "material-favorite-add":
+		if !config.Cfg.CanvasMaterialFavoritesEnabled {
+			FailStatus(w, http.StatusForbidden, "画布收藏暂未开放")
+			return
+		}
+		err = repository.AddCanvasMaterialFavorite(ctx, scope, id)
+	case "material-favorite-remove":
+		err = repository.RemoveCanvasMaterialFavorite(ctx, scope, id)
 	case "material-access":
 		result, err = service.CanvasMaterialAccess(ctx, scope, id, r.URL.Query().Get("download") == "1", r.URL.Query().Get("filename"))
 	case "material-content":

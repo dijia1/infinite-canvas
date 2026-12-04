@@ -2,7 +2,7 @@ import { appApiPath } from "@/lib/app-path";
 import type { CanvasProjectDetail, CanvasSummary } from "./canvas-projects";
 import type { CanvasShareRecipient } from "./canvas-share";
 import { uploadDirectlyToOSS } from "./direct-upload";
-import { ApiRequestError, apiDelete, apiGet, apiPost } from "./request";
+import { ApiRequestError, apiDelete, apiGet, apiPost, apiPut } from "./request";
 import { prepareVideoUpload, type VideoMediaAccess } from "./video-media";
 
 export type CanvasScope = { ownerUid: string; projectId: string };
@@ -24,6 +24,8 @@ export type CanvasMaterial = {
     uploader?: string;
     referenced: boolean;
     canRemove: boolean;
+    registrationMediaId?: string;
+    favorited?: boolean;
 };
 
 const root = "/api/v1/canvas/shared";
@@ -34,17 +36,21 @@ function canvasPath(scope: CanvasScope) {
 export const sharedCanvasListKey = ["shared-canvas-list"] as const;
 export const canvasRevisionKey = (scope: CanvasScope) => ["shared-canvas-revision", scope.ownerUid, scope.projectId] as const;
 export const canvasMembersKey = (scope: CanvasScope) => ["shared-canvas-members", scope.ownerUid, scope.projectId] as const;
-export const canvasMaterialsKey = (scope: CanvasScope) => ["canvas-materials", scope.ownerUid, scope.projectId] as const;
+export const canvasMaterialsKey = (scope: CanvasScope, favorites = false) => ["canvas-materials", scope.ownerUid, scope.projectId, ...(favorites ? ["favorites"] : [])] as const;
 export const fetchSharedCanvases = () => apiGet<SharedCanvasSummary[]>(root, undefined, { timeout: 10_000 });
 export const fetchSharedCanvas = (scope: CanvasScope, signal?: AbortSignal) => apiGet<CanvasProjectDetail>(canvasPath(scope), undefined, { timeout: 15_000, signal });
-export const fetchCanvasRevision = (scope: CanvasScope, signal?: AbortSignal) => apiGet<{ revision: number; shared: boolean; ownerName: string; materials: string }>(`${canvasPath(scope)}/revision`, undefined, { timeout: 10_000, signal });
+export const fetchCanvasRevision = (scope: CanvasScope, signal?: AbortSignal) => apiGet<{ revision: number; shared: boolean; ownerName: string; materials: string; materialFavorites: string; materialFavoritesEnabled: boolean }>(`${canvasPath(scope)}/revision`, undefined, { timeout: 10_000, signal });
 export const publishSharedCanvas = (scope: CanvasScope) => apiPost(`${canvasPath(scope)}/sharing`);
 export const unpublishSharedCanvas = (scope: CanvasScope) => apiDelete(`${canvasPath(scope)}/sharing`);
 export const fetchCanvasViewers = (scope: CanvasScope) => apiGet<CanvasShareRecipient[]>(`${canvasPath(scope)}/members`);
 export const inviteCanvasViewers = (scope: CanvasScope, recipientUserUids: string[]) => apiPost(`${canvasPath(scope)}/members`, { recipientUserUids });
 export const removeCanvasViewer = (scope: CanvasScope, uid: string) => apiDelete(`${canvasPath(scope)}/members/${encodeURIComponent(uid)}`);
-export const fetchCanvasMaterials = (scope: CanvasScope, signal?: AbortSignal) => apiGet<CanvasMaterial[]>(`${canvasPath(scope)}/materials`, undefined, { timeout: 20_000, signal });
+export const fetchCanvasMaterials = (scope: CanvasScope, signal?: AbortSignal, favorites = false) => apiGet<CanvasMaterial[]>(`${canvasPath(scope)}/materials`, favorites ? { view: "favorites" } : undefined, { timeout: 20_000, signal });
 export const removeCanvasMaterial = (scope: CanvasScope, id: string) => apiDelete(`${canvasPath(scope)}/materials/${encodeURIComponent(id)}`);
+export function setCanvasMaterialFavorite(scope: CanvasScope, id: string, favorite: boolean) {
+    const path = `${canvasPath(scope)}/materials/${encodeURIComponent(id)}/favorite`;
+    return favorite ? apiPut(path, {}) : apiDelete(path);
+}
 export const isCanvasAccessRevoked = (error: unknown) => error instanceof ApiRequestError && (error.status === 403 || error.status === 404);
 
 export function canvasMaterialURL(url: string) {

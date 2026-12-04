@@ -58,6 +58,8 @@ func New() *gin.Engine {
 	registerShared(http.MethodGet, "/materials/:id/access", "material-access")
 	registerShared(http.MethodGet, "/materials/:id/content", "material-content")
 	registerShared(http.MethodDelete, "/materials/:id", "material-remove")
+	registerShared(http.MethodPut, "/materials/:id/favorite", "material-favorite-add")
+	registerShared(http.MethodDelete, "/materials/:id/favorite", "material-favorite-remove")
 	registerShared(http.MethodPost, "/material-uploads", "material-intent")
 	registerShared(http.MethodPost, "/material-uploads/:id/complete", "material-complete")
 	registerShared(http.MethodPost, "/material-uploads/image", "material-image")

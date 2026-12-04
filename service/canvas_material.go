@@ -15,22 +15,24 @@ import (
 )
 
 type CanvasMaterialView struct {
-	ID          string  `json:"id"`
-	MediaID     string  `json:"mediaId"`
-	PublicID    string  `json:"publicImageId,omitempty"`
-	Source      string  `json:"source"`
-	Filename    string  `json:"filename"`
-	Title       string  `json:"title"`
-	CreatedAt   string  `json:"createdAt"`
-	ContentType string  `json:"contentType"`
-	Duration    float64 `json:"duration"`
-	Width       int     `json:"width"`
-	Height      int     `json:"height"`
-	Bytes       int64   `json:"bytes"`
-	PreviewURL  string  `json:"previewUrl,omitempty"`
-	Uploader    string  `json:"uploader,omitempty"`
-	Referenced  bool    `json:"referenced"`
-	CanRemove   bool    `json:"canRemove"`
+	ID                  string  `json:"id"`
+	MediaID             string  `json:"mediaId"`
+	PublicID            string  `json:"publicImageId,omitempty"`
+	Source              string  `json:"source"`
+	Filename            string  `json:"filename"`
+	Title               string  `json:"title"`
+	CreatedAt           string  `json:"createdAt"`
+	ContentType         string  `json:"contentType"`
+	Duration            float64 `json:"duration"`
+	Width               int     `json:"width"`
+	Height              int     `json:"height"`
+	Bytes               int64   `json:"bytes"`
+	PreviewURL          string  `json:"previewUrl,omitempty"`
+	Uploader            string  `json:"uploader,omitempty"`
+	Referenced          bool    `json:"referenced"`
+	CanRemove           bool    `json:"canRemove"`
+	RegistrationMediaID string  `json:"registrationMediaId,omitempty"`
+	Favorited           bool    `json:"favorited"`
 }
 
 func canvasMediaIDLists(media, public map[string]bool) ([]string, []string) {
@@ -44,12 +46,12 @@ func canvasMediaIDLists(media, public map[string]bool) ([]string, []string) {
 	return ids, publicIDs
 }
 
-func ListCanvasMaterials(ctx context.Context, scope repository.CanvasScope) ([]CanvasMaterialView, error) {
+func ListCanvasMaterials(ctx context.Context, scope repository.CanvasScope, favoritesOnly bool) ([]CanvasMaterialView, error) {
 	project, err := GetSharedCanvas(scope)
 	if err != nil {
 		return nil, err
 	}
-	refs, public, err := repository.CanvasVisibleMaterialIDs(project.Document)
+	refs, public, mutedOrigins, err := repository.CanvasMaterialReferences(project.Document)
 	if err != nil {
 		return nil, err
 	}
@@ -62,13 +64,43 @@ func ListCanvasMaterials(ctx context.Context, scope repository.CanvasScope) ([]C
 		return nil, err
 	}
 	byID := make(map[string]model.CanvasMaterial, len(registrations))
-	ids, publicIDs := canvasMediaIDLists(refs, public)
 	for _, item := range registrations {
 		byID[item.MediaID] = item
-		if !refs[item.MediaID] {
-			ids = append(ids, item.MediaID)
+	}
+	favorites, err := repository.ListCanvasMaterialFavorites(scope)
+	if err != nil {
+		return nil, err
+	}
+	favoriteIDs := make(map[string]bool, len(favorites))
+	for _, item := range favorites {
+		favoriteIDs[item.MediaID] = true
+	}
+	shown, shownPublic := map[string]bool{}, map[string]bool{}
+	if favoritesOnly {
+		for _, item := range favorites {
+			if item.PublicID != "" {
+				shownPublic[item.PublicID] = true
+			} else {
+				shown[item.MediaID] = true
+			}
+		}
+	} else {
+		for id := range refs {
+			shown[id] = true
+		}
+		for id := range byID {
+			shown[id] = true
+		}
+		shownPublic = public
+	}
+	fetchIDs := make(map[string]bool, len(shown)+len(mutedOrigins))
+	for id := range shown {
+		fetchIDs[id] = true
+		if origin := mutedOrigins[id]; origin != "" {
+			fetchIDs[origin] = true
 		}
 	}
+	ids, publicIDs := canvasMediaIDLists(fetchIDs, shownPublic)
 	media, publicImages, err := repository.ListCanvasMaterialMedia(scope, ids, publicIDs)
 	if err != nil {
 		return nil, err
@@ -77,6 +109,17 @@ func ListCanvasMaterials(ctx context.Context, scope repository.CanvasScope) ([]C
 	if len(media)+len(publicImages) == 0 {
 		return items, nil
 	}
+	mediaByID := make(map[string]model.Media, len(media))
+	for _, item := range media {
+		mediaByID[item.ID] = item
+	}
+	if !favoritesOnly {
+		for active, original := range mutedOrigins {
+			if mediaByID[active].ContentType == "video/mp4" && mediaByID[original].ContentType == "video/mp4" && !refs[original] {
+				delete(shown, original)
+			}
+		}
+	}
 	store, err := newImageStore()
 	if err != nil {
 		return nil, err
@@ -84,12 +127,22 @@ func ListCanvasMaterials(ctx context.Context, scope repository.CanvasScope) ([]C
 	names := make(map[string]string)
 	add := func(item model.Media, image model.PublicImage) error {
 		view := CanvasMaterialView{ID: item.ID, MediaID: item.ID, Source: string(item.Source), Title: item.Title, Filename: item.Filename, CreatedAt: item.CreatedAt,
-			ContentType: item.ContentType, Duration: item.Duration, Width: item.Width, Height: item.Height, Bytes: item.Bytes, Referenced: refs[item.ID]}
+			ContentType: item.ContentType, Duration: item.Duration, Width: item.Width, Height: item.Height, Bytes: item.Bytes, Referenced: refs[item.ID], Favorited: favoriteIDs[item.ID]}
+		registration, registered := byID[item.ID]
+		if original := mediaByID[mutedOrigins[item.ID]]; item.ContentType == "video/mp4" && original.ContentType == "video/mp4" {
+			view.Source, view.CreatedAt = string(original.Source), original.CreatedAt
+			if !registered && !refs[original.ID] && !favoritesOnly {
+				registration, registered = byID[original.ID]
+			}
+		}
 		if image.ID != "" {
-			view.ID, view.PublicID, view.Source, view.Title, view.Referenced = "public:"+image.ID, image.ID, "upload", image.Title, true
-		} else if registration, ok := byID[item.ID]; ok {
-			_, stillReferenced := retained[item.ID]
-			view.CanRemove = scope.IsOwner() || (registration.UploaderUID == scope.ActorUID && !stillReferenced && !view.Referenced)
+			view.ID, view.PublicID, view.Source, view.Title, view.Referenced = "public:"+image.ID, image.ID, "upload", image.Title, public[image.ID]
+		} else if registered {
+			_, stillReferenced := retained[registration.MediaID]
+			view.CanRemove = !favoritesOnly && (scope.IsOwner() || (registration.UploaderUID == scope.ActorUID && !stillReferenced && !view.Referenced))
+			if view.CanRemove {
+				view.RegistrationMediaID = registration.MediaID
+			}
 			name, known := names[registration.UploaderUID]
 			if !known {
 				member, found, err := repository.GetPortalMember(registration.UploaderUID)
@@ -115,6 +168,9 @@ func ListCanvasMaterials(ctx context.Context, scope repository.CanvasScope) ([]C
 		return nil
 	}
 	for _, item := range media {
+		if !shown[item.ID] {
+			continue
+		}
 		if err := add(item, model.PublicImage{}); err != nil {
 			return nil, err
 		}
@@ -190,7 +246,13 @@ func currentCanvasMaterial(scope repository.CanvasScope, id string) (model.Media
 	var mediaIDs, publicIDs []string
 	if key, ok := strings.CutPrefix(id, "public:"); ok {
 		if !public[key] {
-			return model.Media{}, gorm.ErrRecordNotFound
+			favorited, err := repository.HasCanvasMaterialFavorite(scope, id)
+			if err != nil {
+				return model.Media{}, err
+			}
+			if !favorited {
+				return model.Media{}, gorm.ErrRecordNotFound
+			}
 		}
 		publicIDs = []string{key}
 	} else {
@@ -200,7 +262,13 @@ func currentCanvasMaterial(scope repository.CanvasScope, id string) (model.Media
 				return model.Media{}, err
 			}
 			if !registered {
-				return model.Media{}, gorm.ErrRecordNotFound
+				favorited, err := repository.HasCanvasMaterialFavorite(scope, id)
+				if err != nil {
+					return model.Media{}, err
+				}
+				if !favorited {
+					return model.Media{}, gorm.ErrRecordNotFound
+				}
 			}
 		}
 		mediaIDs = []string{id}

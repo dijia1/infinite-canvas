@@ -94,6 +94,9 @@ func DeleteMedia(id string, contexts ...context.Context) error {
 		if held {
 			return errors.New("素材正在被画布素材栏或自动化流程使用")
 		}
+		if err := ensureCanvasMaterialNotFavorited(tx, item.ID); err != nil {
+			return err
+		}
 		if err := tx.Delete(&item).Error; err != nil {
 			return err
 		}
@@ -206,8 +209,9 @@ func ListExpiredPrivateMediaAfter(before time.Time, afterID string) ([]model.Med
 		return nil, err
 	}
 	items := make([]model.Media, 0)
-	err = db.Where("(cleanup_status = ? AND expires_at IS NOT NULL AND expires_at <= ?) OR (cleanup_status = ? AND (cleanup_lease_until IS NULL OR cleanup_lease_until <= ?))",
-		model.MediaCleanupActive, before.UTC(), model.MediaCleanupDeleting, before.UTC()).Where("id > ?", afterID).Order("id asc").Limit(100).Find(&items).Error
+	err = db.Where("((cleanup_status = ? AND expires_at IS NOT NULL AND expires_at <= ?) OR (cleanup_status = ? AND (cleanup_lease_until IS NULL OR cleanup_lease_until <= ?)))",
+		model.MediaCleanupActive, before.UTC(), model.MediaCleanupDeleting, before.UTC()).
+		Where("id > ? AND NOT EXISTS (SELECT 1 FROM canvas_material_favorites cf WHERE cf.media_id = media.id)", afterID).Order("id asc").Limit(100).Find(&items).Error
 	return items, err
 }
 
@@ -317,6 +321,13 @@ func ClaimCanvasMediaCleanupBatch(ids []string, current time.Time, lease time.Du
 		for _, item := range eligible {
 			if invalidOwners[item.OwnerUID] != nil {
 				continue
+			}
+			// A favorite can be added after candidate selection. Leave the
+			// original expiry in place so releasing the hold resumes cleanup.
+			if err := ensureCanvasMaterialNotFavorited(tx, item.ID); errors.Is(err, ErrCanvasMaterialFavorited) {
+				continue
+			} else if err != nil {
+				return err
 			}
 			preparing, err := imageTaskPreparingMediaReferenced(tx, item.ID)
 			if err != nil {
@@ -464,6 +475,9 @@ func PreparePrivateMediaDeletion(id, ownerUID string, current time.Time) (model.
 		}
 		if item.CleanupStatus == model.MediaCleanupDeleting {
 			return ErrCanvasMediaUnavailable
+		}
+		if err := ensureCanvasMaterialNotFavorited(tx, item.ID); err != nil {
+			return err
 		}
 		preparing, err := imageTaskPreparingMediaReferenced(tx, item.ID)
 		if err != nil {

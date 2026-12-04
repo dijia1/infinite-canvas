@@ -501,6 +501,9 @@ func DeletePrivateMedia(ctx context.Context, user PortalUser, id string) error {
 		return privateMediaDeleteFailure(id, err)
 	}
 	item, err = repository.PreparePrivateMediaDeletion(item.ID, item.OwnerUID, time.Now().UTC())
+	if errors.Is(err, repository.ErrCanvasMaterialFavorited) {
+		return safeMessageError{message: err.Error()}
+	}
 	if err != nil {
 		return safeMessageError{message: "素材正在使用或无法删除"}
 	}

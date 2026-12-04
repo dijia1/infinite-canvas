@@ -124,6 +124,7 @@ func MigrateDatabase() error {
 		&model.SharedCanvas{},
 		&model.SharedCanvasViewer{},
 		&model.CanvasMaterial{},
+		&model.CanvasMaterialFavorite{},
 		&model.CanvasSaveRequest{},
 		&model.Workflow{},
 		&model.WorkflowMediaRef{},
