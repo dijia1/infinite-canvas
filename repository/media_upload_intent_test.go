@@ -30,7 +30,7 @@ func TestCompleteMediaUploadIntentIsOwnerScopedAndIdempotent(t *testing.T) {
 	}
 }
 
-func TestListExpiredUncompletedMediaUploadIntentsExcludesCompletedItems(t *testing.T) {
+func TestListMediaUploadCleanupCandidatesIncludesExpiredCompletedIntents(t *testing.T) {
 	useRepositoryTestDB(t, newRepositoryTestConfig(t, "media_upload_intent"))
 	now := time.Now().UTC()
 	for _, item := range []model.MediaUploadIntent{
@@ -42,9 +42,9 @@ func TestListExpiredUncompletedMediaUploadIntentsExcludesCompletedItems(t *testi
 			t.Fatal(err)
 		}
 	}
-	items, err := ListExpiredUncompletedMediaUploadIntents(now.Format(time.RFC3339Nano))
-	if err != nil || len(items) != 1 || items[0].ID != "expired-pending" {
-		t.Fatalf("expired uncompleted = %#v, err %v", items, err)
+	items, err := ListMediaUploadCleanupCandidates(now, "")
+	if err != nil || len(items) != 2 || items[0].ID != "expired-completed" || items[1].ID != "expired-pending" {
+		t.Fatalf("cleanup candidates = %#v, err %v", items, err)
 	}
 }
 

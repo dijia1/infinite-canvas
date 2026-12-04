@@ -4,8 +4,7 @@ import test from "node:test";
 import axios from "axios";
 
 import { emptyWorkflowGraph } from "@/features/workflows/workflow-graph";
-import { ApiRequestError } from "./request";
-import { copyWorkflow, createWorkflow, createWorkflowRun, deleteWorkflow, deleteWorkflowRun, fetchWorkflow, fetchWorkflowRun, fetchWorkflowRuns, fetchWorkflowRunState, fetchWorkflows, fetchWorkflowVideos, retryWorkflowOutput, stopWorkflowRun, updateWorkflow, workflowRunErrorData } from "./workflows";
+import { copyWorkflow, createWorkflow, createWorkflowRun, deleteWorkflow, deleteWorkflowRun, fetchWorkflow, fetchWorkflowRun, fetchWorkflowRuns, fetchWorkflowRunState, fetchWorkflows, fetchWorkflowVideos, retryWorkflowOutput, stopWorkflowRun, updateWorkflow } from "./workflows";
 
 test("uses the workflow definition CRUD contract including pagination and optimistic revisions", async () => {
     const originalRequest = axios.request;
@@ -87,16 +86,6 @@ test("uses the workflow run contract and preserves retry request ids across tran
         axios.request = originalRequest;
     }
 });
-
-test("narrows stable workflow run conflict data at the workflow API boundary", () => {
-    const active = workflowRunErrorData(new ApiRequestError("active", 409, 1, { code: "workflow_run_scope_active", runId: "run-1" }));
-    assert.deepEqual(active, { code: "workflow_run_scope_active", runId: "run-1" });
-    assert.deepEqual(workflowRunErrorData(new ApiRequestError("revision", 400, 1, { code: "workflow_run_revision_required" })), { code: "workflow_run_revision_required" });
-    assert.deepEqual(workflowRunErrorData(new ApiRequestError("conflict", 409, 1, { code: "workflow_revision_conflict" })), { code: "workflow_revision_conflict" });
-    assert.equal(workflowRunErrorData(new ApiRequestError("other", 409, 1, { code: "unrelated_conflict" })), undefined);
-    assert.equal(workflowRunErrorData(new Error("offline")), undefined);
-});
-
 
 test("restarting a workflow sends the current revision and explicit source-run confirmation", async () => {
     const original = axios.request;

@@ -35,7 +35,7 @@ func TestVideoTaskCreationHoldsMediaAndIsIdempotent(t *testing.T) {
 	if err != nil || got.ID != item.ID {
 		t.Fatalf("%+v %v", got, err)
 	}
-	if _, claimed, err := ClaimCanvasMediaCleanup("reference", current, time.Minute); err != nil || claimed {
+	if _, claimed, err := claimSingleCanvasMedia("reference", current, time.Minute); err != nil || claimed {
 		t.Fatalf("held reference claimed: %v %v", claimed, err)
 	}
 	media, _, _ := GetMedia("reference")
@@ -140,7 +140,7 @@ func TestConcurrentVideoGenerationHashConflictWaitsForUniqueKeyWinner(t *testing
 }
 func TestVideoTaskCannotReferenceDeletingMedia(t *testing.T) {
 	item, current := videoFixture(t)
-	if _, claimed, err := ClaimCanvasMediaCleanup("reference", current, time.Minute); err != nil || !claimed {
+	if _, claimed, err := claimSingleCanvasMedia("reference", current, time.Minute); err != nil || !claimed {
 		t.Fatal(err)
 	}
 	if _, err := CreateVideoGenerationTask(item, model.OperationLog{ID: item.OperationLogID}, []string{"reference"}, nil); !errors.Is(err, ErrCanvasMediaUnavailable) {

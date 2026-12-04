@@ -1,42 +1,9 @@
 import type { WorkflowRunReplacement, WorkflowGraph, WorkflowList, WorkflowRecord, WorkflowRunDetail, WorkflowRunList, WorkflowRunScope, WorkflowRunState } from "@/features/workflows/types";
-import { ApiRequestError, apiDelete, apiGet, apiPost, apiPut } from "./request";
+import { apiDelete, apiGet, apiPost, apiPut } from "./request";
 
 export type CreateWorkflowInput = { name: string; graph?: WorkflowGraph; frameSchemaVersion?: 1 };
 export type UpdateWorkflowInput = { revision: number; name: string; graph: WorkflowGraph; frameSchemaVersion?: 1 };
 export type FetchWorkflowRunsOptions = { workflowId?: string; scope?: WorkflowRunScope; active?: boolean; signal?: AbortSignal };
-export type WorkflowRunErrorCode =
-    | "workflow_revision_conflict"
-    | "workflow_run_scope_active"
-    | "workflow_run_nodes_active"
-    | "workflow_run_request_mismatch"
-    | "workflow_run_revision_required"
-    | "workflow_frame_external_generation"
-    | "workflow_frame_not_runnable"
-    | "workflow_run_scope_required";
-export type WorkflowRunErrorData = {
-    code: WorkflowRunErrorCode;
-    runId?: string;
-    conflictNodeIds?: string[];
-    sourceNodeId?: string;
-    targetNodeId?: string;
-};
-
-const workflowRunErrorCodes = new Set<WorkflowRunErrorCode>([
-    "workflow_revision_conflict",
-    "workflow_run_scope_active",
-    "workflow_run_nodes_active",
-    "workflow_run_request_mismatch",
-    "workflow_run_revision_required",
-    "workflow_frame_external_generation",
-    "workflow_frame_not_runnable",
-    "workflow_run_scope_required",
-]);
-
-export function workflowRunErrorData(error: unknown): WorkflowRunErrorData | undefined {
-    if (!(error instanceof ApiRequestError) || !error.data || typeof error.data !== "object") return undefined;
-    const data = error.data as Partial<WorkflowRunErrorData>;
-    return typeof data.code === "string" && workflowRunErrorCodes.has(data.code as WorkflowRunErrorCode) ? data as WorkflowRunErrorData : undefined;
-}
 export type WorkflowVideoAsset = { id: string; source: "upload" | "generated"; contentType: string; bytes: number; duration: number; width: number; height: number; filename: string; title: string; createdAt: string };
 export type WorkflowVideoList = { items: WorkflowVideoAsset[]; total: number };
 

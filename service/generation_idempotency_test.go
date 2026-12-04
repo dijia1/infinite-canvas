@@ -373,9 +373,9 @@ func TestGenerationServicesReplayHashedTaskBeforeCurrentMediaOrProviderValidatio
 		RequestHash: imageHash, RequestHashVersion: imageRequestHashVersion, RequestSchemaJSON: schemaJSON, Mode: imageRequest.Mode, Status: model.ImageTaskQueued,
 		ProviderID: "retired-image-provider", ProviderType: providerType, ReferencesJSON: "[]", OperationLogID: "retired-image-operation",
 	}
-	if _, inserted, err := repository.CreateImageGenerationTaskWithOperationLog(imageItem, model.OperationLog{
+	if _, inserted, err := repository.CreateImageGenerationTaskWithInputsAndOperationLog(imageItem, model.OperationLog{
 		ID: imageItem.OperationLogID, ActorUID: owner, Status: model.OperationStatusSubmitted,
-	}); err != nil || !inserted {
+	}, nil, nil); err != nil || !inserted {
 		t.Fatalf("seed retired image task inserted=%t, err=%v", inserted, err)
 	}
 	image, err := CreateImageTask(ctx, imageRequest)

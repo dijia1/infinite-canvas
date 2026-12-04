@@ -102,7 +102,7 @@ func useLegacyCanvasProjectTestDB(t *testing.T) {
 	}
 }
 
-func TestDBMigratesLegacyCanvasProjectPrimaryKeyForOwnerScopedImports(t *testing.T) {
+func TestDBRequiresCanvasPrimaryKeyUpgradeBeforeOwnerScopedImports(t *testing.T) {
 	useLegacyCanvasProjectTestDB(t)
 	database, err := DB()
 	if err != nil {
@@ -111,13 +111,13 @@ func TestDBMigratesLegacyCanvasProjectPrimaryKeyForOwnerScopedImports(t *testing
 	if err := MigrateDatabase(); err == nil {
 		t.Fatal("normal deployment accepted a contract migration")
 	}
-	if err := migratePostgresCanvasProjectPrimaryKey(database); err != nil {
+	if err := database.Exec("ALTER TABLE canvas_projects DROP CONSTRAINT canvas_projects_pkey, ADD PRIMARY KEY (id, owner_uid)").Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := MigrateDatabase(); err != nil {
 		t.Fatal(err)
 	}
-	if err := migratePostgresCanvasProjectPrimaryKey(database); err != nil {
+	if err := MigrateDatabase(); err != nil {
 		t.Fatalf("repeat migration error = %v", err)
 	}
 

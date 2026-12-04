@@ -112,10 +112,6 @@ export function indexWorkflowRunOutputsByNode(detailsByNode: ReadonlyMap<string,
     return indexed;
 }
 
-export function latestWorkflowRun(items: WorkflowRun[] | undefined, workflowId: string | undefined) {
-    return items?.find((run) => run.workflowId === workflowId);
-}
-
 export function isRetryableWorkflowOutput(slot: WorkflowOutputSlot, output: WorkflowOutputExecution | undefined, run: WorkflowRun | undefined) {
     return (slot.type === "image" || slot.type === "video") && (output?.status === "failed" || output?.status === "uncertain") && Boolean(run && !run.stopRequested && run.status !== "stopped");
 }

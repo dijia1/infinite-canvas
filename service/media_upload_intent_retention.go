@@ -9,17 +9,7 @@ import (
 	"github.com/basketikun/infinite-canvas/repository"
 )
 
-// CleanupExpiredMediaUploadIntents removes unfinished expired uploads and the
-// objects reserved for them. Completed rows are retained briefly for duplicate
-// completion retries, then removed without touching their media objects.
-func CleanupExpiredMediaUploadIntents(current time.Time) error {
-	store, err := newImageStore()
-	if err != nil {
-		return err
-	}
-	return cleanupExpiredMediaUploadIntents(context.Background(), current, store)
-}
-
+// Retain completion state for retries and clean up unfinished objects in batches.
 func cleanupExpiredMediaUploadIntents(ctx context.Context, current time.Time, store imageStore) error {
 	var failures []error
 	after := ""

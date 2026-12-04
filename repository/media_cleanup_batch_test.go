@@ -84,7 +84,7 @@ func TestExpiredPrivateMediaCandidatesAreBounded(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	items, err := ListExpiredPrivateMedia(current)
+	items, err := ListExpiredPrivateMediaAfter(current, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,11 +160,11 @@ func TestCanvasCleanupPaginationAdvancesPastInvalidOwner(t *testing.T) {
 
 func TestCanvasCleanupRenewalIsFencedByTakeover(t *testing.T) {
 	_, current := seedCleanupProtocolMedia(t, "cleanup_renew")
-	first, _, err := ClaimCanvasMediaCleanup("image", current, time.Minute)
+	first, _, err := claimSingleCanvasMedia("image", current, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, claimed, err := ClaimCanvasMediaCleanup("image", current.Add(time.Minute), time.Minute)
+	next, claimed, err := claimSingleCanvasMedia("image", current.Add(time.Minute), time.Minute)
 	if err != nil || !claimed {
 		t.Fatal(err)
 	}

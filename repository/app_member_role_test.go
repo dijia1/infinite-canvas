@@ -14,10 +14,9 @@ import (
 )
 
 const (
-	initialAdminUID    = "11111111-1111-4111-8111-111111111111"
-	secondAdminUID     = "22222222-2222-4222-8222-222222222222"
-	disabledAdminUID   = "33333333-3333-4333-8333-333333333333"
-	normalizedAdminUID = "aabbccdd-eeff-4abc-8def-aabbccddeeff"
+	initialAdminUID  = "11111111-1111-4111-8111-111111111111"
+	secondAdminUID   = "22222222-2222-4222-8222-222222222222"
+	disabledAdminUID = "33333333-3333-4333-8333-333333333333"
 )
 
 func useAppRoleTestDB(t *testing.T) {
@@ -34,6 +33,15 @@ func savePortalMemberForAppRole(t *testing.T, userUID string, enabled bool) {
 		UserUID: userUID, DisplayName: userUID, Enabled: enabled, Roles: []string{},
 	}}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func seedExplicitAppAdmins(t *testing.T, uids ...string) {
+	t.Helper()
+	for _, uid := range uids {
+		if err := SetAppRole(uid, model.AppRoleAdmin, "", false); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -87,193 +95,11 @@ func TestResolveAppRoleStoresOnlyExplicitAssignments(t *testing.T) {
 	}
 }
 
-func TestBootstrapAppAdminsRunsOnlyOnce(t *testing.T) {
-	useAppRoleTestDB(t)
-	savePortalMemberForAppRole(t, initialAdminUID, true)
-	savePortalMemberForAppRole(t, secondAdminUID, true)
-
-	if err := BootstrapAppAdmins([]string{initialAdminUID, secondAdminUID}); err != nil {
-		t.Fatal(err)
-	}
-	if err := SetAppRole(initialAdminUID, model.AppRoleMember, secondAdminUID, false); err != nil {
-		t.Fatal(err)
-	}
-	if err := BootstrapAppAdmins([]string{initialAdminUID}); err != nil {
-		t.Fatal(err)
-	}
-	role, err := ResolveAppRole(initialAdminUID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if role != model.AppRoleMember {
-		t.Fatalf("bootstrap reassigned %q", role)
-	}
-}
-
-func TestBootstrapAppAdminsFromDirectorySkipsSnapshotAfterCompletion(t *testing.T) {
-	useAppRoleTestDB(t)
-	savePortalMemberForAppRole(t, initialAdminUID, true)
-	if err := BootstrapAppAdmins([]string{initialAdminUID}); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := BootstrapAppAdminsFromDirectory([]model.PortalMember{{
-		UserUID: initialAdminUID, DisplayName: "过期目录快照", Enabled: false, Roles: []string{"过期展示角色"},
-	}}, []string{initialAdminUID}); err != nil {
-		t.Fatal(err)
-	}
-	member, found, err := GetPortalMember(initialAdminUID)
-	if err != nil || !found || !member.Enabled || member.DisplayName != initialAdminUID {
-		t.Fatalf("member after stale snapshot = %+v, found=%t, err=%v", member, found, err)
-	}
-}
-
-func TestBootstrapAppAdminsFromDirectoryRollsBackInvalidSnapshotAndRetries(t *testing.T) {
-	useAppRoleTestDB(t)
-	savePortalMemberForAppRole(t, initialAdminUID, true)
-	savePortalMemberForAppRole(t, secondAdminUID, true)
-	if err := SetAppRole(secondAdminUID, model.AppRolePublicAssetsManager, initialAdminUID, false); err != nil {
-		t.Fatal(err)
-	}
-
-	invalidSnapshot := []model.PortalMember{
-		{UserUID: initialAdminUID, DisplayName: "被回滚的名称", Enabled: true, Roles: []string{"被回滚的展示角色"}},
-		{UserUID: normalizedAdminUID, DisplayName: "仅快照成员", Enabled: true, Roles: []string{}},
-	}
-	if err := BootstrapAppAdminsFromDirectory(invalidSnapshot, []string{secondAdminUID}); err == nil {
-		t.Fatal("bootstrap accepted an initial administrator disabled by the snapshot")
-	}
-
-	for _, expected := range []model.PortalMember{
-		{UserUID: initialAdminUID, DisplayName: initialAdminUID, Enabled: true, Roles: []string{}},
-		{UserUID: secondAdminUID, DisplayName: secondAdminUID, Enabled: true, Roles: []string{}},
-	} {
-		member, found, err := GetPortalMember(expected.UserUID)
-		if err != nil || !found || member.DisplayName != expected.DisplayName || member.Enabled != expected.Enabled || len(member.Roles) != 0 {
-			t.Fatalf("member %q after failed bootstrap = %+v, found=%t, err=%v", expected.UserUID, member, found, err)
-		}
-	}
-	if _, found, err := GetPortalMember(normalizedAdminUID); err != nil || found {
-		t.Fatalf("snapshot-only member found=%t, err=%v", found, err)
-	}
-	if role, err := ResolveAppRole(secondAdminUID); err != nil || role != model.AppRolePublicAssetsManager {
-		t.Fatalf("existing role after failed bootstrap = %q, err=%v", role, err)
-	}
-	completed, err := AppRBACBootstrapCompleted()
-	if err != nil || completed {
-		t.Fatalf("bootstrap completed after failed snapshot = %t, err=%v", completed, err)
-	}
-
-	validSnapshot := append(invalidSnapshot, model.PortalMember{UserUID: secondAdminUID, DisplayName: "重试管理员", Enabled: true, Roles: []string{"重试展示角色"}})
-	if err := BootstrapAppAdminsFromDirectory(validSnapshot, []string{secondAdminUID}); err != nil {
-		t.Fatal(err)
-	}
-	completed, err = AppRBACBootstrapCompleted()
-	if err != nil || !completed {
-		t.Fatalf("bootstrap completed after corrected retry = %t, err=%v", completed, err)
-	}
-	if role, err := ResolveAppRole(secondAdminUID); err != nil || role != model.AppRoleAdmin {
-		t.Fatalf("retry administrator role = %q, err=%v", role, err)
-	}
-	if member, found, err := GetPortalMember(normalizedAdminUID); err != nil || !found || member.DisplayName != "仅快照成员" || !member.Enabled {
-		t.Fatalf("snapshot-only member after corrected retry = %+v, found=%t, err=%v", member, found, err)
-	}
-}
-
-func TestBootstrapAppAdminsRequiresConfiguredUIDsOnFirstRun(t *testing.T) {
-	useAppRoleTestDB(t)
-
-	if err := BootstrapAppAdmins(nil); err == nil {
-		t.Fatal("empty initial administrator list was accepted")
-	}
-	savePortalMemberForAppRole(t, initialAdminUID, true)
-	if err := BootstrapAppAdmins([]string{initialAdminUID}); err != nil {
-		t.Fatalf("failed bootstrap marked completion: %v", err)
-	}
-}
-
-func TestBootstrapAppAdminsRejectsInvalidUID(t *testing.T) {
-	useAppRoleTestDB(t)
-
-	if err := BootstrapAppAdmins([]string{"not-a-uuid"}); err == nil {
-		t.Fatal("invalid initial administrator UID was accepted")
-	}
-}
-
-func TestBootstrapAppAdminsNormalizesAndDeduplicatesValidUUIDs(t *testing.T) {
-	useAppRoleTestDB(t)
-	savePortalMemberForAppRole(t, normalizedAdminUID, true)
-	uppercase := strings.ToUpper(normalizedAdminUID)
-	compact := strings.ReplaceAll(normalizedAdminUID, "-", "")
-
-	if err := BootstrapAppAdmins([]string{uppercase, compact, normalizedAdminUID}); err != nil {
-		t.Fatal(err)
-	}
-	role, err := ResolveAppRole(normalizedAdminUID)
-	if err != nil || role != model.AppRoleAdmin {
-		t.Fatalf("canonical role=%q err=%v", role, err)
-	}
-	database, err := DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var count int64
-	if err := database.Model(&model.AppMemberRole{}).Where("role = ?", model.AppRoleAdmin).Count(&count).Error; err != nil {
-		t.Fatal(err)
-	}
-	if count != 1 {
-		t.Fatalf("normalized duplicate bootstrap created %d admin assignments", count)
-	}
-}
-
-func TestBootstrapAppAdminsRollsBackPartialFailureAndCanRetry(t *testing.T) {
-	useAppRoleTestDB(t)
-	savePortalMemberForAppRole(t, initialAdminUID, true)
-
-	if err := BootstrapAppAdmins([]string{initialAdminUID, secondAdminUID}); err == nil {
-		t.Fatal("bootstrap accepted an unsynchronized second administrator")
-	}
-	role, err := ResolveAppRole(initialAdminUID)
-	if err != nil || role != model.AppRoleMember {
-		t.Fatalf("partial bootstrap role=%q err=%v", role, err)
-	}
-
-	savePortalMemberForAppRole(t, secondAdminUID, true)
-	if err := BootstrapAppAdmins([]string{initialAdminUID, secondAdminUID}); err != nil {
-		t.Fatalf("bootstrap retry failed: %v", err)
-	}
-	for _, userUID := range []string{initialAdminUID, secondAdminUID} {
-		role, err := ResolveAppRole(userUID)
-		if err != nil || role != model.AppRoleAdmin {
-			t.Fatalf("retry role for %s=%q err=%v", userUID, role, err)
-		}
-	}
-}
-
-func TestBootstrapAppAdminsRequiresEnabledSynchronizedMembers(t *testing.T) {
-	t.Run("unsynchronized", func(t *testing.T) {
-		useAppRoleTestDB(t)
-		if err := BootstrapAppAdmins([]string{initialAdminUID}); err == nil {
-			t.Fatal("unsynchronized initial administrator was accepted")
-		}
-	})
-
-	t.Run("disabled", func(t *testing.T) {
-		useAppRoleTestDB(t)
-		savePortalMemberForAppRole(t, disabledAdminUID, false)
-		if err := BootstrapAppAdmins([]string{disabledAdminUID}); err == nil {
-			t.Fatal("disabled initial administrator was accepted")
-		}
-	})
-}
-
 func TestLastAdminConcurrentDemotionsCannotRemoveEveryAdmin(t *testing.T) {
 	useAppRoleTestDB(t)
 	savePortalMemberForAppRole(t, initialAdminUID, true)
 	savePortalMemberForAppRole(t, secondAdminUID, true)
-	if err := BootstrapAppAdmins([]string{initialAdminUID, secondAdminUID}); err != nil {
-		t.Fatal(err)
-	}
+	seedExplicitAppAdmins(t, initialAdminUID, secondAdminUID)
 
 	start := make(chan struct{})
 	mutationResults := make(chan error, 2)
@@ -334,9 +160,7 @@ func TestLastEnabledAdminCannotBeDemotedWhenAnotherExplicitAdminIsDisabled(t *te
 	useAppRoleTestDB(t)
 	savePortalMemberForAppRole(t, initialAdminUID, true)
 	savePortalMemberForAppRole(t, secondAdminUID, true)
-	if err := BootstrapAppAdmins([]string{initialAdminUID, secondAdminUID}); err != nil {
-		t.Fatal(err)
-	}
+	seedExplicitAppAdmins(t, initialAdminUID, secondAdminUID)
 	if err := UpsertPortalMembers([]model.PortalMember{
 		{UserUID: secondAdminUID, DisplayName: secondAdminUID, Enabled: false, Roles: []string{}},
 	}); err != nil {
@@ -361,9 +185,7 @@ func TestBulkSyncCanDisableOneAdminBeforeRemainingAdminDemotion(t *testing.T) {
 	useAppRoleTestDB(t)
 	savePortalMemberForAppRole(t, initialAdminUID, true)
 	savePortalMemberForAppRole(t, secondAdminUID, true)
-	if err := BootstrapAppAdmins([]string{initialAdminUID, secondAdminUID}); err != nil {
-		t.Fatal(err)
-	}
+	seedExplicitAppAdmins(t, initialAdminUID, secondAdminUID)
 	if err := SyncPortalMembers([]model.PortalMember{{
 		UserUID: initialAdminUID, DisplayName: initialAdminUID, Enabled: true, Roles: []string{},
 	}}); err != nil {
@@ -409,9 +231,7 @@ func TestPortalMemberWritesDisableLastAdminAfterOtherDemotion(t *testing.T) {
 			useAppRoleTestDB(t)
 			savePortalMemberForAppRole(t, initialAdminUID, true)
 			savePortalMemberForAppRole(t, secondAdminUID, true)
-			if err := BootstrapAppAdmins([]string{initialAdminUID, secondAdminUID}); err != nil {
-				t.Fatal(err)
-			}
+			seedExplicitAppAdmins(t, initialAdminUID, secondAdminUID)
 			if err := SetAppRole(initialAdminUID, model.AppRoleMember, secondAdminUID, false); err != nil {
 				t.Fatal(err)
 			}
@@ -474,9 +294,7 @@ func TestRoleDemotionSerializesWithPortalMemberDisable(t *testing.T) {
 			useAppRoleTestDB(t)
 			savePortalMemberForAppRole(t, initialAdminUID, true)
 			savePortalMemberForAppRole(t, secondAdminUID, true)
-			if err := BootstrapAppAdmins([]string{initialAdminUID, secondAdminUID}); err != nil {
-				t.Fatal(err)
-			}
+			seedExplicitAppAdmins(t, initialAdminUID, secondAdminUID)
 			database, err := DB()
 			if err != nil {
 				t.Fatal(err)

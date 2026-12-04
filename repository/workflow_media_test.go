@@ -40,7 +40,7 @@ func TestWorkflowMediaReferencesProtectAndRelease(t *testing.T) {
 	}
 	// Even a stale expiry cannot make a referenced media eligible for cleanup.
 	db.Model(&model.Media{}).Where("id = ?", item.ID).Update("expires_at", expired)
-	if _, claimed, err := ClaimCanvasMediaCleanup(item.ID, time.Now(), time.Minute); err != nil || claimed {
+	if _, claimed, err := claimSingleCanvasMedia(item.ID, time.Now(), time.Minute); err != nil || claimed {
 		t.Fatalf("cleanup claimed=%v err=%v", claimed, err)
 	}
 	if err := replace("definition", "flow", nil); err != nil {
@@ -163,7 +163,7 @@ func TestWorkflowSaveSerializesWithCleanup(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, claimed, err := ClaimCanvasMediaCleanup("racing", time.Now(), time.Minute)
+		_, claimed, err := claimSingleCanvasMedia("racing", time.Now(), time.Minute)
 		if claimed {
 			err = errors.New("cleanup claimed media after a saved reference")
 		}

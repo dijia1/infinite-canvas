@@ -153,7 +153,7 @@ func TestWorkflowSchedulerRecoversAnExistingTaskAfterOwnerIsDisabled(t *testing.
 	imageTask := model.ImageGenerationTask{ID: "disabled-existing-task", OwnerUID: run.OwnerUID, ClientRequestID: attempt.RequestID, Status: model.ImageTaskRunning, CreatedAt: now(), UpdatedAt: now()}
 	operation := model.OperationLog{ID: "disabled-existing-operation", ActorUID: run.OwnerUID, Status: model.OperationStatusSubmitted, CreatedAt: time.Now().UTC()}
 	imageTask.OperationLogID = operation.ID
-	if _, _, err := repository.CreateImageGenerationTaskWithOperationLog(imageTask, operation); err != nil {
+	if _, _, err := repository.CreateImageGenerationTaskWithInputsAndOperationLog(imageTask, operation, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	previousCreate, previousGet := workflowCreateImageTask, workflowGetImageTask

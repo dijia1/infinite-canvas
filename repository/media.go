@@ -166,10 +166,6 @@ func SetPrivateMediaExpiry(id, ownerUID string, expiresAt *time.Time) (bool, err
 	return updated, err
 }
 
-func ListExpiredPrivateMedia(before time.Time) ([]model.Media, error) {
-	return ListExpiredPrivateMediaAfter(before, "")
-}
-
 func ListExpiredPrivateMediaAfter(before time.Time, afterID string) ([]model.Media, error) {
 	db, err := DB()
 	if err != nil {
@@ -232,16 +228,6 @@ func UpdatePrivateMedia(id, ownerUID string, title *string, folderID *string) (m
 		return nil
 	})
 	return updated, found, err
-}
-
-// ClaimCanvasMediaCleanup shares the media row lock with Canvas writes. A lease
-// only assigns a deletion attempt; expiry never makes deleting media usable.
-func ClaimCanvasMediaCleanup(id string, current time.Time, lease time.Duration) (model.Media, bool, error) {
-	items, err := ClaimCanvasMediaCleanupBatch([]string{id}, current, lease)
-	if err != nil || len(items) == 0 {
-		return model.Media{}, false, err
-	}
-	return items[0], true, nil
 }
 
 // Lock the entire batch before reading references. Canvas writers use the same

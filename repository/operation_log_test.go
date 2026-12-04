@@ -19,12 +19,12 @@ func TestUpdateOperationLogCompletesSubmittedImageTask(t *testing.T) {
 		TargetID:   "task-1",
 		CreatedAt:  createdAt,
 	}
-	created, inserted, err := CreateImageGenerationTaskWithOperationLog(
+	created, inserted, err := CreateImageGenerationTaskWithInputsAndOperationLog(
 		model.ImageGenerationTask{ID: "task-1", OwnerUID: "user-1", ClientRequestID: "request-1", Status: model.ImageTaskQueued, OperationLogID: item.ID, CreatedAt: createdAt.Format(time.RFC3339), UpdatedAt: createdAt.Format(time.RFC3339)},
-		item,
-	)
+		item, nil, nil)
+
 	if err != nil || !inserted || created.OperationLogID != item.ID {
-		t.Fatalf("CreateImageGenerationTaskWithOperationLog() = %#v, %t, %v", created, inserted, err)
+		t.Fatalf("CreateImageGenerationTaskWithInputsAndOperationLog() = %#v, %t, %v", created, inserted, err)
 	}
 	items, _, err := ListOperationLogs(model.OperationLogQuery{Action: "image_generate"})
 	if err != nil || len(items) != 1 || items[0].Status != model.OperationStatusSubmitted {
@@ -78,8 +78,8 @@ func TestSetImageGenerationTaskProviderTaskIDUpdatesLinkedOperationLog(t *testin
 		TargetID:   task.ID,
 		CreatedAt:  createdAt,
 	}
-	if _, inserted, err := CreateImageGenerationTaskWithOperationLog(task, operation); err != nil || !inserted {
-		t.Fatalf("CreateImageGenerationTaskWithOperationLog() = inserted %t, err %v", inserted, err)
+	if _, inserted, err := CreateImageGenerationTaskWithInputsAndOperationLog(task, operation, nil, nil); err != nil || !inserted {
+		t.Fatalf("CreateImageGenerationTaskWithInputsAndOperationLog() = inserted %t, err %v", inserted, err)
 	}
 
 	claimed, found, err := ClaimNextImageGenerationTask(createdAt, 45*time.Second)

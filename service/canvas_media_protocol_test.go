@@ -55,7 +55,7 @@ func TestCanvasCleanupDatabaseFailureKeepsMediaDeleting(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Callback().Delete().Remove(callback) })
-	_ = CleanupExpiredCanvasMedia(current)
+	_ = cleanupExpiredCanvasMedia(context.Background(), current, newImageStore)
 	stored, found, err := repository.GetMedia(item.ID)
 	if err != nil || !found {
 		t.Fatalf("media after failed DB delete: found=%t err=%v", found, err)
@@ -73,7 +73,7 @@ func TestCanvasCleanupDatabaseFailureKeepsMediaDeleting(t *testing.T) {
 	if err := db.Callback().Delete().Remove(callback); err != nil {
 		t.Fatal(err)
 	}
-	if err := CleanupExpiredCanvasMedia(current.Add(canvasMediaCleanupLease + time.Second)); err != nil {
+	if err := cleanupExpiredCanvasMedia(context.Background(), current.Add(canvasMediaCleanupLease+time.Second), newImageStore); err != nil {
 		t.Fatal(err)
 	}
 	if _, found, err := repository.GetMedia(item.ID); err != nil || found {
@@ -101,7 +101,7 @@ func TestCanvasCleanupMalformedDocumentDoesNotDeleteMedia(t *testing.T) {
 	if err := store.Put(context.Background(), item.ObjectKey, []byte("image"), "image/png"); err != nil {
 		t.Fatal(err)
 	}
-	_ = CleanupExpiredCanvasMedia(current)
+	_ = cleanupExpiredCanvasMedia(context.Background(), current, newImageStore)
 	if _, found, err := repository.GetMedia(item.ID); err != nil || !found {
 		t.Fatalf("malformed Canvas allowed media deletion: found=%t err=%v", found, err)
 	}
@@ -319,13 +319,13 @@ func TestCanvasCleanupResumesAbandonedClaim(t *testing.T) {
 	if err := store.Put(context.Background(), item.ObjectKey, []byte("image"), "image/png"); err != nil {
 		t.Fatal(err)
 	}
-	claimed, ok, err := repository.ClaimCanvasMediaCleanup(item.ID, current, canvasMediaCleanupLease)
-	if err != nil || !ok || claimed.CleanupClaimID == "" {
-		t.Fatalf("claim: %#v %t %v", claimed, ok, err)
+	claims, err := repository.ClaimCanvasMediaCleanupBatch([]string{item.ID}, current, canvasMediaCleanupLease)
+	if err != nil || len(claims) != 1 || claims[0].CleanupClaimID == "" {
+		t.Fatalf("claims: %#v, err = %v", claims, err)
 	}
 	// No deletion follows this committed claim, as if its process exited.
 	assertCanvasProtocolRejectsReference(t, item, "abandoned")
-	if err := CleanupExpiredCanvasMedia(current.Add(canvasMediaCleanupLease + time.Second)); err != nil {
+	if err := cleanupExpiredCanvasMedia(context.Background(), current.Add(canvasMediaCleanupLease+time.Second), newImageStore); err != nil {
 		t.Fatal(err)
 	}
 	if _, found, err := repository.GetMedia(item.ID); err != nil || found {
@@ -337,10 +337,11 @@ func TestDeletingCanvasMediaCannotBeAccessedOrShared(t *testing.T) {
 	current := time.Now().UTC()
 	expired := current.Add(-time.Minute)
 	item := saveTestPrivateMedia(t, "protocol-access-media", "protocol-access-owner", &expired)
-	item, claimed, err := repository.ClaimCanvasMediaCleanup(item.ID, current, canvasMediaCleanupLease)
-	if err != nil || !claimed {
-		t.Fatalf("claim: %t %v", claimed, err)
+	claims, err := repository.ClaimCanvasMediaCleanupBatch([]string{item.ID}, current, canvasMediaCleanupLease)
+	if err != nil || len(claims) != 1 {
+		t.Fatalf("claims: %#v, err = %v", claims, err)
 	}
+	item = claims[0]
 	user := PortalUser{UID: item.OwnerUID}
 	if allowed, err := canAccessMedia(context.Background(), user, item); err != nil || allowed {
 		t.Errorf("owner can access deleting media: allowed=%t err=%v", allowed, err)

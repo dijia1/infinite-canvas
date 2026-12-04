@@ -47,7 +47,7 @@ func TestListOperationLogsProjectsCurrentImageTaskStatesAndPreservesUnlinkedHist
 			Status: fixture.operationStatus, TargetType: "image_generation", TargetID: fixture.taskID,
 			ProviderTaskID: "stale-upstream", RequestSummary: `{"raw":"task5-secret","url":"https://signed.example/input"}`, CreatedAt: createdAt,
 		}
-		if _, inserted, err := repository.CreateImageGenerationTaskWithOperationLog(task, operation); err != nil || !inserted {
+		if _, inserted, err := repository.CreateImageGenerationTaskWithInputsAndOperationLog(task, operation, nil, nil); err != nil || !inserted {
 			t.Fatalf("seed %s inserted=%t err=%v", fixture.taskID, inserted, err)
 		}
 	}

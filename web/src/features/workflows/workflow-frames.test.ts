@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { CanvasFrameData } from "@/lib/canvas-frame";
-import { autoAssignWorkflowFrameMembers, constrainWorkflowMemberMove, createWorkflowFrame, deleteWorkflowFrame, detachWorkflowFrameMembersInPlace, expandWorkflowFrames, moveWorkflowFrame, resizeWorkflowFrame, resizeWorkflowFrameFromHandle, restoreWorkflowFrameMembersInsideOriginalFrames, workflowFrameOptionDragVisualIds } from "./workflow-frames";
+import { autoAssignWorkflowFrameMembers, constrainWorkflowMemberMove, createWorkflowFrame, deleteWorkflowFrame, detachWorkflowFrameMembersInPlace, expandWorkflowFrames, moveWorkflowFrame, resizeWorkflowFrameFromHandle, restoreWorkflowFrameMembersInsideOriginalFrames, workflowFrameOptionDragVisualIds } from "./workflow-frames";
 import type { WorkflowGraph } from "./types";
 import { workflowVisualNodeId, workflowVisualOutputId } from "./workflow-canvas-adapter";
 
@@ -56,7 +56,7 @@ test("create, resize, and delete frame helpers keep graph updates bounded and im
     const base = { ...fixture(), frames: undefined };
     const created = createWorkflowFrame(base, { id: "new", name: "New", position: { x: 10, y: 20 } }, new Set([workflowVisualNodeId("generation")]));
     assert.deepEqual(created.frames?.[0], { id: "new", name: "New", position: { x: 26, y: -18 }, width: 838, height: 612, nodeIds: ["generation"] });
-    const resized = resizeWorkflowFrame(created, "new", { position: { x: 624, y: 434 }, width: 240, height: 160 });
+    const resized = resizeWorkflowFrameFromHandle(created, "new", created.frames![0]!, "top-left", { x: 598, y: 452 });
     assert.deepEqual(resized.frames?.[0], created.frames?.[0]);
     const deleted = deleteWorkflowFrame(resized, "new");
     assert.deepEqual(deleted.frames, []);
@@ -258,7 +258,7 @@ test("moving and resizing Frames stop at the first neighboring Frame boundary", 
     assert.deepEqual(moved.nodes[0]?.position, { x: 450, y: 50 });
 
     const emptyFrameGraph = { ...graph, frames: graph.frames?.map((frame) => (frame.id === "frame-a" ? { ...frame, nodeIds: [] } : frame)) };
-    const resized = resizeWorkflowFrame(emptyFrameGraph, "frame-a", { position: { x: 0, y: 0 }, width: 1800, height: 600 });
+    const resized = resizeWorkflowFrameFromHandle(emptyFrameGraph, "frame-a", emptyFrameGraph.frames![0]!, "right", { x: 800, y: 0 });
     assert.deepEqual(resized.frames?.[0], { ...emptyFrameGraph.frames?.[0], width: 1400 });
 
     const resizedFromHandle = resizeWorkflowFrameFromHandle(graph, "frame-a", graph.frames![0]!, "right", { x: 800, y: 0 });

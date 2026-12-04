@@ -1,4 +1,4 @@
-import { canvasFrameBounds, canvasFrameContainsRect, canvasFrameRectsOverlap, constrainCanvasFrameDelta, constrainCanvasFrameTransition, expandCanvasFrame, MAX_CANVAS_FRAMES, resizeCanvasFrame, resizeCanvasFrameFromHandle, setFrameMembers, type CanvasFrameBounds, type CanvasFrameData, type CanvasFrameRect, type CanvasFrameResizeDirection, type FrameDelta } from "@/lib/canvas-frame";
+import { canvasFrameBounds, canvasFrameContainsRect, canvasFrameRectsOverlap, constrainCanvasFrameDelta, constrainCanvasFrameTransition, expandCanvasFrame, MAX_CANVAS_FRAMES, resizeCanvasFrameFromHandle, setFrameMembers, type CanvasFrameData, type CanvasFrameRect, type CanvasFrameResizeDirection, type FrameDelta } from "@/lib/canvas-frame";
 import { parseWorkflowVisualId, workflowVisualNodeId, workflowVisualOutputId } from "./workflow-canvas-adapter";
 import type { WorkflowGraph, WorkflowNode } from "./types";
 
@@ -182,19 +182,6 @@ export function expandWorkflowFrames<T extends WorkflowFrameGraph>(graph: T, vis
         return next;
     });
     return changed ? withFrames(graph, frames) : graph;
-}
-
-export function resizeWorkflowFrame<T extends WorkflowFrameGraph>(graph: T, frameId: string, nextBounds: CanvasFrameBounds): T {
-    const frames = graph.frames || [];
-    let changed = false;
-    const next = frames.map((frame) => {
-        if (frame.id !== frameId) return frame;
-        const resized = resizeCanvasFrame(frame, nextBounds, workflowMemberRects(graph, frame.nodeIds));
-        const constrained = constrainCanvasFrameTransition(frame, resized, frames.filter((item) => item.id !== frameId));
-        changed ||= constrained !== frame;
-        return constrained;
-    });
-    return changed ? withFrames(graph, next) : graph;
 }
 
 export function resizeWorkflowFrameFromHandle<T extends WorkflowFrameGraph>(graph: T, frameId: string, startFrame: CanvasFrameData, direction: CanvasFrameResizeDirection, delta: FrameDelta): T {

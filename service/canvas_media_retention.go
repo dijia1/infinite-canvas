@@ -13,10 +13,6 @@ const canvasMediaCleanupInterval = time.Minute
 const canvasMediaCleanupLease = 2 * time.Minute
 const canvasMediaDeleteTimeout = 30 * time.Second
 
-func CleanupExpiredCanvasMedia(current time.Time) error {
-	return cleanupExpiredCanvasMedia(context.Background(), current, newImageStore)
-}
-
 func cleanupExpiredCanvasMedia(ctx context.Context, current time.Time, createStore func() (imageStore, error)) error {
 	started := time.Now()
 	store, err := createStore()

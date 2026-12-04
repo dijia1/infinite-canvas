@@ -105,16 +105,6 @@ func finalizeMediaUploadIntent(id, ownerUID, completedAt string, media model.Med
 	return intent, resultMedia, created, err
 }
 
-func ListExpiredUncompletedMediaUploadIntents(before string) ([]model.MediaUploadIntent, error) {
-	database, err := DB()
-	if err != nil {
-		return nil, err
-	}
-	items := make([]model.MediaUploadIntent, 0)
-	err = database.Where("expires_at < ? AND completed_media_id = '' AND (finalize_lease_until IS NULL OR finalize_lease_until <= ?)", before, before).Order("expires_at asc").Find(&items).Error
-	return items, err
-}
-
 func DeleteMediaUploadIntent(id string) error {
 	database, err := DB()
 	if err != nil {

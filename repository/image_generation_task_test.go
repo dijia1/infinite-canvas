@@ -142,13 +142,13 @@ func TestCreateImageGenerationTaskWithOperationLogIsIdempotentPerOwnerAndClientR
 	database := useImageTaskTestDB(t)
 	item := model.ImageGenerationTask{ID: "task-1", OwnerUID: "user-1", ClientRequestID: "client-1", RequestHash: strings.Repeat("a", 64), Status: model.ImageTaskQueued, OperationLogID: "operation-1", CreatedAt: "2026-08-24T10:00:00Z", UpdatedAt: "2026-08-24T10:00:00Z"}
 	operation := model.OperationLog{ID: item.OperationLogID, ActorUID: item.OwnerUID, TargetID: item.ID, Status: model.OperationStatusSubmitted, CreatedAt: time.Now().UTC()}
-	created, inserted, err := CreateImageGenerationTaskWithOperationLog(item, operation)
+	created, inserted, err := CreateImageGenerationTaskWithInputsAndOperationLog(item, operation, nil, nil)
 	if err != nil || !inserted || created.ID != item.ID || created.OperationLogID != operation.ID {
 		t.Fatalf("first task = %#v, inserted=%t, err=%v", created, inserted, err)
 	}
 	duplicate := item
 	duplicate.ID, duplicate.OperationLogID = "task-2", "operation-2"
-	repeated, inserted, err := CreateImageGenerationTaskWithOperationLog(duplicate, model.OperationLog{ID: duplicate.OperationLogID, ActorUID: duplicate.OwnerUID, TargetID: duplicate.ID, Status: model.OperationStatusSubmitted})
+	repeated, inserted, err := CreateImageGenerationTaskWithInputsAndOperationLog(duplicate, model.OperationLog{ID: duplicate.OperationLogID, ActorUID: duplicate.OwnerUID, TargetID: duplicate.ID, Status: model.OperationStatusSubmitted}, nil, nil)
 	if err != nil || inserted || repeated.ID != item.ID || repeated.OperationLogID != item.OperationLogID {
 		t.Fatalf("repeated task = %#v, inserted=%t, err=%v", repeated, inserted, err)
 	}
@@ -158,7 +158,7 @@ func TestCreateImageGenerationTaskWithOperationLogIsIdempotentPerOwnerAndClientR
 	}
 	other := item
 	other.ID, other.OwnerUID, other.OperationLogID = "task-3", "user-2", "operation-3"
-	if _, inserted, err := CreateImageGenerationTaskWithOperationLog(other, model.OperationLog{ID: other.OperationLogID, ActorUID: other.OwnerUID, TargetID: other.ID, Status: model.OperationStatusSubmitted}); err != nil || !inserted {
+	if _, inserted, err := CreateImageGenerationTaskWithInputsAndOperationLog(other, model.OperationLog{ID: other.OperationLogID, ActorUID: other.OwnerUID, TargetID: other.ID, Status: model.OperationStatusSubmitted}, nil, nil); err != nil || !inserted {
 		t.Fatalf("different owner task creation = inserted %t, err=%v", inserted, err)
 	}
 	if err := database.Order("id").Find(&operations).Error; err != nil || len(operations) != 2 || operations[1].ActorUID != other.OwnerUID || operations[1].TargetID != other.ID {
@@ -218,13 +218,13 @@ func TestPreparedImageTaskCannotQueueUntilEveryInputIsReady(t *testing.T) {
 func TestCreateImageGenerationTaskRejectsDifferentOrMissingHashForHashedTask(t *testing.T) {
 	useImageTaskTestDB(t)
 	item := model.ImageGenerationTask{ID: "hashed-image", OwnerUID: "owner", ClientRequestID: "client", RequestHash: strings.Repeat("a", 64), Status: model.ImageTaskQueued, OperationLogID: "hashed-image-operation"}
-	if _, inserted, err := CreateImageGenerationTaskWithOperationLog(item, model.OperationLog{ID: item.OperationLogID}); err != nil || !inserted {
+	if _, inserted, err := CreateImageGenerationTaskWithInputsAndOperationLog(item, model.OperationLog{ID: item.OperationLogID}, nil, nil); err != nil || !inserted {
 		t.Fatalf("create hashed image = inserted %t, err=%v", inserted, err)
 	}
 	for _, hash := range []string{strings.Repeat("b", 64), ""} {
 		duplicate := item
 		duplicate.ID, duplicate.OperationLogID, duplicate.RequestHash = "duplicate-"+hash, "duplicate-operation-"+hash, hash
-		if _, inserted, err := CreateImageGenerationTaskWithOperationLog(duplicate, model.OperationLog{ID: duplicate.OperationLogID}); !errors.Is(err, ErrGenerationRequestConflict) || inserted {
+		if _, inserted, err := CreateImageGenerationTaskWithInputsAndOperationLog(duplicate, model.OperationLog{ID: duplicate.OperationLogID}, nil, nil); !errors.Is(err, ErrGenerationRequestConflict) || inserted {
 			t.Fatalf("duplicate hash %q = inserted %t, err=%v", hash, inserted, err)
 		}
 	}
@@ -233,12 +233,12 @@ func TestCreateImageGenerationTaskRejectsDifferentOrMissingHashForHashedTask(t *
 func TestCreateImageGenerationTaskKeepsLegacyHashlessReplayBehavior(t *testing.T) {
 	useImageTaskTestDB(t)
 	legacy := model.ImageGenerationTask{ID: "legacy-image", OwnerUID: "owner", ClientRequestID: "legacy-client", Status: model.ImageTaskQueued, OperationLogID: "legacy-operation"}
-	if _, inserted, err := CreateImageGenerationTaskWithOperationLog(legacy, model.OperationLog{ID: legacy.OperationLogID}); err != nil || !inserted {
+	if _, inserted, err := CreateImageGenerationTaskWithInputsAndOperationLog(legacy, model.OperationLog{ID: legacy.OperationLogID}, nil, nil); err != nil || !inserted {
 		t.Fatalf("create legacy image = inserted %t, err=%v", inserted, err)
 	}
 	duplicate := legacy
 	duplicate.ID, duplicate.OperationLogID, duplicate.RequestHash = "duplicate-image", "duplicate-operation", strings.Repeat("b", 64)
-	got, inserted, err := CreateImageGenerationTaskWithOperationLog(duplicate, model.OperationLog{ID: duplicate.OperationLogID})
+	got, inserted, err := CreateImageGenerationTaskWithInputsAndOperationLog(duplicate, model.OperationLog{ID: duplicate.OperationLogID}, nil, nil)
 	if err != nil || inserted || got.ID != legacy.ID {
 		t.Fatalf("legacy replay = %#v, inserted=%t, err=%v", got, inserted, err)
 	}
@@ -271,7 +271,7 @@ func TestConcurrentImageGenerationHashConflictWaitsForUniqueKeyWinner(t *testing
 	loser := winner
 	loser.ID, loser.OperationLogID, loser.RequestHash = "image-loser", "image-loser-operation", strings.Repeat("b", 64)
 	go func() {
-		_, inserted, err := CreateImageGenerationTaskWithOperationLog(loser, model.OperationLog{ID: loser.OperationLogID, ActorUID: loser.OwnerUID, TargetID: loser.ID})
+		_, inserted, err := CreateImageGenerationTaskWithInputsAndOperationLog(loser, model.OperationLog{ID: loser.OperationLogID, ActorUID: loser.OwnerUID, TargetID: loser.ID}, nil, nil)
 		result <- createResult{inserted: inserted, err: err}
 	}()
 	waitForTransactionIDLock(t, database, holderXID)
@@ -329,7 +329,7 @@ func TestCreateImageGenerationTaskWithOperationLogRollsBackWhenAuditInsertFails(
 		t.Fatal(err)
 	}
 	task := model.ImageGenerationTask{ID: "rollback-task", OwnerUID: "owner", ClientRequestID: "rollback-request", Status: model.ImageTaskQueued, OperationLogID: operation.ID}
-	if _, inserted, err := CreateImageGenerationTaskWithOperationLog(task, operation); err == nil || inserted {
+	if _, inserted, err := CreateImageGenerationTaskWithInputsAndOperationLog(task, operation, nil, nil); err == nil || inserted {
 		t.Fatalf("failed audit insert created task: inserted=%t, err=%v", inserted, err)
 	}
 	if _, found, err := GetImageGenerationTask(task.ID); err != nil || found {
@@ -482,7 +482,7 @@ func TestCompleteImageGenerationTaskPublishesMediaWorkflowHoldAndAuditAtomically
 		Status: model.ImageTaskRunning, ProviderTaskID: "upstream-image", OperationLogID: "image-complete-operation",
 		ClaimID: "image-complete-claim", LeaseUntil: &leaseUntil, CreatedAt: current.Format(time.RFC3339), UpdatedAt: current.Format(time.RFC3339),
 	}
-	if _, inserted, err := CreateImageGenerationTaskWithOperationLog(task, model.OperationLog{ID: task.OperationLogID, ActorUID: task.OwnerUID, Status: model.OperationStatusSubmitted, CreatedAt: current}); err != nil || !inserted {
+	if _, inserted, err := CreateImageGenerationTaskWithInputsAndOperationLog(task, model.OperationLog{ID: task.OperationLogID, ActorUID: task.OwnerUID, Status: model.OperationStatusSubmitted, CreatedAt: current}, nil, nil); err != nil || !inserted {
 		t.Fatalf("create task and audit: inserted=%t err=%v", inserted, err)
 	}
 	if err := database.Create(&model.WorkflowRun{ID: "image-complete-run", OwnerUID: task.OwnerUID, RequestID: "image-complete-run-request", Status: "running"}).Error; err != nil {

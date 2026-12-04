@@ -33,42 +33,6 @@ func DB() (*gorm.DB, error) {
 	return db, dbErr
 }
 
-// migratePostgresCanvasProjectPrimaryKey upgrades the short-lived first canvas
-// schema, whose primary key was only id, before owner-scoped upserts are used.
-// Fresh databases have no table yet and are created directly by AutoMigrate.
-func migratePostgresCanvasProjectPrimaryKey(database *gorm.DB) error {
-	if !database.Migrator().HasTable("canvas_projects") {
-		return nil
-	}
-	var columns string
-	if err := database.Raw(`SELECT COALESCE(string_agg(attribute.attname, ',' ORDER BY array_position(index_definition.indkey, attribute.attnum)), '')
-		FROM pg_index index_definition
-		JOIN pg_attribute attribute ON attribute.attrelid = index_definition.indrelid AND attribute.attnum = ANY(index_definition.indkey)
-		WHERE index_definition.indrelid = 'canvas_projects'::regclass AND index_definition.indisprimary`).Scan(&columns).Error; err != nil {
-		return err
-	}
-	if columns != "id" {
-		return nil
-	}
-	var constraint string
-	if err := database.Raw(`SELECT conname FROM pg_constraint WHERE conrelid = 'canvas_projects'::regclass AND contype = 'p'`).Scan(&constraint).Error; err != nil {
-		return err
-	}
-	if constraint == "" {
-		return fmt.Errorf("canvas_projects legacy primary key constraint was not found")
-	}
-	return database.Transaction(func(transaction *gorm.DB) error {
-		if err := transaction.Exec("ALTER TABLE canvas_projects DROP CONSTRAINT " + quotePostgresIdentifier(constraint)).Error; err != nil {
-			return err
-		}
-		return transaction.Exec("ALTER TABLE canvas_projects ADD PRIMARY KEY (id, owner_uid)").Error
-	})
-}
-
-func quotePostgresIdentifier(value string) string {
-	return `"` + strings.ReplaceAll(value, `"`, `""`) + `"`
-}
-
 func configureConnectionPool(database *gorm.DB) error {
 	sqlDB, err := database.DB()
 	if err != nil {

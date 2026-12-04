@@ -127,7 +127,7 @@ func TestSharedCanvasRoutesAndMaterials(t *testing.T) {
 	if err := db.Model(&model.Media{}).Where("id = ?", watcherMedia).Update("expires_at", old).Error; err != nil {
 		t.Fatal(err)
 	}
-	if claimed, _, err := repository.ClaimCanvasMediaCleanup(watcherMedia, now, time.Minute); err != nil || claimed.ID != "" {
+	if claimed, err := repository.ClaimCanvasMediaCleanupBatch([]string{watcherMedia}, now, time.Minute); err != nil || len(claimed) != 0 {
 		t.Fatalf("registered upload was taken for cleanup: %+v, %v", claimed, err)
 	}
 	ok("PUT", personal, owner, fmt.Sprintf(`{"revision":1,"title":"现有画布改名","document":%s}`, sharedCanvasTestDocument(watcherMedia)))

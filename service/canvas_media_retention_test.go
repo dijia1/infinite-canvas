@@ -186,8 +186,8 @@ func TestCleanupExpiredCanvasMediaDeletesOnlyUnreferencedObject(t *testing.T) {
 		t.Fatalf("store.Put(): %v", err)
 	}
 
-	if err := CleanupExpiredCanvasMedia(time.Now()); err != nil {
-		t.Fatalf("CleanupExpiredCanvasMedia(): %v", err)
+	if err := cleanupExpiredCanvasMedia(context.Background(), time.Now(), newImageStore); err != nil {
+		t.Fatalf("cleanupExpiredCanvasMedia(): %v", err)
 	}
 	if _, found, err := repository.GetMedia(mediaID); err != nil || found {
 		t.Fatalf("GetMedia() found=%t err=%v, want deleted", found, err)

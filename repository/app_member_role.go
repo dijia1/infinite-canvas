@@ -3,11 +3,9 @@ package repository
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/basketikun/infinite-canvas/model"
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -15,19 +13,6 @@ import (
 const appRBACStateSingletonID uint = 1
 
 var ErrLastAppAdmin = errors.New("cannot remove the final application administrator")
-
-func AppRBACBootstrapCompleted() (bool, error) {
-	database, err := DB()
-	if err != nil {
-		return false, err
-	}
-	state := model.AppRBACState{}
-	result := database.Select("bootstrap_completed_at").Where("id = ?", appRBACStateSingletonID).Limit(1).Find(&state)
-	if result.Error != nil {
-		return false, result.Error
-	}
-	return result.RowsAffected > 0 && state.BootstrapCompletedAt != nil, nil
-}
 
 func ResolveAppRole(userUID string) (model.AppRole, error) {
 	database, err := DB()
@@ -137,78 +122,6 @@ func protectEnabledAppAdmins(transaction *gorm.DB, previousCount int64) error {
 	return nil
 }
 
-func BootstrapAppAdmins(initialUIDs []string) error {
-	database, err := DB()
-	if err != nil {
-		return err
-	}
-	return database.Transaction(func(transaction *gorm.DB) error {
-		state, err := lockAppRBACState(transaction)
-		if err != nil {
-			return err
-		}
-		return bootstrapAppAdminsLocked(transaction, state, initialUIDs)
-	})
-}
-
-// BootstrapAppAdminsFromDirectory applies an already-fetched Portal directory
-// snapshot only while the first local RBAC bootstrap is still pending.
-func BootstrapAppAdminsFromDirectory(items []model.PortalMember, initialUIDs []string) error {
-	database, err := DB()
-	if err != nil {
-		return err
-	}
-	return database.Transaction(func(transaction *gorm.DB) error {
-		state, err := lockAppRBACState(transaction)
-		if err != nil {
-			return err
-		}
-		if state.BootstrapCompletedAt != nil {
-			return nil
-		}
-		if err := syncPortalMembersLocked(transaction, items); err != nil {
-			return err
-		}
-		return bootstrapAppAdminsLocked(transaction, state, initialUIDs)
-	})
-}
-
-func bootstrapAppAdminsLocked(transaction *gorm.DB, state model.AppRBACState, initialUIDs []string) error {
-	if state.BootstrapCompletedAt != nil {
-		return nil
-	}
-
-	userUIDs, err := normalizeBootstrapAdminUIDs(initialUIDs)
-	if err != nil {
-		return err
-	}
-	for _, userUID := range userUIDs {
-		member := model.PortalMember{}
-		result := transaction.Select("user_uid").Where("user_uid = ? AND enabled = ?", userUID, true).Limit(1).Find(&member)
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected == 0 {
-			return fmt.Errorf("APP_RBAC_INITIAL_ADMIN_UIDS user %q is not an enabled synchronized Portal member", userUID)
-		}
-	}
-
-	now := time.Now().UTC()
-	assignments := make([]model.AppMemberRole, 0, len(userUIDs))
-	for _, userUID := range userUIDs {
-		assignments = append(assignments, model.AppMemberRole{UserUID: userUID, Role: model.AppRoleAdmin})
-	}
-	if err := transaction.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "user_uid"}},
-		DoUpdates: clause.AssignmentColumns([]string{"role", "granted_by_uid", "updated_at"}),
-	}).Create(&assignments).Error; err != nil {
-		return err
-	}
-	return transaction.Model(&model.AppRBACState{}).
-		Where("id = ?", appRBACStateSingletonID).
-		Updates(map[string]any{"bootstrap_completed_at": now, "updated_at": now}).Error
-}
-
 func lockAppRBACState(transaction *gorm.DB) (model.AppRBACState, error) {
 	state := model.AppRBACState{ID: appRBACStateSingletonID}
 	if err := transaction.Clauses(clause.OnConflict{DoNothing: true}).Create(&state).Error; err != nil {
@@ -223,31 +136,6 @@ func lockAppRBACState(transaction *gorm.DB) (model.AppRBACState, error) {
 		return model.AppRBACState{}, err
 	}
 	return state, nil
-}
-
-func normalizeBootstrapAdminUIDs(initialUIDs []string) ([]string, error) {
-	if len(initialUIDs) == 0 {
-		return nil, errors.New("APP_RBAC_INITIAL_ADMIN_UIDS must contain at least one UUID before application RBAC bootstrap can complete")
-	}
-	result := make([]string, 0, len(initialUIDs))
-	seen := make(map[string]struct{}, len(initialUIDs))
-	for _, value := range initialUIDs {
-		configuredUID := strings.TrimSpace(value)
-		if configuredUID == "" {
-			return nil, errors.New("APP_RBAC_INITIAL_ADMIN_UIDS must not contain an empty UID")
-		}
-		parsedUID, err := uuid.Parse(configuredUID)
-		if err != nil {
-			return nil, fmt.Errorf("APP_RBAC_INITIAL_ADMIN_UIDS contains invalid UUID %q", configuredUID)
-		}
-		userUID := parsedUID.String()
-		if _, exists := seen[userUID]; exists {
-			continue
-		}
-		seen[userUID] = struct{}{}
-		result = append(result, userUID)
-	}
-	return result, nil
 }
 
 func isValidAppRole(role model.AppRole) bool {

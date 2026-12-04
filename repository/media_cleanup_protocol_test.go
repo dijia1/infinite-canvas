@@ -13,6 +13,14 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+func claimSingleCanvasMedia(id string, current time.Time, lease time.Duration) (model.Media, bool, error) {
+	claims, err := ClaimCanvasMediaCleanupBatch([]string{id}, current, lease)
+	if len(claims) != 1 {
+		return model.Media{}, false, err
+	}
+	return claims[0], true, err
+}
+
 type cleanupClaimResult struct {
 	item    model.Media
 	claimed bool
@@ -33,7 +41,7 @@ func TestMediaCleanupWaitsForImageSnapshotPreparationReference(t *testing.T) {
 
 	result := make(chan cleanupClaimResult, 1)
 	go func() {
-		item, claimed, err := ClaimCanvasMediaCleanup("image", current, time.Minute)
+		item, claimed, err := claimSingleCanvasMedia("image", current, time.Minute)
 		result <- cleanupClaimResult{item: item, claimed: claimed, err: err}
 	}()
 	select {
@@ -85,7 +93,7 @@ func seedCleanupProtocolMedia(t *testing.T, prefix string) (*gorm.DB, time.Time)
 func cleanupClaimAsync(current time.Time) <-chan cleanupClaimResult {
 	done := make(chan cleanupClaimResult, 1)
 	go func() {
-		item, claimed, err := ClaimCanvasMediaCleanup("image", current, time.Minute)
+		item, claimed, err := claimSingleCanvasMedia("image", current, time.Minute)
 		done <- cleanupClaimResult{item, claimed, err}
 	}()
 	return done
@@ -280,14 +288,14 @@ func TestCanvasCleanupWaitsForReferenceRestoreTransaction(t *testing.T) {
 
 func TestCanvasCleanupRechecksExpiryAfterCandidateSnapshot(t *testing.T) {
 	_, current := seedCleanupProtocolMedia(t, "cleanup_snapshot")
-	candidates, err := ListExpiredPrivateMedia(current)
+	candidates, err := ListExpiredPrivateMediaAfter(current, "")
 	if err != nil || len(candidates) != 1 {
 		t.Fatalf("candidates: %#v %v", candidates, err)
 	}
 	if updated, err := SetPrivateMediaExpiry("image", "owner", nil); err != nil || !updated {
 		t.Fatalf("clear expiry: %v %v", updated, err)
 	}
-	if _, claimed, err := ClaimCanvasMediaCleanup(candidates[0].ID, current, time.Minute); err != nil || claimed {
+	if _, claimed, err := claimSingleCanvasMedia(candidates[0].ID, current, time.Minute); err != nil || claimed {
 		t.Fatalf("stale candidate claimed: %v %v", claimed, err)
 	}
 }
@@ -297,7 +305,7 @@ func TestCanvasCleanupClaimRejectsAllNewCanvasReferences(t *testing.T) {
 	if _, _, err := CreateCanvasProject(model.CanvasProject{ID: "existing", OwnerUID: "owner", Document: model.CanvasProjectDocument(`{}`), Revision: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if _, claimed, err := ClaimCanvasMediaCleanup("image", current, time.Minute); err != nil || !claimed {
+	if _, claimed, err := claimSingleCanvasMedia("image", current, time.Minute); err != nil || !claimed {
 		t.Fatalf("claim: %v %v", claimed, err)
 	}
 	doc := model.CanvasProjectDocument(`{"nodes":[{"type":"image","metadata":{"mediaId":"image"}}]}`)
@@ -335,7 +343,7 @@ func TestCanvasCleanupClaimRejectsAllNewCanvasReferences(t *testing.T) {
 func TestCanvasCleanupLeaseTakeoverFencesOldDelete(t *testing.T) {
 	_, current := seedCleanupProtocolMedia(t, "cleanup_lease_takeover")
 	current = current.Truncate(time.Second).Add(123456789 * time.Nanosecond)
-	first, claimed, err := ClaimCanvasMediaCleanup("image", current, time.Minute)
+	first, claimed, err := claimSingleCanvasMedia("image", current, time.Minute)
 	if err != nil || !claimed {
 		t.Fatalf("first claim: %v %v", claimed, err)
 	}
@@ -345,7 +353,7 @@ func TestCanvasCleanupLeaseTakeoverFencesOldDelete(t *testing.T) {
 	if err != nil || !found || persisted.CleanupStartedAt == nil || !persisted.CleanupStartedAt.Equal(current.Truncate(time.Microsecond)) {
 		t.Fatalf("persisted first claim: %#v, found %v, err %v", persisted, found, err)
 	}
-	next, claimed, err := ClaimCanvasMediaCleanup("image", current.Add(time.Minute), time.Minute)
+	next, claimed, err := claimSingleCanvasMedia("image", current.Add(time.Minute), time.Minute)
 	if err != nil || !claimed || next.CleanupClaimID == first.CleanupClaimID || next.CleanupClaimID == "" {
 		t.Fatalf("takeover: %#v %v %v", next, claimed, err)
 	}
@@ -368,7 +376,7 @@ func TestCanvasCleanupMalformedDocumentBlocksClaim(t *testing.T) {
 	if err := database.Create(&model.CanvasProject{ID: "corrupt", OwnerUID: "owner", Document: model.CanvasProjectDocument(`{"nodes":123}`), Revision: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, claimed, err := ClaimCanvasMediaCleanup("image", current, time.Minute); !errors.Is(err, ErrCanvasMediaInvalidDocument) || claimed {
+	if _, claimed, err := claimSingleCanvasMedia("image", current, time.Minute); !errors.Is(err, ErrCanvasMediaInvalidDocument) || claimed {
 		t.Fatalf("corrupt document claim: %v %v", claimed, err)
 	}
 	item, _, err := GetMedia("image")

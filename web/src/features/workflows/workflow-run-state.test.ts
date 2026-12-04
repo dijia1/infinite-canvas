@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { findCompatibleWorkflowOutput, findWorkflowOutput, indexWorkflowRunDetailsByNode, isRetryableWorkflowOutput, isWorkflowRunActive, latestWorkflowRun, workflowOutputKey, workflowOutputResourceNodeId, workflowOutputStatusText, workflowRunAttentionText, workflowRunScopeLabel, workflowRunStatusText, workflowResumeTaskID, workflowScopeRestartTarget } from "./workflow-run-state";
+import { findCompatibleWorkflowOutput, findWorkflowOutput, indexWorkflowRunDetailsByNode, isRetryableWorkflowOutput, isWorkflowRunActive, workflowOutputKey, workflowOutputResourceNodeId, workflowOutputStatusText, workflowRunAttentionText, workflowRunScopeLabel, workflowRunStatusText, workflowResumeTaskID, workflowScopeRestartTarget } from "./workflow-run-state";
 import type { WorkflowGraph, WorkflowOutputExecution, WorkflowOutputSlot, WorkflowRun, WorkflowRunDetail } from "./types";
 
 const run = (id: string, workflowId: string, status: WorkflowRun["status"], createdAt: string): WorkflowRun => ({ id, workflowId, status, createdAt, updatedAt: createdAt, requestId: `${id}-request`, revision: 1, title: id, scopeType: "workflow", frameId: "", frameName: "", stopRequested: false });
@@ -53,12 +53,6 @@ test("labels run history from its immutable scope snapshot", () => {
     assert.equal(workflowRunScopeLabel({ scopeType: "workflow", frameName: "" }), "整个流程");
     assert.equal(workflowRunScopeLabel({ scopeType: "frame", frameName: "二次元分支" }), "二次元分支");
     assert.equal(workflowRunScopeLabel({ scopeType: "frame", frameName: "" }), "包裹框");
-});
-
-test("selects the latest run for one workflow without mixing deleted definitions", () => {
-    const items = [run("other", "workflow-2", "running", "2026-09-09T03:00:00Z"), run("new", "workflow-1", "failed", "2026-09-09T02:00:00Z"), run("old", "workflow-1", "completed", "2026-09-09T01:00:00Z")];
-    assert.equal(latestWorkflowRun(items, "workflow-1")?.id, "new");
-    assert.equal(latestWorkflowRun(items, "missing"), undefined);
 });
 
 test("identifies outputs by node and slot and retries failed or uncertain media outputs", () => {

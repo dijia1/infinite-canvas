@@ -14,13 +14,6 @@ import (
 
 var ErrImageLeaseLost = errors.New("image task lease lost")
 
-// CreateImageGenerationTaskWithOperationLog commits the new task and its
-// submitted audit record together. A duplicate client request returns the
-// existing task without creating a second operation log.
-func CreateImageGenerationTaskWithOperationLog(item model.ImageGenerationTask, operation model.OperationLog) (model.ImageGenerationTask, bool, error) {
-	return CreateImageGenerationTaskWithInputsAndOperationLog(item, operation, nil, nil)
-}
-
 func CreateImageGenerationTaskWithInputsAndOperationLog(item model.ImageGenerationTask, operation model.OperationLog, inputs []model.ImageGenerationTaskInput, replacement *GenerationTaskReplacement) (model.ImageGenerationTask, bool, error) {
 	database, err := DB()
 	if err != nil {

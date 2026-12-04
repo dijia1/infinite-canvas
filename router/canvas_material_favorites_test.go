@@ -79,7 +79,7 @@ func TestCanvasMaterialFavoritesKeepSharedMediaAfterRemovingNodes(t *testing.T) 
 		t.Fatalf("manual delete did not respect favorite: %v", err)
 	}
 	current := time.Now().UTC().Add(24 * time.Hour)
-	if _, claimed, err := repository.ClaimCanvasMediaCleanup(mediaID, current, time.Minute); claimed || err != nil {
+	if claimed, err := repository.ClaimCanvasMediaCleanupBatch([]string{mediaID}, current, time.Minute); len(claimed) != 0 || err != nil {
 		t.Fatalf("favorite exposed to cleanup: %v, %v", claimed, err)
 	}
 	ok("DELETE", path+"/members/"+watcher, owner, "")
@@ -91,7 +91,7 @@ func TestCanvasMaterialFavoritesKeepSharedMediaAfterRemovingNodes(t *testing.T) 
 	ok("GET", mediaPath+"/access", owner, "")
 	ok("DELETE", favoritePath, owner, "")
 	ok("DELETE", favoritePath, owner, "")
-	if _, claimed, err := repository.ClaimCanvasMediaCleanup(mediaID, current, time.Minute); !claimed || err != nil {
+	if claimed, err := repository.ClaimCanvasMediaCleanupBatch([]string{mediaID}, current, time.Minute); len(claimed) != 1 || err != nil {
 		t.Fatalf("last favorite did not release cleanup: %v, %v", claimed, err)
 	}
 
