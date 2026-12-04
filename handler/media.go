@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"strings"
 
@@ -25,21 +26,33 @@ type titleInput struct {
 	Title string `json:"title"`
 }
 
-func UploadImage(w http.ResponseWriter, r *http.Request) {
+func readImageUpload(w http.ResponseWriter, r *http.Request, invalidForm, missingImage string) ([]byte, *multipart.FileHeader, bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadRequestBytes)
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		Fail(w, "上传图片无效")
-		return
+	err := r.ParseMultipartForm(32 << 20)
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+	if err != nil {
+		Fail(w, invalidForm)
+		return nil, nil, false
 	}
 	file, header, err := r.FormFile("image")
 	if err != nil {
-		Fail(w, "请选择图片")
-		return
+		Fail(w, missingImage)
+		return nil, nil, false
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, 50<<20+1))
 	if err != nil {
 		Fail(w, "读取图片失败")
+		return nil, nil, false
+	}
+	return data, header, true
+}
+
+func UploadImage(w http.ResponseWriter, r *http.Request) {
+	data, header, ok := readImageUpload(w, r, "上传图片无效", "请选择图片")
+	if !ok {
 		return
 	}
 	user, ok := requirePortalUser(w, r, http.StatusOK)
@@ -334,20 +347,8 @@ func PublicImageContent(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func AdminUploadPublicImage(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxUploadRequestBytes)
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		Fail(w, "上传图片无效")
-		return
-	}
-	file, header, err := r.FormFile("image")
-	if err != nil {
-		Fail(w, "请选择图片")
-		return
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, 50<<20+1))
-	if err != nil {
-		Fail(w, "读取图片失败")
+	data, header, ok := readImageUpload(w, r, "上传图片无效", "请选择图片")
+	if !ok {
 		return
 	}
 	user, ok := requirePortalUser(w, r, http.StatusOK)

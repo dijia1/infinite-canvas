@@ -85,19 +85,8 @@ func sharedCanvasMaterialRequest(w http.ResponseWriter, r *http.Request, scope r
 			writeSharedCanvasResult(w, nil, err)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxUploadRequestBytes)
-		file, header, err := r.FormFile("image")
-		if r.MultipartForm != nil {
-			defer r.MultipartForm.RemoveAll()
-		}
-		if err != nil {
-			Fail(w, "请选择有效的图片")
-			return
-		}
-		defer file.Close()
-		data, err := io.ReadAll(io.LimitReader(file, 50<<20+1))
-		if err != nil {
-			Fail(w, "读取图片失败")
+		data, header, ok := readImageUpload(w, r, "请选择有效的图片", "请选择有效的图片")
+		if !ok {
 			return
 		}
 		access, err := service.SaveCanvasMaterialImage(ctx, scope, header.Filename, header.Header.Get("Content-Type"), data)
