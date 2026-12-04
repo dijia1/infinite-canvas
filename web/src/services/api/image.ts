@@ -150,12 +150,13 @@ function imageCreateError(error: unknown, fallback: string): never {
     throw new Error(apiRequestError(error, fallback));
 }
 
-export async function requestGeneration(config: AiConfig, prompt: string, clientRequestId: string, replacement?: GenerationTaskReplacement): Promise<ImageGenerationTask> {
+// The fields that generation and editing send in the same way.
+function imageRequestBody(config: AiConfig, prompt: string, clientRequestId: string, replacement?: GenerationTaskReplacement) {
     const quality = normalizeQuality(config.quality);
     const size = (config.size || "").trim();
     const resolution = config.resolution.trim();
     const output = imageOutputSettings(config.outputFormat, config.background);
-    const body = {
+    return {
         clientRequestId,
         ...replacement,
         ...(config.imageProviderId ? { providerId: config.imageProviderId } : {}),
@@ -168,6 +169,10 @@ export async function requestGeneration(config: AiConfig, prompt: string, client
         background: output.background,
         providerOptions: config.providerOptions || {},
     };
+}
+
+export async function requestGeneration(config: AiConfig, prompt: string, clientRequestId: string, replacement?: GenerationTaskReplacement): Promise<ImageGenerationTask> {
+    const body = imageRequestBody(config, prompt, clientRequestId, replacement);
     debugApiRequest("image generation", {
         url: aiApiPath("/images/generations"),
         body,
@@ -183,10 +188,6 @@ export async function requestGeneration(config: AiConfig, prompt: string, client
 }
 
 export async function requestEdit(config: AiConfig, prompt: string, references: ReferenceImage[], clientRequestId: string, replacement?: GenerationTaskReplacement): Promise<ImageGenerationTask> {
-    const quality = normalizeQuality(config.quality);
-    const size = (config.size || "").trim();
-    const resolution = config.resolution.trim();
-    const output = imageOutputSettings(config.outputFormat, config.background);
     const referenceError = imageEditReferenceError(references);
     if (referenceError) throw new Error(referenceError);
     const maskedReferences = references.filter((image) => image.mask?.strokes.length);
@@ -200,17 +201,7 @@ export async function requestEdit(config: AiConfig, prompt: string, references: 
     const mask = maskedReferences[0];
     const maskMediaId = mask?.mask ? (await uploadUserImage(await createImageMaskFile(mask.mask, mask), "mask")).mediaId : undefined;
     const body = {
-        clientRequestId,
-        ...replacement,
-        ...(config.imageProviderId ? { providerId: config.imageProviderId } : {}),
-        prompt,
-        n: 1,
-        ...(quality ? { quality } : {}),
-        ...(size && size !== "auto" ? { size } : {}),
-        ...(resolution ? { resolution } : {}),
-        output_format: output.outputFormat,
-        background: output.background,
-        providerOptions: config.providerOptions || {},
+        ...imageRequestBody(config, prompt, clientRequestId, replacement),
         referenceMediaIds,
         ...(maskMediaId ? { maskMediaId } : {}),
     };
