@@ -283,64 +283,30 @@ func ClaimCanvasMediaCleanupBatch(ids []string, current time.Time, lease time.Du
 		for _, item := range publicItems {
 			public[item.MediaID] = true
 		}
-		references := make(map[string]map[string]struct{})
-		invalidOwners := make(map[string]error)
+		check := mediaReferenceCheck{tx: tx, now: current}
+		invalidOwners := make(map[string]bool)
 		for _, item := range eligible {
-			if invalidOwners[item.OwnerUID] != nil {
+			if invalidOwners[item.OwnerUID] {
 				continue
 			}
-			// A favorite can be added after candidate selection. Leave the
-			// original expiry in place so releasing the hold resumes cleanup.
-			if err := ensureCanvasMaterialNotFavorited(tx, item.ID); errors.Is(err, ErrCanvasMaterialFavorited) {
+			hold := check.deletionHold(item, "", public[item.ID])
+			switch {
+			case hold == nil:
+			case errors.Is(hold, ErrCanvasMaterialFavorited), errors.Is(hold, errMediaInVideoTask):
+				// Preserve the expiry so cleanup resumes when this hold is released.
 				continue
-			} else if err != nil {
-				return err
-			}
-			preparing, err := imageTaskPreparingMediaReferenced(tx, item.ID)
-			if err != nil {
-				return err
-			}
-			if preparing {
+			case errors.Is(hold, errMediaPreparingImage):
 				// Preparation is a temporary hold, never a permanent library reference.
 				expiry := current.Add(canvasMediaCleanupDelay)
 				if err := tx.Model(&model.Media{}).Where("id = ?", item.ID).Update("expires_at", expiry).Error; err != nil {
 					return err
 				}
 				continue
-			}
-			referenced := public[item.ID]
-			workflowHeld, err := mediaReferencedOutsideCanvasDocuments(tx, item.ID)
-			if err != nil {
-				return err
-			}
-			referenced = referenced || workflowHeld
-			if !referenced {
-				held, err := videoTaskReferences(tx, item.ID, current)
-				if held {
-					continue
-				}
-				if err != nil {
-					return err
-				}
-			}
-			if !referenced {
-				refs, loaded := references[item.OwnerUID]
-				if !loaded {
-					var err error
-					refs, err = canvasMediaReferences(tx, item.OwnerUID)
-					if err != nil {
-						if !errors.Is(err, ErrCanvasMediaInvalidDocument) {
-							return err
-						}
-						invalidOwners[item.OwnerUID] = err
-						referenceErrors = append(referenceErrors, fmt.Errorf("owner %s: %w", item.OwnerUID, err))
-						continue
-					}
-					references[item.OwnerUID] = refs
-				}
-				_, referenced = refs[item.ID]
-			}
-			if referenced {
+			case errors.Is(hold, ErrCanvasMediaInvalidDocument):
+				invalidOwners[item.OwnerUID] = true
+				referenceErrors = append(referenceErrors, fmt.Errorf("owner %s: %w", item.OwnerUID, hold))
+				continue
+			case errors.Is(hold, errMediaInPublicLibrary), errors.Is(hold, errMediaInCanvasOrFlow), errors.Is(hold, errMediaInCanvas):
 				if item.CleanupStatus == model.MediaCleanupDeleting {
 					return errors.New("deleting media has a persisted reference")
 				}
@@ -357,6 +323,8 @@ func ClaimCanvasMediaCleanupBatch(ids []string, current time.Time, lease time.Du
 					return err
 				}
 				continue
+			default:
+				return hold
 			}
 			started := current.UTC()
 			until := started.Add(lease)
@@ -443,36 +411,9 @@ func PreparePrivateMediaDeletion(id, ownerUID string, current time.Time) (model.
 		if item.CleanupStatus == model.MediaCleanupDeleting {
 			return ErrCanvasMediaUnavailable
 		}
-		if err := ensureCanvasMaterialNotFavorited(tx, item.ID); err != nil {
+		check := mediaReferenceCheck{tx: tx, now: current}
+		if err := check.deletionHold(item, "", false); err != nil {
 			return err
-		}
-		preparing, err := imageTaskPreparingMediaReferenced(tx, item.ID)
-		if err != nil {
-			return err
-		}
-		if preparing {
-			return errors.New("素材正在被图片任务准备使用")
-		}
-		workflowHeld, err := mediaReferencedOutsideCanvasDocuments(tx, id)
-		if err != nil {
-			return err
-		}
-		if workflowHeld {
-			return errors.New("素材正在被画布素材栏或自动化流程使用")
-		}
-		held, err := videoTaskReferences(tx, id, current)
-		if err != nil {
-			return err
-		}
-		if held {
-			return errors.New("素材正在被视频任务使用")
-		}
-		refs, err := canvasMediaReferences(tx, item.OwnerUID)
-		if err != nil {
-			return err
-		}
-		if _, held := refs[id]; held {
-			return errors.New("素材正在被画布使用")
 		}
 		until := current.Add(2 * time.Minute)
 		item.CleanupStatus = model.MediaCleanupDeleting

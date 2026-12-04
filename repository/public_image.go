@@ -148,43 +148,9 @@ func PreparePublicImageDeletion(publicID string, current time.Time, actorUID ...
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&media, "id = ?", public.MediaID).Error; err != nil {
 			return err
 		}
-		if err := ensureCanvasMaterialNotFavorited(tx, media.ID); err != nil {
+		check := mediaReferenceCheck{tx: tx, now: current}
+		if err := check.deletionHold(media, public.ID, false); err != nil {
 			return err
-		}
-		canvasHeld, err := publicImageCanvasReferenced(tx, public.ID, media.ID)
-		if err != nil {
-			return err
-		}
-		if canvasHeld {
-			return ErrPublicImageCanvasReferenced
-		}
-		importing, err := publicImageImportReferenced(tx, media.ID, current)
-		if err != nil {
-			return err
-		}
-		if importing {
-			return errors.New("素材正在被个人画板导入，请稍后重试")
-		}
-		preparing, err := imageTaskPreparingMediaReferenced(tx, media.ID)
-		if err != nil {
-			return err
-		}
-		if preparing {
-			return errors.New("素材正在被图片任务准备使用")
-		}
-		workflowHeld, err := workflowMediaReferenced(tx, media.ID)
-		if err != nil {
-			return err
-		}
-		if workflowHeld {
-			return errors.New("素材正在被自动化流程或运行记录使用")
-		}
-		held, err := videoTaskReferences(tx, media.ID, current)
-		if err != nil {
-			return err
-		}
-		if held {
-			return errors.New("素材正在被视频任务使用")
 		}
 		media.CleanupStatus = model.MediaCleanupDeleting
 		media.CleanupClaimID = uuid.NewString()
