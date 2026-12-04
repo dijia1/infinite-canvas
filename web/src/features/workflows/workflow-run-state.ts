@@ -61,33 +61,6 @@ function indexWorkflowOutputs(outputs: WorkflowOutputExecution[] | undefined) {
     return index;
 }
 
-function indexWorkflowSlots(graph: WorkflowGraph) {
-    const index = new Map<string, { nodeType: WorkflowGraph["nodes"][number]["type"]; slotType: WorkflowOutputSlot["type"] }>();
-    const seenNodes = new Set<string>();
-    for (const node of graph.nodes) {
-        if (seenNodes.has(node.id)) continue;
-        seenNodes.add(node.id);
-        for (const slot of node.outputs || []) {
-            const key = workflowOutputKey(node.id, slot.id);
-            if (!index.has(key)) index.set(key, { nodeType: node.type, slotType: slot.type });
-        }
-    }
-    return index;
-}
-
-export function indexCompatibleWorkflowOutputs(detail: Pick<WorkflowRunDetail, "graph" | "outputs"> | undefined, graph: WorkflowGraph) {
-    const compatible = new Map<string, WorkflowOutputExecution>();
-    if (!detail) return compatible;
-    const originalSlots = indexWorkflowSlots(detail.graph);
-    const currentSlots = indexWorkflowSlots(graph);
-    for (const [key, output] of indexWorkflowOutputs(detail.outputs)) {
-        const original = originalSlots.get(key);
-        const current = currentSlots.get(key);
-        if (original && current && original.nodeType === current.nodeType && original.slotType === current.slotType) compatible.set(key, output);
-    }
-    return compatible;
-}
-
 export function indexWorkflowRunDetailsByNode(
     detailsByRunId: ReadonlyMap<string, WorkflowRunDetail>,
     nodeRunIds: Readonly<Record<string, string>>,

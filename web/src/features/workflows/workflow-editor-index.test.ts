@@ -206,13 +206,10 @@ test("no-Frame editor uses the whole-workflow latest run as its stable status an
 function previewCallback(graph: WorkflowGraph, detailByNode: ReadonlyMap<string, WorkflowRunDetail>) {
     const useMemo = (create: () => unknown) => create();
     const runs = { detailByNode };
-    const indexes = sourceBehavior(editorURL, { graph, runs, useMemo });
+    const indexes = sourceBehavior(editorURL, { graph, runs, useMemo, indexWorkflowRunOutputsByNode: runState.indexWorkflowRunOutputsByNode });
     const nodesById = indexes.named("nodesById");
     const inputConnectionsByTarget = indexes.named("inputConnectionsByTarget");
-    const compatibleOutputs = new Map<string, WorkflowOutputExecution>();
-    for (const [nodeId, detail] of detailByNode) {
-        for (const [key, output] of runState.indexCompatibleWorkflowOutputs(detail, graph)) if (output.nodeId === nodeId) compatibleOutputs.set(key, output);
-    }
+    const compatibleOutputs = indexes.named("compatibleOutputs") as Map<string, WorkflowOutputExecution>;
     const resources = new Map(
         [...compatibleOutputs.values()]
             .filter((output) => output.mediaId)
