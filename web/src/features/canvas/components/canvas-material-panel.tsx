@@ -1,15 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type PointerEvent } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Button, Dropdown, Empty, Progress, Segmented, Spin } from "antd";
 import { Download, Image, Images, LocateFixed, Star, Trash2, Upload, Video } from "lucide-react";
 import { saveAs } from "file-saver";
-import { canvasMaterialAccess, canvasMaterialsKey, canvasMaterialURL, canvasRevisionKey, fetchCanvasMaterials, isCanvasAccessRevoked, removeCanvasMaterial, setCanvasMaterialFavorite, uploadCanvasMaterial, type CanvasMaterial, type CanvasScope } from "@/services/api/shared-canvas";
+import { canvasThemes } from "@/lib/canvas-theme";
+import { canvasMaterialAccess, canvasMaterialURL, isCanvasAccessRevoked, removeCanvasMaterial, uploadCanvasMaterial, type CanvasMaterial, type CanvasScope } from "@/services/api/shared-canvas";
 import { createDownloadQueue } from "@/services/download-queue";
 import { readImageDownload } from "@/services/image-download";
 import { issueVideoDownload } from "@/services/video-download";
 import type { MediaAsset } from "@/stores/use-asset-store";
+import { useThemeStore } from "@/stores/use-theme-store";
+import { useCanvasMaterialFavorite, useCanvasMaterials } from "../hooks/use-canvas-material-favorite";
 import { canvasMaterialAsAsset } from "../utils/canvas-materials";
 import { MaterialDrawer } from "./material-drawer";
 import { PRIVATE_IMAGE_DRAG_TYPE, PRIVATE_VIDEO_DRAG_TYPE, PUBLIC_IMAGE_DRAG_TYPE } from "./material-image-drag";
@@ -53,7 +55,7 @@ function MaterialThumbnail({ url }: { url: string }) {
 
 export function CanvasMaterialPanel({ scope, open, onClose, revision, materialsVersion, favoritesVersion, canAddFavorite, referencedIDs, onLocate, onDragAsset, onAccessRevoked }: PanelProps) {
     const { message, modal } = App.useApp();
-    const queryClient = useQueryClient();
+    const { selectionStroke, selectionFill } = canvasThemes[useThemeStore((state) => state.theme)].canvas;
     const { ownerUid, projectId } = scope;
     const list = useRef<HTMLDivElement>(null);
     const [category, setCategory] = useState<"upload" | "generated" | "favorites">("upload");
@@ -69,16 +71,11 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, materialsV
     const [preview, setPreview] = useState<{ id: string; title: string; url?: string; video: boolean }>();
     const previewRequest = useRef<AbortController | null>(null);
     const loadAccess = useCallback((id: string, signal: AbortSignal) => canvasMaterialAccess({ ownerUid, projectId }, id, false, signal), [ownerUid, projectId]);
-    const materials = useQuery({
-        queryKey: canvasMaterialsKey(scope, favoritesOnly),
-        queryFn: ({ signal }) => fetchCanvasMaterials(scope, signal, favoritesOnly),
-        enabled: open,
-        retry: false,
-    });
+    const materials = useCanvasMaterials(scope, open, favoritesOnly);
     const { refetch } = materials;
     // The list is reloaded when the canvas or its sidebar uploads change, not on a timer.
     useEffect(() => {
-        if (open && (revision !== undefined || materialsVersion !== undefined)) void refetch();
+        if (open && (revision !== undefined || materialsVersion !== undefined)) void refetch({ cancelRefetch: false });
     }, [open, refetch, revision, materialsVersion, favoritesVersion]);
     useEffect(() => {
         if (open && isCanvasAccessRevoked(materials.error)) onAccessRevoked?.();
@@ -91,19 +88,7 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, materialsV
             return next.size === previous.size ? previous : next;
         });
     }, [materials.data]);
-    const favorite = useMutation({
-        mutationFn: (item: CanvasMaterial) => setCanvasMaterialFavorite(scope, item.id, !item.favorited),
-        onSuccess: (_, item) => {
-            if (favoritesOnly && item.favorited) setSelected((previous) => {
-                const next = new Set(previous);
-                next.delete(item.id);
-                return next;
-            });
-            void queryClient.invalidateQueries({ queryKey: canvasMaterialsKey(scope) });
-            void queryClient.invalidateQueries({ queryKey: canvasRevisionKey(scope) });
-        },
-        onError: (error) => message.error(error.message),
-    });
+    const favorite = useCanvasMaterialFavorite(scope);
 
     const queue = useMemo(() => createDownloadQueue(async (target: DownloadTarget, signal) => {
         const access = await canvasMaterialAccess({ ownerUid, projectId }, target.id, true, signal, target.filename);
@@ -270,24 +255,11 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, materialsV
             {dropping ? <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center border-2 border-dashed border-blue-500 bg-background/85">
                 <span className="flex items-center gap-2 text-sm"><Upload className="size-4" />{upload ? "上一批还在上传" : "松开上传到素材栏"}</span>
             </div> : null}
-            {selected.size || upload || download ? <div className="flex flex-col gap-3 border-b border-stone-200 p-4 dark:border-stone-800">
-                {selected.size ? <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <Button type="primary" icon={<Download className="size-4" />} disabled={downloading} onClick={() => downloadItems(selected)}>下载 {selected.size} 项</Button>
-                    <Button onClick={() => setSelected(new Set())}>取消选择</Button>
-                </div> : null}
-                {upload ? <div role="status" className="text-xs"><span className="block truncate">{upload.name}</span><Progress percent={upload.percent} size="small" /></div> : null}
-                {download ? <div role="status" className="space-y-2 text-xs">
-                    <div>已发起 {download.issued} · 失败 {download.failed} · 跳过 {download.skipped}{download.phase === "cancelled" ? " · 已取消" : ""}</div>
-                    {download.currentFilename ? <div className="truncate">{download.currentFilename}</div> : null}
-                    {download.error ? <div className="break-words text-red-600 dark:text-red-400">{download.error}</div> : null}
-                    {downloading ? <Button size="small" onClick={queue.cancel}>取消下载</Button> : <div className="flex gap-2">
-                        {download.failed ? <Button size="small" onClick={() => void queue.retry()}>重试失败项</Button> : null}
-                        <Button size="small" onClick={queue.dismiss}>关闭进度</Button>
-                    </div>}
-                </div> : null}
+            {upload ? <div role="status" className="shrink-0 border-b border-stone-200 p-4 text-xs dark:border-stone-800">
+                <span className="block truncate">{upload.name}</span><Progress percent={upload.percent} size="small" />
             </div> : null}
-            <div ref={list} className="relative min-h-0 flex-1 select-none space-y-5 overflow-y-auto p-4" onPointerDown={beginBox} onPointerMove={moveBox} onPointerUp={endBox} onPointerCancel={endBox}>
-                {box ? <div aria-hidden className="pointer-events-none absolute z-10 border border-blue-500 bg-blue-500/15" style={box} /> : null}
+            <div ref={list} className="relative grid min-h-0 flex-1 select-none content-start gap-5 overflow-y-auto p-4" onPointerDown={beginBox} onPointerMove={moveBox} onPointerUp={endBox} onPointerCancel={endBox}>
+                {box ? <div aria-hidden className="pointer-events-none absolute z-10 border" style={{ ...box, borderColor: selectionStroke, background: selectionFill }} /> : null}
                 {materials.isPending && open ? <div className="text-center"><Spin /></div> : materials.isError ? <div role="alert" className="space-y-2 text-sm">
                     <p>{materials.error.message}</p><Button size="small" onClick={() => void refetch()}>重新加载</Button>
                 </div> : !days.size ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={favoritesOnly ? "暂无收藏" : currentCategory === "generated" ? "暂无成品" : "暂无素材"} /> : null}
@@ -307,7 +279,7 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, materialsV
                                             { key: "locate", label: "定位到画布", icon: <LocateFixed className="size-4" />, disabled: !referencedIDs.has(item.id), onClick: () => onLocate(item.id) },
                                             // Right-clicking one of several selected items acts on the whole selection.
                                             { key: "download", label: isSelected && selected.size > 1 ? `下载 ${selected.size} 项` : "下载", icon: <Download className="size-4" />, disabled: downloading, onClick: () => downloadItems(isSelected && selected.size > 1 ? selected : [item.id]) },
-                                            ...(canAddFavorite || item.favorited ? [{ key: "favorite", label: item.favorited ? "取消收藏" : "添加到收藏", icon: <Star className="size-4" />, disabled: favorite.isPending || materials.isFetching, onClick: () => favorite.mutate(item) }] : []),
+                                            ...(canAddFavorite || item.favorited ? [{ key: "favorite", label: item.favorited ? "取消收藏" : "添加到收藏", icon: <Star className="size-4" />, disabled: favorite.pending || materials.isFetching, onClick: () => favorite.change(item.id, !item.favorited) }] : []),
                                             ...(item.canRemove ? [{ key: "remove", label: "移除", danger: true, icon: <Trash2 className="size-4" />, onClick: () => modal.confirm({
                                                 title: "移除上传登记？", content: filename, okText: "移除", cancelText: "取消",
                                                 onOk: async () => {
@@ -344,6 +316,21 @@ export function CanvasMaterialPanel({ scope, open, onClose, revision, materialsV
                     </section>;
                 })}
             </div>
+            {download ? <div role="status" className="max-h-[30vh] shrink-0 space-y-2 overflow-y-auto border-t border-stone-200 px-4 py-3 text-xs dark:border-stone-800">
+                <div>已发起 {download.issued} · 失败 {download.failed} · 跳过 {download.skipped}{download.phase === "cancelled" ? " · 已取消" : ""}</div>
+                {download.currentFilename ? <div className="truncate">{download.currentFilename}</div> : null}
+                {download.error ? <div className="break-words text-red-600 dark:text-red-400">{download.error}</div> : null}
+                {downloading ? <Button size="small" onClick={queue.cancel}>取消下载</Button> : <div className="flex gap-2">
+                    {download.failed ? <Button size="small" onClick={() => void queue.retry()}>重试失败项</Button> : null}
+                    <Button size="small" onClick={queue.dismiss}>关闭进度</Button>
+                </div>}
+            </div> : null}
+            <footer className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] gap-2 border-t border-stone-200 px-4 py-3 dark:border-stone-800">
+                <Button type="primary" icon={<Download className="size-4 shrink-0" />} disabled={!selected.size || downloading} onClick={() => downloadItems(selected)}>
+                    {selected.size ? `下载 ${selected.size} 项` : "下载"}
+                </Button>
+                <Button disabled={!selected.size} onClick={() => setSelected(new Set())}>取消选择</Button>
+            </footer>
         </MaterialDrawer>
         <MaterialImagePreviewModal preview={preview && !preview.video && preview.url ? { title: preview.title, url: preview.url } : undefined} onClose={closePreview} />
         <MaterialVideoPreviewModal preview={preview?.video ? { title: preview.title, mediaId: preview.id } : undefined} onClose={closePreview} scope={JSON.stringify([ownerUid, projectId, "materials"])} loadAccess={loadAccess} />

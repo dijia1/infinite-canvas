@@ -6,6 +6,7 @@ import { canvasRevisionKey, fetchCanvasRevision } from "@/services/api/shared-ca
 import type { MediaAsset } from "@/stores/use-asset-store";
 import { CanvasInviteDialog, CanvasInvitedAvatars } from "../components/canvas-invite-dialog";
 import { CanvasMaterialPanel } from "../components/canvas-material-panel";
+import { useCanvasCardFavorite } from "../hooks/use-canvas-material-favorite";
 import { locateCanvasMaterial, nodeMaterialID } from "../utils/canvas-materials";
 
 import { regenerationNeedsConfirmation, type GenerationRecoveryAction } from "@/lib/generation-task-state";
@@ -1141,6 +1142,14 @@ function InfiniteCanvasPage() {
     const contextMenuVideoSelection = useMemo(() => contextMenuNodeIds ? canvasVideoDownloadSelection(nodes, contextMenuNodeIds,
         (id) => videoMute.switching.has(id) || localVideoUploadController.isPending(id)) : null,
         [contextMenuNodeIds, localVideoUploadController, nodes, videoMute.switching]);
+    const contextNode = contextMenu && !isProjectReadonly ? nodeById.get(contextMenu.nodeId) : undefined;
+    const contextFavorite = useCanvasCardFavorite(
+        canvasScope,
+        contextNode ? nodeMaterialID(contextNode) : undefined,
+        canvasSharing.data?.materialFavoritesEnabled,
+        canvasSharing.data?.materialFavorites,
+        Boolean(projectSync?.serverRevision == null || pendingDocument || projectSync.dirty || projectSync.pending || projectSync.saving || projectSync.conflict || projectSync.unknownRequest),
+    );
     const activeNodeId = hasMultipleSelectedNodes ? null : hoveredNodeId || (selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null);
     const debugSelectedNode = activeNodeId ? nodeById.get(activeNodeId) || null : null;
     const batchChildCountById = useMemo(() => {
@@ -2566,6 +2575,7 @@ function InfiniteCanvasPage() {
                             deleteNodes(new Set([contextMenu.nodeId]));
                             setContextMenu(null);
                         }}
+                        favorite={contextFavorite}
                         downloadCount={contextMenuImageNodes.length}
                         downloadBusy={imageDownloads.busy}
                         onDownloadSelected={() => {

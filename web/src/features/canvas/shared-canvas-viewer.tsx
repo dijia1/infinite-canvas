@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, App, Button, Dropdown, Spin } from "antd";
-import { Download, Eye, Image, Images, Video } from "lucide-react";
+import { Download, Eye, Image, Images, Star, Video } from "lucide-react";
 import Link from "next/link";
 import { saveAs } from "file-saver";
 import { CanvasReadyImage } from "@/components/canvas-ready-image";
@@ -23,6 +23,7 @@ import { CanvasVideoContent, ScopedVideoResourceProvider } from "./components/ca
 import { CanvasZoomControls } from "./components/canvas-zoom-controls";
 import { InfiniteCanvas, type InfiniteCanvasHandle } from "./components/infinite-canvas";
 import { MaterialImagePreviewModal, type MaterialImagePreview } from "./components/material-image-preview";
+import { useCanvasCardFavorite } from "./hooks/use-canvas-material-favorite";
 import { CanvasImageMaskOverlay } from "./image-mask/canvas-image-mask-overlay";
 import { resolveCanvasNodeMask, type CanvasMaskResources } from "./image-mask/mask-resources";
 import { getCanvasImageVariant, type CanvasImageVariant } from "./media/canvas-media-policy";
@@ -79,6 +80,7 @@ function ViewerScene({ scope, project, ownerName, materialsVersion, favoritesVer
     const { ownerUid, projectId } = scope;
     const [viewport, setViewport] = useState<ViewportTransform>(() => project.document.viewport);
     const [selected, setSelected] = useState<string>();
+    const [contextNodeId, setContextNodeId] = useState<string>();
     const [open, setOpen] = useState(false);
     const [minimap, setMinimap] = useState(false);
     const [preview, setPreview] = useState<MaterialImagePreview>();
@@ -88,6 +90,8 @@ function ViewerScene({ scope, project, ownerName, materialsVersion, favoritesVer
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const { nodes, connections, backgroundMode, maskResources } = project.document;
     const nodeMap = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+    const contextNode = contextNodeId ? nodeMap.get(contextNodeId) : undefined;
+    const contextFavorite = useCanvasCardFavorite(scope, contextNode ? nodeMaterialID(contextNode) : undefined, canAddFavorite, favoritesVersion);
     const nodeIds = useMemo(() => nodes.map((node) => node.id), [nodes]);
     const materialIDs = useMemo(() => new Set(nodes.flatMap((node) => nodeMaterialID(node) || [])), [nodes]);
     const bounds = getCanvasViewportBounds(viewport, size, 300);
@@ -194,6 +198,10 @@ function ViewerScene({ scope, project, ownerName, materialsVersion, favoritesVer
                         const menu = [
                             ...(isImage && (id || node.metadata?.content) ? [{ key: "preview", label: "查看大图", icon: <Eye className="size-4" />, onClick: () => void previewImage(node, id) }] : []),
                             ...(id ? [{ key: "download", label: "下载", icon: <Download className="size-4" />, onClick: () => void downloadNode(node, id) }] : []),
+                            ...(contextNodeId === node.id && contextFavorite ? [{
+                                key: "favorite", label: contextFavorite.label, icon: <Star className="size-4" />, disabled: !contextFavorite.onClick,
+                                onClick: contextFavorite.onClick,
+                            }] : []),
                         ];
                         const card = (
                             <div key={node.id} data-node-id={node.id} data-viewer-node
@@ -211,7 +219,9 @@ function ViewerScene({ scope, project, ownerName, materialsVersion, favoritesVer
                                     scale={viewport.k} selected={selected === node.id} maskResources={maskResources} /> : null}
                             </div>
                         );
-                        return menu.length ? <Dropdown key={node.id} trigger={["contextMenu"]} menu={{ items: menu }}>{card}</Dropdown> : card;
+                        return menu.length ? <Dropdown key={node.id} trigger={["contextMenu"]} open={contextNodeId === node.id}
+                            onOpenChange={(visible) => setContextNodeId((current) => visible ? node.id : current === node.id ? undefined : current)}
+                            menu={{ items: menu }}>{card}</Dropdown> : card;
                     })}
                 </InfiniteCanvas>
                 {selectedNode && (selectedMaterial || (selectedIsImage && selectedNode.metadata?.content)) ? (

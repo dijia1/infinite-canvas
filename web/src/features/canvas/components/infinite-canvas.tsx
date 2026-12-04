@@ -211,6 +211,8 @@ export function InfiniteCanvas({ ref, containerRef, viewport, cursor, panOnBackg
 
     const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
         const target = event.target instanceof Element ? event.target : null;
+        // Portaled card menus bubble through React but are outside the canvas DOM.
+        if (target && !event.currentTarget.contains(target)) return;
         if (target?.closest("[data-canvas-no-zoom]")) return;
         if (target?.closest("[data-connection-create-menu]")) return;
         const isBackgroundClick = !target?.closest("[data-node-id],[data-connection-id]");

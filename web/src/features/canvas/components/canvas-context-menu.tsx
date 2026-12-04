@@ -2,13 +2,14 @@
 
 import { useEffect } from "react";
 import type { ReactNode } from "react";
-import { Download, Plus, Trash2 } from "lucide-react";
+import { Download, Plus, Star, Trash2 } from "lucide-react";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
+import type { CanvasCardFavoriteAction } from "../hooks/use-canvas-material-favorite";
 import type { ContextMenuState } from "../types";
 
-export function CanvasNodeContextMenu({ menu, onClose, onDuplicate, onDelete, downloadCount = 0, downloadBusy = false, onDownloadSelected, videoDownload }: { menu: ContextMenuState; onClose: () => void; onDuplicate: () => void; onDelete: () => void; downloadCount?: number; downloadBusy?: boolean; onDownloadSelected?: () => void; videoDownload?: { count: number; busy: boolean; onSelect: () => void } }) {
+export function CanvasNodeContextMenu({ menu, onClose, onDuplicate, onDelete, favorite, downloadCount = 0, downloadBusy = false, onDownloadSelected, videoDownload }: { menu: ContextMenuState; onClose: () => void; onDuplicate: () => void; onDelete: () => void; favorite?: CanvasCardFavoriteAction; downloadCount?: number; downloadBusy?: boolean; onDownloadSelected?: () => void; videoDownload?: { count: number; busy: boolean; onSelect: () => void } }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
 
     useEffect(() => {
@@ -34,8 +35,12 @@ export function CanvasNodeContextMenu({ menu, onClose, onDuplicate, onDelete, do
                 disabled={videoDownload.busy || videoDownload.count === 0}
                 onClick={videoDownload.onSelect}
             /> : null}
-            <MenuButton icon={<Plus className="size-4" />} label="Duplicate" onClick={onDuplicate} />
-            <MenuButton icon={<Trash2 className="size-4" />} label="Delete" onClick={onDelete} danger />
+            <MenuButton icon={<Plus className="size-4" />} label="复制" onClick={onDuplicate} />
+            {favorite ? <MenuButton icon={<Star className="size-4" />} label={favorite.label} disabled={!favorite.onClick} onClick={favorite.onClick && (() => {
+                favorite.onClick?.();
+                onClose();
+            })} /> : null}
+            <MenuButton icon={<Trash2 className="size-4" />} label="删除" onClick={onDelete} danger />
         </div>
     );
 }
