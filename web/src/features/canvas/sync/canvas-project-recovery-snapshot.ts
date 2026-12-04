@@ -1,6 +1,6 @@
 import localforage from "localforage";
 
-import type { CanvasProject } from "../stores/use-canvas-store";
+import type { CanvasProject } from "../project-types";
 
 const recoverySnapshots = localforage.createInstance({
     name: "infinite-canvas",

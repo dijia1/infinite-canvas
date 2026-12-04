@@ -1,6 +1,6 @@
 import { imageStorageKeyForMedia } from "@/services/image-storage";
 import type { PrivateFolder, PrivateFolderList, PrivateImage, PrivateImageList } from "@/services/api/private-images";
-import type { Asset, PrivateAssetFolder } from "./use-asset-store";
+import type { Asset, PrivateAssetFolder } from "./asset-types";
 
 function sourceLabel(source: PrivateImage["source"]) {
     if (source === "generated") return "AI 生成";

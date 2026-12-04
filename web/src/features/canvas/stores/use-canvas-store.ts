@@ -2,33 +2,22 @@ import { nanoid } from "nanoid";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 
-import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { canvasDocumentStorage, type CanvasDocumentStorage } from "@/lib/localforage-storage";
 import { canvasProjectsApi, type CanvasProjectDocument, type CanvasProjectDetail, type CanvasSummary, type CanvasProjectsApi, type CanvasProjectWriteTrace } from "@/services/api/canvas-projects";
 import { ApiRequestError } from "@/services/api/request";
 import { sanitizeCanvasProjectDocument } from "@/services/canvas-project-document";
 import { summarizeCanvasProject } from "@/services/canvas-project-summary";
 import { mergeNormalizedLegacyNodes } from "@/services/canvas-project-bootstrap";
-import { migrateCanvasMaskResources, type CanvasMaskResources } from "../image-mask/mask-resources";
-import type { CanvasConnection, CanvasNodeData, ViewportTransform } from "../types";
+import { migrateCanvasMaskResources } from "../image-mask/mask-resources";
+import type { CanvasProject } from "../project-types";
+import type { CanvasNodeData, ViewportTransform } from "../types";
 import { createCanvasProjectCopy, nextCanvasProjectCopyTitle } from "../utils/canvas-project-copy";
 import { isLocalImageUploadNode } from "../utils/canvas-local-image-upload";
 import { readCanvasProjectRecoverySnapshots, removeCanvasProjectRecoverySnapshot } from "../sync/canvas-project-recovery-snapshot";
 import { withCanvasProjectLocks } from "../sync/canvas-project-editor-lease";
 import { createCanvasProjectWriteTracer } from "../sync/canvas-project-write-trace";
 
-export type CanvasProject = {
-    id: string;
-    title: string;
-    createdAt: string;
-    updatedAt: string;
-    nodes: CanvasNodeData[];
-    maskResources: CanvasMaskResources;
-    connections: CanvasConnection[];
-    backgroundMode: CanvasBackgroundMode;
-    showImageInfo: boolean;
-    viewport: ViewportTransform;
-};
+export type { CanvasProject } from "../project-types";
 
 export type CanvasProjectSync = {
     serverRevision: number | null;

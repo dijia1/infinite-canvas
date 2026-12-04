@@ -1,12 +1,10 @@
-import type { CanvasProjectDocument } from "@/services/api/canvas-projects";
-
-import { CanvasNodeType, type CanvasNodeData } from "../types";
+import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "../types";
 
 export function isLocalImageUploadNode(node: CanvasNodeData) {
     return node.type === CanvasNodeType.Image && !node.metadata?.mediaId && Boolean(node.metadata?.localUploadState && node.metadata.storageKey);
 }
 
-export function excludeLocalUploadNodes(document: CanvasProjectDocument): CanvasProjectDocument {
+export function excludeLocalUploadNodes<Document extends { nodes: CanvasNodeData[]; connections: CanvasConnection[] }>(document: Document): Document {
     const excludedNodeIds = new Set(document.nodes.filter(isLocalImageUploadNode).map((node) => node.id));
     if (!excludedNodeIds.size) return document;
     return {

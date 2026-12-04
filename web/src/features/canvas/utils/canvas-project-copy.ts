@@ -1,4 +1,4 @@
-import type { CanvasProject } from "../stores/use-canvas-store";
+import type { CanvasProject } from "../project-types";
 
 type CanvasProjectCopyOptions = {
     id: string;
