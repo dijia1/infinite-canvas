@@ -272,7 +272,11 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
                                             { key: "locate", label: "定位到画布", icon: <LocateFixed className="size-4" />, disabled: !referencedIDs.has(item.id), onClick: () => onLocate(item.id) },
                                             // Right-clicking one of several selected items acts on the whole selection.
                                             { key: "download", label: isSelected && selected.size > 1 ? `下载 ${selected.size} 项` : "下载", icon: <Download className="size-4" />, disabled: downloading, onClick: () => downloadItems(isSelected && selected.size > 1 ? selected : [item.id]) },
-                                            ...(canAddFavorite || item.favorited ? [{ key: "favorite", label: item.favorited ? "取消收藏" : "添加到收藏", icon: <Star className="size-4" />, disabled: favorite.pending, onClick: () => favorite.change(item, !item.favorited) }] : []),
+                                            ...(canAddFavorite || item.favorited ? [{
+                                                key: "favorite", label: item.favorited ? "取消收藏" : "添加到收藏",
+                                                icon: <Star className={item.favorited ? "size-4 fill-current text-amber-300" : "size-4"} />,
+                                                disabled: favorite.pending, onClick: () => favorite.change(item, !item.favorited),
+                                            }] : []),
                                             ...(item.canRemove ? [{ key: "remove", label: "移除", danger: true, icon: <Trash2 className="size-4" />, onClick: () => modal.confirm({
                                                 title: "移除上传登记？", content: filename, okText: "移除", cancelText: "取消",
                                                 onOk: async () => {

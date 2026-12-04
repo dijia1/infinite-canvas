@@ -84,7 +84,7 @@ export function useCanvasMaterialFavorite(scope: CanvasScope) {
     } };
 }
 
-export type CanvasCardFavoriteAction = { label: string; onClick?: () => void };
+export type CanvasCardFavoriteAction = { label: string; favorited?: boolean; onClick?: () => void };
 
 export function useCanvasCardFavorite(scope: CanvasScope, materialID: string | undefined, canAddFavorite?: boolean, favoritesVersion?: string, waitingForSave = false): CanvasCardFavoriteAction | undefined {
     const enabled = Boolean(materialID && (canAddFavorite || favoritesVersion) && !waitingForSave);
@@ -103,6 +103,7 @@ export function useCanvasCardFavorite(scope: CanvasScope, materialID: string | u
     if (!canAddFavorite && !item.favorited) return;
     return {
         label: item.favorited ? "取消收藏" : "添加到收藏",
+        favorited: item.favorited,
         onClick: pending ? undefined : () => change(item, !item.favorited),
     };
 }

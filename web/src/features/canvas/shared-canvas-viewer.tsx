@@ -200,7 +200,9 @@ function ViewerScene({ scope, project, ownerName, favoritesVersion, canAddFavori
                             ...(isImage && (id || node.metadata?.content) ? [{ key: "preview", label: "查看大图", icon: <Eye className="size-4" />, onClick: () => void previewImage(node, id) }] : []),
                             ...(id ? [{ key: "download", label: "下载", icon: <Download className="size-4" />, onClick: () => void downloadNode(node, id) }] : []),
                             ...(contextNodeId === node.id && contextFavorite ? [{
-                                key: "favorite", label: contextFavorite.label, icon: <Star className="size-4" />, disabled: !contextFavorite.onClick,
+                                key: "favorite", label: contextFavorite.label,
+                                icon: <Star className={contextFavorite.favorited ? "size-4 fill-current text-amber-300" : "size-4"} />,
+                                disabled: !contextFavorite.onClick,
                                 onClick: contextFavorite.onClick,
                             }] : []),
                         ];

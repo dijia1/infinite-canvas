@@ -36,7 +36,7 @@ export function CanvasNodeContextMenu({ menu, onClose, onDuplicate, onDelete, fa
                 onClick={videoDownload.onSelect}
             /> : null}
             <MenuButton icon={<Plus className="size-4" />} label="复制" onClick={onDuplicate} />
-            {favorite ? <MenuButton icon={<Star className="size-4" />} label={favorite.label} disabled={!favorite.onClick} onClick={favorite.onClick && (() => {
+            {favorite ? <MenuButton icon={<Star className={favorite.favorited ? "size-4 fill-current text-amber-300" : "size-4"} />} label={favorite.label} disabled={!favorite.onClick} onClick={favorite.onClick && (() => {
                 favorite.onClick?.();
                 onClose();
             })} /> : null}
