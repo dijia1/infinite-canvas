@@ -53,7 +53,6 @@ import { resolveMediaUrl, uploadMediaFile } from "@/services/file-storage";
 import { nanoid } from "nanoid";
 import { canvasThemes, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { appPath } from "@/lib/app-path";
-import { clipboardImageFile } from "@/lib/clipboard-image";
 import { type ImageAsset, type VideoAsset, useAssetStore } from "@/stores/use-asset-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { cropDataUrl } from "../utils/canvas-image-data";
@@ -68,7 +67,7 @@ import { isCanvasNodeNearViewport } from "../utils/canvas-node-visibility";
 import { getCanvasViewportSize } from "../utils/canvas-viewport-size";
 import { App, Button, Modal } from "antd";
 import { flushSync } from "react-dom";
-import { NODE_DEFAULT_SIZE, getNodeSpec } from "../constants";
+import { NODE_DEFAULT_SIZE } from "../constants";
 import { ActiveConnectionPath, ConnectionPath } from "../components/canvas-connections";
 import { CONFIG_COMPACT_MAX_SCALE, getConfigCardView } from "@/lib/canvas-config-card";
 import { CanvasConfigNodePanel } from "../components/canvas-config-node-panel";
@@ -106,7 +105,8 @@ import { useCanvasBatchLayout, useCanvasConnectionRendering } from "./use-canvas
 import { buildCanvasMediaTargets, useCanvasImageResources } from "../media/use-canvas-image-resources";
 import { createCanvasLocalImageUploadController, type LocalImageUploadIntent } from "../media/canvas-local-image-upload-controller";
 import { isLocalImageUploadNode } from "../utils/canvas-local-image-upload";
-import { CANVAS_NODE_CLIPBOARD_TYPE, captureCanvasClipboard, decodeCanvasClipboard, encodeCanvasClipboard, placeCanvasClipboard, type CanvasClipboardGraph } from "../utils/canvas-node-clipboard";
+import type { CanvasClipboardGraph } from "../utils/canvas-node-clipboard";
+import { createCanvasClipboardEditing, createCanvasNode, createCanvasNodeEditing, type CanvasNodeInsertion } from "./canvas-node-editing";
 import { logCanvasPerf, useCanvasPerfDebugRegistration, useCanvasPerfRender } from "../utils/canvas-performance-debug";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type CanvasNodeMetadata, type ContextMenuState, type Position, type ViewportTransform } from "../types";
 
@@ -135,24 +135,6 @@ export function createCanvasImageHydrationPlan(nodes: CanvasNodeData[], viewport
     const pendingImageIds = new Set(nodes.filter((node) => canHydrateCanvasImage(node) && !shouldDeferToRuntime(node)).map((node) => node.id));
     initialNodes.forEach((node) => pendingImageIds.delete(node.id));
     return { initialNodes, pendingImageIds, shouldHydrate };
-}
-
-function createCanvasNode(type: CanvasNodeType, position: Position, metadata?: CanvasNodeMetadata): CanvasNodeData {
-    const spec = getNodeSpec(type);
-    const id = `${type}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-
-    return {
-        id,
-        type,
-        title: spec.title,
-        position: {
-            x: position.x - spec.width / 2,
-            y: position.y - spec.height / 2,
-        },
-        width: spec.width,
-        height: spec.height,
-        metadata: { ...spec.metadata, ...metadata },
-    };
 }
 
 export default function CanvasPage() {
@@ -1183,18 +1165,13 @@ function InfiniteCanvasPage() {
         });
     }, [loadingNodeCount, runningNodeId]);
 
-    const createNode = useCallback(
-        (type: CanvasNodeType, position?: Position) => {
-            const targetPosition = position || getCanvasCenter();
-            const newNode = createInteractionNode(type, targetPosition);
-
-            setNodes((prev) => [...prev, newNode]);
-            setSelectedNodeIds(new Set([newNode.id]));
-            setSelectedConnectionId(null);
-            if (type !== CanvasNodeType.Text) setDialogNodeId(newNode.id);
-        },
-        [createInteractionNode, getCanvasCenter],
-    );
+    const insertNode = useCallback<CanvasNodeInsertion>((node, { openDialog, dismissMenu }) => {
+        setNodes((prev) => [...prev, node]);
+        setSelectedNodeIds(new Set([node.id]));
+        setSelectedConnectionId(null);
+        if (dismissMenu) setContextMenu(null);
+        if (openDialog) setDialogNodeId(node.id);
+    }, []);
 
     const discardLocalImageUploads = useCallback(
         (candidates: Iterable<CanvasNodeData>) => {
@@ -1217,53 +1194,36 @@ function InfiniteCanvasPage() {
         [localImageUploadController, projectId],
     );
 
-    const deleteNodes = useCallback(
-        (ids: Set<string>) => {
-            if (!ids.size) return;
-            const allIds = new Set(ids);
-            nodesRef.current.forEach((node) => {
-                if (ids.has(node.id)) node.metadata?.batchChildIds?.forEach((childId) => allIds.add(childId));
-            });
-            const removedPrivateMedia = nodesRef.current.some((node) => allIds.has(node.id) && node.type === CanvasNodeType.Image && node.metadata?.mediaId && !node.metadata.publicImageId);
-            discardLocalImageUploads(nodesRef.current.filter((node) => allIds.has(node.id)));
-            setNodes((prev) => {
-                const next = prev.filter((node) => !allIds.has(node.id));
-                return next.map((node) => {
-                    const childIds = node.metadata?.batchChildIds?.filter((childId) => !allIds.has(childId));
-                    if (!node.metadata?.isBatchRoot || childIds?.length === node.metadata.batchChildIds?.length) return node;
-                    const primaryImageId = childIds?.includes(node.metadata.primaryImageId || "") ? node.metadata.primaryImageId : childIds?.[0];
-                    const primaryNode = next.find((item) => item.id === primaryImageId);
-                    return {
-                        ...node,
-                        metadata: {
-                            ...node.metadata,
-                            batchChildIds: childIds,
-                            primaryImageId,
-                            content: primaryNode?.metadata?.content || node.metadata.content,
-                            naturalWidth: primaryNode?.metadata?.naturalWidth || node.metadata.naturalWidth,
-                            naturalHeight: primaryNode?.metadata?.naturalHeight || node.metadata.naturalHeight,
-                        },
-                    };
-                });
-            });
-            setConnections((prev) => prev.filter((conn) => !allIds.has(conn.fromNodeId) && !allIds.has(conn.toNodeId)));
-            setSelectedNodeIds(new Set());
-            setSelectedConnectionId(null);
-            setHoveredNodeId((current) => (current && allIds.has(current) ? null : current));
-            setToolbarNodeId((current) => (current && allIds.has(current) ? null : current));
-            setDialogNodeId((current) => (current && allIds.has(current) ? null : current));
-            setEditingNodeId((current) => (current && allIds.has(current) ? null : current));
-            setMaskNodeId((current) => (current && allIds.has(current) ? null : current));
-            setCropNodeId((current) => (current && allIds.has(current) ? null : current));
-            setAngleNodeId((current) => (current && allIds.has(current) ? null : current));
-            setPreviewNodeId((current) => (current && allIds.has(current) ? null : current));
-            clearRunningNode(allIds);
-            setContextMenu((current) => (current && allIds.has(current.nodeId) ? null : current));
-            cleanupCanvasFiles({ projectId, nodes: nodesRef.current.filter((node) => !allIds.has(node.id)) });
-            if (removedPrivateMedia) refreshPrivateAssetsAfterCanvasSave();
-        },
-        [cleanupCanvasFiles, discardLocalImageUploads, projectId, refreshPrivateAssetsAfterCanvasSave],
-    );
+    const onNodesRemoved = useCallback((ids: Set<string>, removed: CanvasNodeData[]) => {
+        setSelectedNodeIds(new Set());
+        setSelectedConnectionId(null);
+        setHoveredNodeId((current) => (current && ids.has(current) ? null : current));
+        setToolbarNodeId((current) => (current && ids.has(current) ? null : current));
+        setDialogNodeId((current) => (current && ids.has(current) ? null : current));
+        setEditingNodeId((current) => (current && ids.has(current) ? null : current));
+        setMaskNodeId((current) => (current && ids.has(current) ? null : current));
+        setCropNodeId((current) => (current && ids.has(current) ? null : current));
+        setAngleNodeId((current) => (current && ids.has(current) ? null : current));
+        setPreviewNodeId((current) => (current && ids.has(current) ? null : current));
+        clearRunningNode(ids);
+        setContextMenu((current) => (current && ids.has(current.nodeId) ? null : current));
+        cleanupCanvasFiles({ projectId, nodes: nodesRef.current.filter((node) => !ids.has(node.id)) });
+        if (removed.some((node) => node.type === CanvasNodeType.Image && node.metadata?.mediaId && !node.metadata.publicImageId)) {
+            refreshPrivateAssetsAfterCanvasSave();
+        }
+    }, [cleanupCanvasFiles, clearRunningNode, projectId, refreshPrivateAssetsAfterCanvasSave]);
+
+    const { createNode, deleteNodes, duplicateNode } = useMemo(() => createCanvasNodeEditing({
+        getNodes: () => nodesRef.current,
+        getCanvasCenter,
+        createInteractionNode,
+        insertNode,
+        setNodes,
+        setConnections,
+        discardLocalImageUploads,
+        onNodesRemoved,
+        warn: (text) => message.warning(text),
+    }), [createInteractionNode, discardLocalImageUploads, getCanvasCenter, insertNode, message, onNodesRemoved]);
 
     const deselectCanvas = useCallback(() => {
         resetInteractionState();
@@ -1291,82 +1251,6 @@ function InfiniteCanvasPage() {
         cleanupCanvasFiles({ projectId, nodes: [] });
         if (removedPrivateMedia) refreshPrivateAssetsAfterCanvasSave();
     }, [cleanupCanvasFiles, deselectCanvas, discardLocalImageUploads, projectId, refreshPrivateAssetsAfterCanvasSave]);
-
-    const duplicateNode = useCallback(
-        (nodeId: string) => {
-            const source = nodesRef.current.find((node) => node.id === nodeId);
-            if (!source) return;
-            if (isLocalImageUploadNode(source)) {
-                message.warning("图片正在上传，完成后再复制");
-                return;
-            }
-
-            const id = `${source.type}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-            const next: CanvasNodeData = {
-                ...source,
-                id,
-                title: `${source.title} Copy`,
-                position: { x: source.position.x + 36, y: source.position.y + 36 },
-            };
-
-            setNodes((prev) => [...prev, next]);
-            setSelectedNodeIds(new Set([id]));
-            setSelectedConnectionId(null);
-            setDialogNodeId(id);
-        },
-        [message],
-    );
-
-    const copySelectedNodes = useCallback((clipboard: DataTransfer) => {
-        if (!syncScope || !selectedNodeIdsRef.current.size || isNodeDragging) return false;
-        const { graph, skipped } = captureCanvasClipboard({
-            nodes: nodesRef.current, connections: connectionsRef.current, maskResources: maskResourcesRef.current,
-        }, selectedNodeIdsRef.current, localVideoUploadController.isPending);
-        if (!graph.nodes.length) {
-            if (skipped) message.warning("请等图片或视频保存后再复制");
-            return false;
-        }
-        try {
-            clipboard.setData(CANVAS_NODE_CLIPBOARD_TYPE, encodeCanvasClipboard(graph, syncScope));
-        } catch (error) {
-            message.error(error instanceof Error ? error.message : "无法复制画布节点");
-            return false;
-        }
-        if (skipped) message.warning(`已复制 ${graph.nodes.length} 个节点，跳过 ${skipped} 个未保存的素材`);
-        else message.success(`已复制 ${graph.nodes.length} 个节点`);
-        return true;
-    }, [isNodeDragging, localVideoUploadController, message, syncScope]);
-
-    const pasteCopiedNodes = useCallback((value: string) => {
-        if (!syncScope) return;
-        let pasted: CanvasClipboardGraph;
-        try {
-            pasted = placeCanvasClipboard(decodeCanvasClipboard(value, syncScope), getCanvasCenter());
-        } catch (error) {
-            message.warning(error instanceof Error ? error.message : "无法粘贴画布节点");
-            return;
-        }
-        for (const node of pasted.nodes) {
-            if (!node.metadata?.mediaId && (node.metadata?.storageKey || node.metadata?.publicImageId)) pendingCanvasImageHydrationIdsRef.current.add(node.id);
-        }
-        // Commit prior pending edits before observing the nodes, lines and masks
-        // together as one undoable change.
-        pause();
-        try {
-            flushSync(() => {
-                setNodes((prev) => [...prev, ...pasted.nodes]);
-                setConnections((prev) => [...prev, ...pasted.connections]);
-                if (Object.keys(pasted.maskResources).length) setMaskResources((prev) => ({ ...prev, ...pasted.maskResources }));
-                setSelectedNodeIds(new Set(pasted.nodes.map((node) => node.id)));
-                setSelectedConnectionId(null);
-                setContextMenu(null);
-                setDialogNodeId(pasted.nodes[0].id);
-            });
-        } finally {
-            resume();
-        }
-        message.success(`已粘贴 ${pasted.nodes.length} 个节点`);
-    }, [getCanvasCenter, message, pause, resume, syncScope]);
 
     const resetViewport = useCallback(() => {
         setViewport({ x: size.width / 2, y: size.height / 2, k: 1 });
@@ -1556,47 +1440,46 @@ function InfiniteCanvasPage() {
         refreshPrivateAssetsAfterCanvasSave,
     });
 
-    const createTextNodeFromClipboard = useCallback(
-        (text: string) => {
-            const trimmed = text.trim();
-            if (!trimmed) return false;
-
-            const node = {
-                ...createCanvasNode(CanvasNodeType.Text, getCanvasCenter(), { content: trimmed, status: NODE_STATUS_SUCCESS }),
-                title: trimmed.slice(0, 32) || "剪切板文本",
-            };
-
-            setNodes((prev) => [...prev, node]);
-            setSelectedNodeIds(new Set([node.id]));
-            setSelectedConnectionId(null);
-            setContextMenu(null);
-            setDialogNodeId(node.id);
-            return true;
-        },
-        [getCanvasCenter],
-    );
-
-    const pasteSystemClipboard = useCallback((clipboard: DataTransfer) => {
-        if (isNodeDragging) return false;
-        if (clipboard.types.includes(CANVAS_NODE_CLIPBOARD_TYPE)) {
-            pasteCopiedNodes(clipboard.getData(CANVAS_NODE_CLIPBOARD_TYPE));
-            return true;
+    const commitClipboardPaste = useCallback((pasted: CanvasClipboardGraph) => {
+        for (const node of pasted.nodes) {
+            if (!node.metadata?.mediaId && (node.metadata?.storageKey || node.metadata?.publicImageId)) pendingCanvasImageHydrationIdsRef.current.add(node.id);
         }
-        const image = clipboardImageFile(clipboard.items) || Array.from(clipboard.files).find(file => file.type.startsWith("image/"));
-        if (image) {
-            void createImageFileNode(image, getCanvasCenter()).then(() => message.success("已从剪贴板添加图片"), () => undefined);
-            return true;
+        // Commit prior pending edits before observing the nodes, lines and masks
+        // together as one undoable change.
+        pause();
+        try {
+            flushSync(() => {
+                setNodes((prev) => [...prev, ...pasted.nodes]);
+                setConnections((prev) => [...prev, ...pasted.connections]);
+                if (Object.keys(pasted.maskResources).length) setMaskResources((prev) => ({ ...prev, ...pasted.maskResources }));
+                setSelectedNodeIds(new Set(pasted.nodes.map((node) => node.id)));
+                setSelectedConnectionId(null);
+                setContextMenu(null);
+                setDialogNodeId(pasted.nodes[0].id);
+            });
+        } finally {
+            resume();
         }
-        if (!createTextNodeFromClipboard(clipboard.getData("text/plain"))) return false;
-        message.success("已从剪贴板添加文本");
-        return true;
-    }, [createImageFileNode, createTextNodeFromClipboard, getCanvasCenter, isNodeDragging, message, pasteCopiedNodes]);
+    }, [pause, resume]);
+
+    const clipboardEditing = useMemo(() => createCanvasClipboardEditing({
+        scope: syncScope,
+        isNodeDragging,
+        getGraph: () => ({ nodes: nodesRef.current, connections: connectionsRef.current, maskResources: maskResourcesRef.current }),
+        getSelection: () => selectedNodeIdsRef.current,
+        isVideoUploadPending: localVideoUploadController.isPending,
+        getCanvasCenter,
+        insertNode,
+        createImageFileNode,
+        commitPaste: commitClipboardPaste,
+        message,
+    }), [commitClipboardPaste, createImageFileNode, getCanvasCenter, insertNode, isNodeDragging, localVideoUploadController, message, syncScope]);
 
     useCanvasKeyboard({
         readOnly: !documentReady || isProjectReadonly,
         undo, redo,
-        copy: copySelectedNodes,
-        paste: pasteSystemClipboard,
+        copy: clipboardEditing.copy,
+        paste: clipboardEditing.paste,
         selectAll: () => {
             setSelectedNodeIds(new Set(nodesRef.current.map((node) => node.id)));
             setSelectedConnectionId(null);
