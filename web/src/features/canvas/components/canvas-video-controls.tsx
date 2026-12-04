@@ -58,10 +58,6 @@ export function CanvasVideoControls({ videoRef, playing, onTogglePlayback }: {
     return (
         <div className="pointer-events-none absolute inset-0 text-white"
             onMouseDown={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
-            <button type="button" aria-label={`${playbackLabel}（中央）`} onClick={onTogglePlayback}
-                className="pointer-events-auto absolute left-1/2 top-1/2 z-10 flex size-12 max-h-[42%] max-w-[32%] -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/65 hover:bg-black/85 focus-visible:outline focus-visible:outline-white">
-                {playing ? <Pause aria-hidden="true" className="size-4" /> : <Play aria-hidden="true" className="size-5 fill-current" />}
-            </button>
             <div className="absolute inset-x-0 bottom-0 flex h-12 items-center gap-1.5 bg-gradient-to-t from-black/90 to-transparent px-2 pt-4 pb-1">
                 <button type="button" aria-label={`${playbackLabel}（控制栏）`} className={buttonClass} onClick={onTogglePlayback}>
                     {playing ? <Pause aria-hidden="true" className="size-4" /> : <Play aria-hidden="true" className="size-4 fill-current" />}
