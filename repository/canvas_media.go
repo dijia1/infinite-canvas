@@ -59,6 +59,27 @@ func newCanvasMediaChange(ownerUID, projectID string, before, after []byte) (can
 // Call only after all affected canvas rows have been locked/inserted. Cleanup
 // takes these same media row locks before checking references and claiming work.
 func applyCanvasMediaChanges(tx *gorm.DB, changes []canvasMediaChange) error {
+	records, err := lockCanvasMediaRecords(tx, changes)
+	if err != nil || records == nil {
+		return err
+	}
+	if err := validateCanvasMediaChanges(changes, records); err != nil {
+		return err
+	}
+	if err := recordCanvasMediaReferenceChanges(tx, changes, records); err != nil {
+		return err
+	}
+	return reconcileCanvasMediaExpiry(tx, changes, records)
+}
+
+type canvasMediaRecords struct {
+	ordered    []string
+	media      map[string]model.Media
+	public     map[string]struct{}
+	publicByID map[string]model.PublicImage
+}
+
+func lockCanvasMediaRecords(tx *gorm.DB, changes []canvasMediaChange) (*canvasMediaRecords, error) {
 	ids := make(map[string]struct{})
 	for _, change := range changes {
 		for id := range change.before {
@@ -85,14 +106,14 @@ func applyCanvasMediaChanges(tx *gorm.DB, changes []canvasMediaChange) error {
 	var namedPublic []model.PublicImage
 	if len(publicIDList) > 0 {
 		if err := tx.Where("id IN ?", publicIDList).Find(&namedPublic).Error; err != nil {
-			return err
+			return nil, err
 		}
 		for _, item := range namedPublic {
 			ids[item.MediaID] = struct{}{}
 		}
 	}
 	if len(ids) == 0 && len(publicIDs) == 0 {
-		return nil
+		return nil, nil
 	}
 	ordered := make([]string, 0, len(ids))
 	for id := range ids {
@@ -101,7 +122,7 @@ func applyCanvasMediaChanges(tx *gorm.DB, changes []canvasMediaChange) error {
 	sort.Strings(ordered)
 	var items []model.Media
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id IN ?", ordered).Order("id").Find(&items).Error; err != nil {
-		return err
+		return nil, err
 	}
 	media := make(map[string]model.Media, len(items))
 	for _, item := range items {
@@ -109,7 +130,7 @@ func applyCanvasMediaChanges(tx *gorm.DB, changes []canvasMediaChange) error {
 	}
 	var publicItems []model.PublicImage
 	if err := tx.Select("media_id").Where("media_id IN ?", ordered).Find(&publicItems).Error; err != nil {
-		return err
+		return nil, err
 	}
 	public := make(map[string]struct{}, len(publicItems))
 	for _, item := range publicItems {
@@ -120,13 +141,17 @@ func applyCanvasMediaChanges(tx *gorm.DB, changes []canvasMediaChange) error {
 	namedPublic = nil
 	if len(publicIDList) > 0 {
 		if err := tx.Where("id IN ?", publicIDList).Find(&namedPublic).Error; err != nil {
-			return err
+			return nil, err
 		}
 	}
 	byPublicID := map[string]model.PublicImage{}
 	for _, item := range namedPublic {
 		byPublicID[item.ID] = item
 	}
+	return &canvasMediaRecords{ordered: ordered, media: media, public: public, publicByID: byPublicID}, nil
+}
+
+func validateCanvasMediaChanges(changes []canvasMediaChange, records *canvasMediaRecords) error {
 	for _, change := range changes {
 		previous := map[string]canvasDocumentNode{}
 		for _, node := range change.beforeNodes {
@@ -140,13 +165,13 @@ func applyCanvasMediaChanges(tx *gorm.DB, changes []canvasMediaChange) error {
 			if publicID == "" {
 				continue
 			}
-			if private, exists := media[canvasReferenceString(node, "mediaId")]; exists && private.OwnerUID == change.ownerUID && private.CleanupStatus == model.MediaCleanupActive {
+			if private, exists := records.media[canvasReferenceString(node, "mediaId")]; exists && private.OwnerUID == change.ownerUID && private.CleanupStatus == model.MediaCleanupActive {
 				continue
 			}
 			old, existed := previous[node.ID]
 			unchanged := existed && node.ID != "" && sameCanvasImageReference(node, old)
-			public, found := byPublicID[publicID]
-			item, available := media[public.MediaID]
+			public, found := records.publicByID[publicID]
+			item, available := records.media[public.MediaID]
 			if !found || !available || item.CleanupStatus != model.MediaCleanupActive {
 				if !unchanged {
 					return ErrCanvasMediaUnavailable
@@ -160,8 +185,8 @@ func applyCanvasMediaChanges(tx *gorm.DB, changes []canvasMediaChange) error {
 	}
 	for _, change := range changes {
 		for id := range change.after {
-			item, found := media[id]
-			_, isPublic := public[id]
+			item, found := records.media[id]
+			_, isPublic := records.public[id]
 			if !found || item.CleanupStatus != model.MediaCleanupActive || (item.OwnerUID != change.ownerUID && !isPublic) {
 				if !change.unchanged[id] {
 					return ErrCanvasMediaUnavailable
@@ -182,15 +207,19 @@ func applyCanvasMediaChanges(tx *gorm.DB, changes []canvasMediaChange) error {
 				return ErrCanvasMediaUnavailable
 			}
 			for _, id := range []string{original, muted} {
-				item := media[id]
+				item := records.media[id]
 				if id == "" || item.OwnerUID != change.ownerUID || item.ContentType != "video/mp4" || item.CleanupStatus != model.MediaCleanupActive {
 					return ErrCanvasMediaUnavailable
 				}
 			}
 		}
 	}
+	return nil
+}
+
+func recordCanvasMediaReferenceChanges(tx *gorm.DB, changes []canvasMediaChange, records *canvasMediaRecords) error {
 	for _, change := range changes {
-		for _, id := range ordered {
+		for _, id := range records.ordered {
 			_, before := change.before[id]
 			_, after := change.after[id]
 			if before == after {
@@ -200,21 +229,25 @@ func applyCanvasMediaChanges(tx *gorm.DB, changes []canvasMediaChange) error {
 			if before {
 				event = "reference_removed"
 			}
-			item := media[id]
+			item := records.media[id]
 			item.ID = id
 			if err := recordMediaLifecycle(tx, item, change.ownerUID, event, change.projectID, "canvas_saved"); err != nil {
 				return err
 			}
 		}
 	}
+	return nil
+}
+
+func reconcileCanvasMediaExpiry(tx *gorm.DB, changes []canvasMediaChange, records *canvasMediaRecords) error {
 	// Read persisted references once per owner after every canvas write in this
 	// transaction, including all actual inserts in an import batch.
-	references := make(map[string]map[string]struct{})
+	check := mediaReferenceCheck{tx: tx}
 	expiresAt := time.Now().UTC().Add(canvasMediaCleanupDelay)
 	updates := make(map[string]*time.Time)
 	for _, change := range changes {
 		for id := range change.after {
-			if media[id].OwnerUID == change.ownerUID {
+			if records.media[id].OwnerUID == change.ownerUID {
 				updates[id] = nil
 			}
 		}
@@ -222,39 +255,34 @@ func applyCanvasMediaChanges(tx *gorm.DB, changes []canvasMediaChange) error {
 			if _, retained := change.after[id]; retained {
 				continue
 			}
-			item, exists := media[id]
+			item, exists := records.media[id]
 			if !exists || item.OwnerUID != change.ownerUID || item.CleanupStatus != model.MediaCleanupActive {
 				continue
 			}
-			if _, isPublic := public[id]; isPublic {
+			if _, isPublic := records.public[id]; isPublic {
 				continue
 			}
-			refs, loaded := references[change.ownerUID]
-			if !loaded {
-				var err error
-				refs, err = canvasMediaReferences(tx, change.ownerUID)
-				if err != nil {
-					return err
+			if err := check.ownerCanvasHold(item); err != nil {
+				if errors.Is(err, errMediaInCanvas) {
+					continue
 				}
-				references[change.ownerUID] = refs
+				return err
 			}
-			if _, retained := refs[id]; !retained {
-				workflowHeld, err := mediaReferencedOutsideCanvasDocuments(tx, id)
-				if err != nil {
-					return err
-				}
-				if !workflowHeld {
-					updates[id] = &expiresAt
-				}
+			held, err := mediaReferencedOutsideCanvasDocuments(tx, id)
+			if err != nil {
+				return err
+			}
+			if !held {
+				updates[id] = &expiresAt
 			}
 		}
 	}
-	for _, id := range ordered {
+	for _, id := range records.ordered {
 		expiry, changed := updates[id]
 		if !changed {
 			continue
 		}
-		item := media[id]
+		item := records.media[id]
 		expiry = preserveMaskExpiry(item, expiry)
 		if mediaExpiryEqual(item.ExpiresAt, expiry) {
 			continue
