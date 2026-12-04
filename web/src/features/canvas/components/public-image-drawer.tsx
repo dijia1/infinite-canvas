@@ -20,7 +20,7 @@ import {
 } from "@/services/api/public-images";
 import { MaterialDrawer } from "./material-drawer";
 import { MaterialDrawerToolbar, MaterialThumbnailControl } from "./material-drawer-toolbar";
-import { DEFAULT_MATERIAL_THUMBNAIL_STAGE, MaterialContextMenu, MaterialFolderBreadcrumbs, MaterialFolderTree, folderPath, materialThumbnailGridClass, type MaterialFolder } from "./material-folder-ui";
+import { DEFAULT_MATERIAL_THUMBNAIL_STAGE, MaterialContextMenu, MaterialFolderBreadcrumbs, MaterialFolderTree, folderPath, materialThumbnailGridClass, type MaterialFolder, MaterialMenuItem } from "./material-folder-ui";
 import { MaterialBrokenImagePlaceholder, MaterialImagePreviewModal } from "./material-image-preview";
 import { PUBLIC_IMAGE_DRAG_TYPE, readImageDropPayload, type PublicImageDropPayload } from "./material-image-drag";
 import { useMaterialMediaPreview } from "./use-material-media-preview";
@@ -245,9 +245,7 @@ export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: (
                 ) : null}
                 {canManagePublicAssets ? (
                     <MaterialContextMenu position={contextMenu}>
-                        <button
-                            type="button"
-                            className="block w-full px-3 py-2 text-left hover:bg-stone-50 dark:hover:bg-stone-800"
+                        <MaterialMenuItem
                             onClick={() => {
                                 setContextMenu(undefined);
                                 setEditorValue("");
@@ -255,15 +253,13 @@ export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: (
                             }}
                         >
                             新建文件夹
-                        </button>
+                        </MaterialMenuItem>
                     </MaterialContextMenu>
                 ) : null}
                 {canManagePublicAssets ? (
                     <MaterialContextMenu position={imageContextMenu}>
                         <>
-                            <button
-                                type="button"
-                                className="block w-full px-3 py-2 text-left hover:bg-stone-50 dark:hover:bg-stone-800"
+                            <MaterialMenuItem
                                 onClick={() => {
                                     setEditorValue(imageContextMenu?.image.title || "");
                                     if (imageContextMenu) setEditor({ kind: "rename", image: imageContextMenu.image });
@@ -271,36 +267,30 @@ export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: (
                                 }}
                             >
                                 重命名
-                            </button>
-                            <button
-                                type="button"
-                                className="block w-full px-3 py-2 text-left hover:bg-stone-50 dark:hover:bg-stone-800"
+                            </MaterialMenuItem>
+                            <MaterialMenuItem
                                 onClick={() => {
                                     if (imageContextMenu) setEditor({ kind: "move", image: imageContextMenu.image });
                                     setImageContextMenu(undefined);
                                 }}
                             >
                                 移动到文件夹
-                            </button>
-                            <button
-                                type="button"
-                                className="block w-full px-3 py-2 text-left text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                            </MaterialMenuItem>
+                            <MaterialMenuItem danger
                                 onClick={() => {
                                     if (imageContextMenu && canManagePublicAssets) remove.mutate(imageContextMenu.image.id);
                                     setImageContextMenu(undefined);
                                 }}
                             >
                                 删除
-                            </button>
+                            </MaterialMenuItem>
                         </>
                     </MaterialContextMenu>
                 ) : null}
                 {canManagePublicAssets ? (
                     <MaterialContextMenu position={folderContextMenu}>
                         <>
-                            <button
-                                type="button"
-                                className="block w-full px-3 py-2 text-left hover:bg-stone-50 dark:hover:bg-stone-800"
+                            <MaterialMenuItem
                                 onClick={() => {
                                     if (folderContextMenu) {
                                         setEditorValue(folderContextMenu.folder.name);
@@ -310,10 +300,8 @@ export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: (
                                 }}
                             >
                                 重命名文件夹
-                            </button>
-                            <button
-                                type="button"
-                                className="block w-full px-3 py-2 text-left text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                            </MaterialMenuItem>
+                            <MaterialMenuItem danger
                                 onClick={() => {
                                     const folder = folderContextMenu?.folder;
                                     setFolderContextMenu(undefined);
@@ -331,7 +319,7 @@ export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: (
                                 }}
                             >
                                 删除文件夹
-                            </button>
+                            </MaterialMenuItem>
                         </>
                     </MaterialContextMenu>
                 ) : null}

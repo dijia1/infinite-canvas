@@ -15,7 +15,7 @@ import { uploadVideoMedia } from "@/services/api/video-media";
 import { MaterialVideoCard, type MaterialVideoPreview } from "./material-video-card";
 import { MaterialDrawer } from "./material-drawer";
 import { MaterialDrawerToolbar, MaterialThumbnailControl } from "./material-drawer-toolbar";
-import { DEFAULT_MATERIAL_THUMBNAIL_STAGE, MaterialContextMenu, MaterialFolderBreadcrumbs, MaterialFolderTree, folderPath, materialThumbnailGridClass } from "./material-folder-ui";
+import { DEFAULT_MATERIAL_THUMBNAIL_STAGE, MaterialContextMenu, MaterialFolderBreadcrumbs, MaterialFolderTree, folderPath, materialThumbnailGridClass, MaterialMenuItem } from "./material-folder-ui";
 import { MaterialBrokenImagePlaceholder, MaterialImagePreviewModal, MaterialVideoPreviewModal } from "./material-image-preview";
 import { PRIVATE_IMAGE_DRAG_TYPE, PRIVATE_VIDEO_DRAG_TYPE, readImageDropPayload, type PrivateImageDropPayload } from "./material-image-drag";
 import { useMaterialMediaPreview } from "./use-material-media-preview";
@@ -341,9 +341,7 @@ export function MyAssetsDrawer({ open, onClose }: { open: boolean; onClose: () =
                     }}
                 />
                 <MaterialContextMenu position={contextMenu}>
-                    <button
-                        type="button"
-                        className="block w-full px-3 py-2 text-left hover:bg-stone-50 dark:hover:bg-stone-800"
+                    <MaterialMenuItem
                         onClick={() => {
                             setContextMenu(undefined);
                             setEditorValue("");
@@ -351,13 +349,11 @@ export function MyAssetsDrawer({ open, onClose }: { open: boolean; onClose: () =
                         }}
                     >
                         新建文件夹
-                    </button>
+                    </MaterialMenuItem>
                 </MaterialContextMenu>
                 <MaterialContextMenu position={imageContextMenu}>
                     <>
-                        <button
-                            type="button"
-                            className="block w-full px-3 py-2 text-left hover:bg-stone-50 dark:hover:bg-stone-800"
+                        <MaterialMenuItem
                             onClick={async () => {
                                 setEditorValue(imageContextMenu?.asset.title || "");
                                 if (imageContextMenu) setEditor({ kind: "rename", asset: imageContextMenu.asset });
@@ -365,34 +361,28 @@ export function MyAssetsDrawer({ open, onClose }: { open: boolean; onClose: () =
                             }}
                         >
                             重命名
-                        </button>
-                        <button
-                            type="button"
-                            className="block w-full px-3 py-2 text-left hover:bg-stone-50 dark:hover:bg-stone-800"
+                        </MaterialMenuItem>
+                        <MaterialMenuItem
                             onClick={() => {
                                 if (imageContextMenu) setEditor({ kind: "move", asset: imageContextMenu.asset });
                                 setImageContextMenu(undefined);
                             }}
                         >
                             移动到文件夹
-                        </button>
-                        <button
-                            type="button"
-                            className="block w-full px-3 py-2 text-left text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                        </MaterialMenuItem>
+                        <MaterialMenuItem danger
                             onClick={() => {
                                 if (imageContextMenu) void deleteImage(imageContextMenu.asset);
                                 setImageContextMenu(undefined);
                             }}
                         >
                             删除
-                        </button>
+                        </MaterialMenuItem>
                     </>
                 </MaterialContextMenu>
                 <MaterialContextMenu position={folderContextMenu}>
                     <>
-                        <button
-                            type="button"
-                            className="block w-full px-3 py-2 text-left hover:bg-stone-50 dark:hover:bg-stone-800"
+                        <MaterialMenuItem
                             onClick={() => {
                                 if (folderContextMenu) {
                                     setEditorValue(folderContextMenu.folder.name);
@@ -402,10 +392,8 @@ export function MyAssetsDrawer({ open, onClose }: { open: boolean; onClose: () =
                             }}
                         >
                             重命名文件夹
-                        </button>
-                        <button
-                            type="button"
-                            className="block w-full px-3 py-2 text-left text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                        </MaterialMenuItem>
+                        <MaterialMenuItem danger
                             onClick={async () => {
                                 if (!folderContextMenu) return;
                                 try {
@@ -421,7 +409,7 @@ export function MyAssetsDrawer({ open, onClose }: { open: boolean; onClose: () =
                             }}
                         >
                             删除文件夹
-                        </button>
+                        </MaterialMenuItem>
                     </>
                 </MaterialContextMenu>
             </MaterialDrawer>

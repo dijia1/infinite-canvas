@@ -74,6 +74,18 @@ export function MaterialContextMenu({ position, children }: { position?: { x: nu
     );
 }
 
+export function MaterialMenuItem({ danger = false, onClick, children }: { danger?: boolean; onClick: () => void | Promise<void>; children: ReactNode }) {
+    return (
+        <button
+            type="button"
+            className={danger ? "block w-full px-3 py-2 text-left text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30" : "block w-full px-3 py-2 text-left hover:bg-stone-50 dark:hover:bg-stone-800"}
+            onClick={onClick}
+        >
+            {children}
+        </button>
+    );
+}
+
 export function MaterialFolderTree<T extends MaterialFolder>({
     folders,
     currentFolderId,
