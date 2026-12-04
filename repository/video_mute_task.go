@@ -54,13 +54,13 @@ func ClaimVideoMuteTask(ctx context.Context, now time.Time) (model.VideoMuteTask
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Nonterminal jobs from the previous implementation can be resumed using the reserved output key.
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
-			Where("status IN ? AND next_poll_at <= ? AND (lease_until IS NULL OR lease_until <= ?)", []string{"queued", "submitting", "processing", "uncertain"}, now, now).
+			Where("status IN ? AND next_poll_at <= ? AND (lease_until IS NULL OR lease_until <= ?)", []string{model.VideoMuteQueued, model.VideoMuteSubmitting, model.VideoMuteProcessing, model.VideoMuteUncertain}, now, now).
 			Order("next_poll_at").Take(&task).Error
 		if err != nil {
 			return err
 		}
 		lease := now.Add(time.Minute)
-		task.ClaimID, task.LeaseUntil, task.Status = uuid.NewString(), &lease, "processing"
+		task.ClaimID, task.LeaseUntil, task.Status = uuid.NewString(), &lease, model.VideoMuteProcessing
 		return tx.Model(&task).Updates(map[string]any{"claim_id": task.ClaimID, "lease_until": lease, "status": task.Status}).Error
 	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {

@@ -55,7 +55,7 @@ func aggregateVideoTaskStatistics(tasks []model.VideoGenerationTask, names map[s
 	succeeded := make([]model.VideoGenerationTask, 0, len(tasks))
 	users := map[string][]model.VideoGenerationTask{}
 	for _, task := range tasks {
-		if task.Status != "succeeded" {
+		if task.Status != model.VideoTaskSucceeded {
 			continue
 		}
 		succeeded = append(succeeded, task)

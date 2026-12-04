@@ -60,7 +60,7 @@ func workflowDownloadOutputs(detail WorkflowRunDetail) []struct{ id, name string
 		step++
 		for i, slot := range node.Outputs {
 			output := outputs[node.ID+"\x00"+slot.ID]
-			if slot.Type == model.WorkflowPortImage && output.Status == "succeeded" && output.MediaID != "" {
+			if slot.Type == model.WorkflowPortImage && output.Status == model.WorkflowStatusSucceeded && output.MediaID != "" {
 				result = append(result, struct{ id, name string }{output.MediaID, fmt.Sprintf("%02d-%02d", step, i+1)})
 			}
 		}

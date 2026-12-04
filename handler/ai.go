@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/basketikun/infinite-canvas/ai"
+	"github.com/basketikun/infinite-canvas/model"
 	"github.com/basketikun/infinite-canvas/service"
 )
 
@@ -183,7 +184,7 @@ func AIVideoContent(w http.ResponseWriter, r *http.Request, id string) {
 		FailError(w, err)
 		return
 	}
-	if task.Status != "succeeded" || len(task.Videos) == 0 {
+	if task.Status != model.VideoTaskSucceeded || len(task.Videos) == 0 {
 		Fail(w, "视频尚未完成")
 		return
 	}

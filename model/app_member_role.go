@@ -19,7 +19,8 @@ type AppMemberRole struct {
 	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
-// AppRBACState is a singleton used for one-time bootstrap state and role-write serialization.
+// AppRBACState is a singleton row that serializes role writes.
+// BootstrapCompletedAt is kept as the record of the retired first-run setup.
 type AppRBACState struct {
 	ID                   uint       `gorm:"primaryKey;autoIncrement:false"`
 	BootstrapCompletedAt *time.Time `json:"bootstrapCompletedAt"`

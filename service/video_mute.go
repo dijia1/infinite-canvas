@@ -96,7 +96,7 @@ func StartCanvasVideoMute(ctx context.Context, user PortalUser, projectID, reque
 		task, err = repository.CreateVideoMuteTask(ctx, model.VideoMuteTask{
 			ID: requestID, OwnerUID: user.UID, ProjectID: project.ID, NodeID: input.NodeID, SourceMediaID: input.MediaID,
 			TargetKey: privateImageObjectKey(user.UID, model.MediaSourceUpload, "mp4", now),
-			Status:    "queued", NextPollAt: now, CreatedAt: now,
+			Status:    model.VideoMuteQueued, NextPollAt: now, CreatedAt: now,
 		})
 		if err != nil {
 			return VideoMuteView{}, err
@@ -122,18 +122,18 @@ func GetCanvasVideoMute(ctx context.Context, user PortalUser, projectID, request
 func canvasVideoMuteView(task model.VideoMuteTask) (VideoMuteView, error) {
 	view := VideoMuteView{Status: task.Status, Error: task.Error}
 	switch task.Status {
-	case "queued", "failed":
+	case model.VideoMuteQueued, model.VideoMuteFailed:
 		return view, nil
-	case "succeeded":
+	case model.VideoMuteSucceeded:
 	default:
-		return VideoMuteView{Status: "processing"}, nil
+		return VideoMuteView{Status: model.VideoMuteProcessing}, nil
 	}
 	item, found, err := repository.GetMedia(task.ResultMediaID)
 	if err != nil {
 		return VideoMuteView{}, err
 	}
 	if !found || item.CleanupStatus != model.MediaCleanupActive {
-		return VideoMuteView{Status: "failed", Error: "静音结果已过期，请重新静音"}, nil
+		return VideoMuteView{Status: model.VideoMuteFailed, Error: "静音结果已过期，请重新静音"}, nil
 	}
 	view.Result = &VideoMuteMedia{MediaID: item.ID, Bytes: item.Bytes, Duration: item.Duration, Width: item.Width, Height: item.Height}
 	return view, nil
@@ -191,7 +191,7 @@ func processVideoMuteTask(ctx context.Context, task model.VideoMuteTask) error {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			message = "视频静音处理超时，请重试"
 		}
-		return update(map[string]any{"status": "failed", "error": message}, nil)
+		return update(map[string]any{"status": model.VideoMuteFailed, "error": message}, nil)
 	}
 	storageFailure := func(stage, message string, err error) error {
 		log.Printf("video mute storage failed task_id=%s stage=%s category=%s", task.ID, stage, TaskErrorCategory(err))
@@ -199,7 +199,7 @@ func processVideoMuteTask(ctx context.Context, task model.VideoMuteTask) error {
 			return fail(message)
 		}
 		return update(map[string]any{
-			"status": "processing", "error": "", "storage_retries": task.StorageRetries + 1,
+			"status": model.VideoMuteProcessing, "error": "", "storage_retries": task.StorageRetries + 1,
 			"next_poll_at": time.Now().UTC().Add(3 * time.Second),
 		}, nil)
 	}
@@ -254,7 +254,7 @@ func processVideoMuteTask(ctx context.Context, task model.VideoMuteTask) error {
 			if _, err := probeTrimVideo(ctx, sourcePath); err != nil {
 				return fail("无法读取原视频画面，请检查视频")
 			}
-			return update(map[string]any{"status": "succeeded", "error": "", "result_media_id": source.ID}, nil)
+			return update(map[string]any{"status": model.VideoMuteSucceeded, "error": "", "result_media_id": source.ID}, nil)
 		}
 		if err := removeVideoAudio(ctx, sourcePath, mutedPath); err != nil {
 			log.Printf("video mute ffmpeg failed task_id=%s category=%s", task.ID, TaskErrorCategory(err))
@@ -306,7 +306,7 @@ func processVideoMuteTask(ctx context.Context, task model.VideoMuteTask) error {
 		ContentType: "video/mp4", Bytes: output.Bytes, Width: probe.Width, Height: probe.Height, Duration: probe.Duration,
 		Filename: title + ".mp4", Title: title, CreatedAt: now(), ExpiresAt: &expiresAt,
 	}
-	return update(map[string]any{"status": "succeeded", "error": "", "result_media_id": item.ID}, &item)
+	return update(map[string]any{"status": model.VideoMuteSucceeded, "error": "", "result_media_id": item.ID}, &item)
 }
 
 func validMutedVideoObject(metadata imageObjectMetadata) bool {

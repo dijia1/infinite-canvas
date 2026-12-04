@@ -2,6 +2,15 @@ package model
 
 import "time"
 
+const (
+	VideoMuteQueued     = "queued"
+	VideoMuteSubmitting = "submitting"
+	VideoMuteProcessing = "processing"
+	VideoMuteUncertain  = "uncertain"
+	VideoMuteSucceeded  = "succeeded"
+	VideoMuteFailed     = "failed"
+)
+
 type VideoMuteTask struct {
 	ID             string `gorm:"primaryKey"`
 	OwnerUID       string

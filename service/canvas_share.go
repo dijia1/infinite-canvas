@@ -18,6 +18,11 @@ import (
 )
 
 const maxCanvasShareRecipients = 50
+
+const (
+	canvasShareDelivered      = "shared"
+	canvasShareDeliveryFailed = "failed"
+)
 const canvasShareTimeout = 105 * time.Second
 
 type CanvasShareInput struct {
@@ -85,7 +90,7 @@ func ShareCanvasProject(ctx context.Context, user PortalUser, sourceID string, i
 	defer func() {
 		failed := 0
 		for _, delivery := range result.Deliveries {
-			if delivery.Status == "failed" {
+			if delivery.Status == canvasShareDeliveryFailed {
 				failed++
 			}
 		}
@@ -140,7 +145,7 @@ func ShareCanvasProject(ctx context.Context, user PortalUser, sourceID string, i
 	result = CanvasShareResult{Deliveries: make([]CanvasShareDelivery, 0, len(recipients))}
 	for _, recipient := range recipients {
 		if ctx.Err() != nil {
-			result.Deliveries = append(result.Deliveries, CanvasShareDelivery{RecipientUserUID: recipient.UserUID, Status: "failed", Message: "分享等待超时，请重试检查原分享结果"})
+			result.Deliveries = append(result.Deliveries, CanvasShareDelivery{RecipientUserUID: recipient.UserUID, Status: canvasShareDeliveryFailed, Message: "分享等待超时，请重试检查原分享结果"})
 			continue
 		}
 		projectID := canvasShareProjectID(source.ID, source.Revision, recipient.UserUID)
@@ -150,7 +155,7 @@ func ShareCanvasProject(ctx context.Context, user PortalUser, sourceID string, i
 		if existing, found, err := repository.GetCanvasProject(recipient.UserUID, projectID); err != nil {
 			return CanvasShareResult{}, err
 		} else if found {
-			result.Deliveries = append(result.Deliveries, CanvasShareDelivery{RecipientUserUID: recipient.UserUID, ProjectID: existing.ID, Status: "shared"})
+			result.Deliveries = append(result.Deliveries, CanvasShareDelivery{RecipientUserUID: recipient.UserUID, ProjectID: existing.ID, Status: canvasShareDelivered})
 			continue
 		}
 		if transfer.store == nil {
@@ -166,10 +171,10 @@ func ShareCanvasProject(ctx context.Context, user PortalUser, sourceID string, i
 				message = "分享等待超时，请重试检查原分享结果"
 			}
 			log.Printf("canvas share failed project_id=%s recipient_uid=%s category=%s", source.ID, recipient.UserUID, TaskErrorCategory(err))
-			result.Deliveries = append(result.Deliveries, CanvasShareDelivery{RecipientUserUID: recipient.UserUID, Status: "failed", Message: message})
+			result.Deliveries = append(result.Deliveries, CanvasShareDelivery{RecipientUserUID: recipient.UserUID, Status: canvasShareDeliveryFailed, Message: message})
 			continue
 		}
-		result.Deliveries = append(result.Deliveries, CanvasShareDelivery{RecipientUserUID: recipient.UserUID, ProjectID: project.ID, Status: "shared"})
+		result.Deliveries = append(result.Deliveries, CanvasShareDelivery{RecipientUserUID: recipient.UserUID, ProjectID: project.ID, Status: canvasShareDelivered})
 	}
 	return result, nil
 }

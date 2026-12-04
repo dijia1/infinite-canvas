@@ -118,7 +118,7 @@ func imageGenerationTaskIssue(item model.ImageGenerationTask) *model.GenerationT
 }
 func videoGenerationTaskIssue(item model.VideoGenerationTask) *model.GenerationTaskIssue {
 	var next *time.Time
-	if (item.Status == "running" || item.Status == "saving") && item.ClaimID == "" {
+	if (item.Status == model.VideoTaskRunning || item.Status == model.VideoTaskSaving) && item.ClaimID == "" {
 		next = &item.NextPollAt
 	}
 	return generationTaskIssue(item.ErrorKind, item.ErrorStage, item.Attempts, next)
