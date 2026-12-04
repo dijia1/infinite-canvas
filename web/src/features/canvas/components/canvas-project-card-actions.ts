@@ -1,5 +1,5 @@
 import type { CanvasSummary } from "@/services/api/canvas-projects";
-import { selectCanvasProjectSummaries, type CanvasProject, type CanvasProjectSync, type CanvasStore } from "../stores/use-canvas-store";
+import { selectCanvasProjectSummaries, type CanvasProjectSync, type CanvasStore } from "../stores/use-canvas-store";
 
 type CanvasProjectCardState = Pick<CanvasStore, "syncScope" | "summaries" | "projects" | "projectSync" | "summariesLoaded">;
 

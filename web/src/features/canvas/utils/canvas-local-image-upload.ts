@@ -6,10 +6,6 @@ export function isLocalImageUploadNode(node: CanvasNodeData) {
     return node.type === CanvasNodeType.Image && !node.metadata?.mediaId && Boolean(node.metadata?.localUploadState && node.metadata.storageKey);
 }
 
-export function hasLocalImageUploads(nodes: CanvasNodeData[]) {
-    return nodes.some(isLocalImageUploadNode);
-}
-
 export function excludeLocalUploadNodes(document: CanvasProjectDocument): CanvasProjectDocument {
     const excludedNodeIds = new Set(document.nodes.filter(isLocalImageUploadNode).map((node) => node.id));
     if (!excludedNodeIds.size) return document;

@@ -2,7 +2,7 @@
 
 import { GenerationTaskFeedback } from "@/components/generation-task-feedback";
 
-import { Image as ImageIcon, Maximize2, Pencil, Trash2, Upload, Video } from "lucide-react";
+import { Maximize2, Pencil, Trash2, Upload, Video } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 

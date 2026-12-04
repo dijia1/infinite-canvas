@@ -251,27 +251,6 @@ func GetImageGenerationTaskByClientRequest(ownerUID, clientRequestID string) (mo
 	return item, err == nil, err
 }
 
-func ListResumableImageGenerationTaskIDs(owner string, taskIDs []string) (map[string]struct{}, error) {
-	result := make(map[string]struct{})
-	if len(taskIDs) == 0 {
-		return result, nil
-	}
-	db, err := DB()
-	if err != nil {
-		return nil, err
-	}
-	var ids []string
-	if err := db.Model(&model.ImageGenerationTask{}).
-		Where("owner_uid = ? AND id IN ? AND status = ? AND provider_task_id <> ''", owner, taskIDs, model.ImageTaskPaused).
-		Pluck("id", &ids).Error; err != nil {
-		return nil, err
-	}
-	for _, id := range ids {
-		result[id] = struct{}{}
-	}
-	return result, nil
-}
-
 func ResumeImageGenerationTask(id, owner string, current time.Time, timeout time.Duration, globalLimit int, providerConfig string) error {
 	db, err := DB()
 	if err != nil {
