@@ -49,18 +49,35 @@ func TestMediaURLsAndShareUseBoundVersion(t *testing.T) {
 	if parsed.Query().Get("x-oss-process") != mediaPreviewProcess {
 		t.Fatalf("preview processing lost: %s", access.PreviewURL)
 	}
-	copy, err := copyCanvasShareMedia(ctx, store, item, newID("recipient"))
-	if err != nil {
-		t.Fatal(err)
+	shareStore := &canvasShareHeadCountingStore{versionedTaskInputStore: store}
+	transfer := canvasShareTransfer{store: shareStore, sources: map[string]model.Media{item.ID: item}}
+	for range 2 {
+		copy, err := transfer.copyMedia(ctx, item.ID, newID("recipient"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = repository.DeleteMedia(copy.ID) })
+		if copy.ObjectVersionID == "" || copy.ObjectETag == "" {
+			t.Fatalf("share identity missing: %+v", copy)
+		}
+		object, err := store.version(copy.ObjectKey, copy.ObjectVersionID)
+		if err != nil || string(object.data) != string(tinyPNG) {
+			t.Fatalf("shared current object B instead of A: %v", err)
+		}
 	}
-	t.Cleanup(func() { _ = repository.DeleteMedia(copy.ID) })
-	if copy.ObjectVersionID == "" || copy.ObjectETag == "" {
-		t.Fatalf("share identity missing: %+v", copy)
+	if shareStore.headCalls != 1 || store.copyCalls != 2 {
+		t.Fatalf("sharing should verify the source once and copy twice: HEAD=%d copy=%d", shareStore.headCalls, store.copyCalls)
 	}
-	object, err := store.version(copy.ObjectKey, copy.ObjectVersionID)
-	if err != nil || string(object.data) != string(tinyPNG) {
-		t.Fatalf("shared current object B instead of A: %v", err)
-	}
+}
+
+type canvasShareHeadCountingStore struct {
+	*versionedTaskInputStore
+	headCalls int
+}
+
+func (store *canvasShareHeadCountingStore) HeadVersion(ctx context.Context, key, versionID, etag string) (imageObjectMetadata, error) {
+	store.headCalls++
+	return store.versionedTaskInputStore.HeadVersion(ctx, key, versionID, etag)
 }
 
 func TestMissingMediaVersionDoesNotFallBackToCurrent(t *testing.T) {
@@ -69,7 +86,8 @@ func TestMissingMediaVersionDoesNotFallBackToCurrent(t *testing.T) {
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing version silently accepted: %v", err)
 	}
-	if _, err = copyCanvasShareMedia(context.Background(), store, item, newID("recipient")); !errors.Is(err, os.ErrNotExist) {
+	transfer := canvasShareTransfer{store: store, sources: map[string]model.Media{item.ID: item}}
+	if _, err = transfer.copyMedia(context.Background(), item.ID, newID("recipient")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("share missing version: %v", err)
 	}
 }

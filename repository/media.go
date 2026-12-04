@@ -45,6 +45,32 @@ func GetMedia(id string) (model.Media, bool, error) {
 	return item, err == nil, err
 }
 
+type CanvasShareMedia struct {
+	model.Media
+	Public bool
+}
+
+func GetCanvasShareMedia(ids []string) (map[string]CanvasShareMedia, error) {
+	byID := make(map[string]CanvasShareMedia, len(ids))
+	if len(ids) == 0 {
+		return byID, nil
+	}
+	db, err := DB()
+	if err != nil {
+		return nil, err
+	}
+	var rows []CanvasShareMedia
+	if err := db.Model(&model.Media{}).
+		Select("media.*, EXISTS (SELECT 1 FROM public_images WHERE public_images.media_id = media.id) AS public").
+		Where("media.id IN ?", ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		byID[row.ID] = row
+	}
+	return byID, nil
+}
+
 func DeleteMedia(id string, contexts ...context.Context) error {
 	db, err := DB()
 	if err != nil {

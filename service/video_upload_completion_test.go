@@ -138,7 +138,8 @@ func TestVideoUploadCompletionAndShareCopyInsideOSSWithoutDownload(t *testing.T)
 				if err != nil {
 					t.Fatal(err)
 				}
-				shared, err := copyCanvasShareMedia(context.Background(), store, item, newID("video-recipient"))
+				transfer := canvasShareTransfer{store: store, sources: map[string]model.Media{item.ID: item}}
+				shared, err := transfer.copyMedia(context.Background(), item.ID, newID("video-recipient"))
 				if err != nil || shared.Bytes != bytes || shared.Duration != item.Duration || shared.Width != item.Width || shared.Height != item.Height {
 					t.Fatalf("large video share: %+v %v", shared, err)
 				}

@@ -1,8 +1,8 @@
 package repository
 
-import "strings"
-
 import (
+	"strings"
+
 	"github.com/basketikun/infinite-canvas/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -80,6 +80,22 @@ func GetPortalMember(userUID string) (model.PortalMember, bool, error) {
 		return model.PortalMember{}, false, result.Error
 	}
 	return item, result.RowsAffected > 0, nil
+}
+
+func GetEnabledPortalMembers(userUIDs []string) (map[string]model.PortalMember, error) {
+	db, err := DB()
+	if err != nil {
+		return nil, err
+	}
+	var rows []model.PortalMember
+	if err := db.Where("enabled = ? AND user_uid IN ?", true, userUIDs).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	byUID := make(map[string]model.PortalMember, len(rows))
+	for _, row := range rows {
+		byUID[row.UserUID] = row
+	}
+	return byUID, nil
 }
 
 func PortalMemberDisplayNames(userUIDs []string) (map[string]string, error) {

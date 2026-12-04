@@ -102,11 +102,12 @@ func TestVideoShareCopyFailureDoesNotCreateRecipientCanvas(t *testing.T) {
 	store := localImageStore{directory: t.TempDir()}
 	source := model.CanvasProject{ID: "missing-video", Title: "missing", Revision: 1}
 	item := model.Media{ID: "missing-video", OwnerUID: "owner", ObjectKey: "missing.mp4", ContentType: "video/mp4", Bytes: 12}
-	doc, _, err := canvasShareDocument(model.CanvasProjectDocument(`{"nodes":[{"type":"video","metadata":{"mediaId":"missing-video"}}]}`))
+	doc, ids, err := canvasShareDocument(model.CanvasProjectDocument(`{"nodes":[{"type":"video","metadata":{"mediaId":"missing-video"}}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := copyCanvasShareProject(context.Background(), store, source, doc, map[string]model.Media{item.ID: item}, model.PortalMember{UserUID: "missing-recipient"}, "missing-copy", PortalUser{UID: "owner"}); err == nil {
+	transfer := canvasShareTransfer{store: store, sources: map[string]model.Media{item.ID: item}}
+	if _, err := transfer.copyProject(context.Background(), source, doc, ids, model.PortalMember{UserUID: "missing-recipient"}, "missing-copy", PortalUser{UID: "owner"}); err == nil {
 		t.Fatal("missing video copied")
 	}
 	if _, found, err := repository.GetCanvasProject("missing-recipient", "missing-copy"); err != nil || found {
@@ -142,7 +143,8 @@ func TestVideoShareTimeoutKeepsExpiringCopyForCleanup(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	if _, err := copyCanvasShareMedia(ctx, store, source, "timeout-recipient"); !errors.Is(err, context.DeadlineExceeded) {
+	transfer := canvasShareTransfer{store: store, sources: map[string]model.Media{source.ID: source}}
+	if _, err := transfer.copyMedia(ctx, source.ID, "timeout-recipient"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("timeout: %v", err)
 	}
 	db, err := repository.DB()
