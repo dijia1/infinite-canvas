@@ -59,7 +59,6 @@ import { useThemeStore } from "@/stores/use-theme-store";
 import { cropDataUrl } from "../utils/canvas-image-data";
 import { buildGenerationConfig, getInputSummary, replaceNodeWithUploadedVideo, resetInterruptedGeneration, snapshotConfigNodeProviderSelection, withoutLegacyModel } from "../utils/canvas-generation-utils";
 import { hiddenBatchNodeIds } from "../utils/canvas-graph-utils";
-import { buildConnectionPathData, getConnectionCurve } from "../utils/canvas-connection-geometry";
 import { isCanvasConnectionNearViewport, shouldRenderCanvasConnection } from "../utils/canvas-connection-visibility";
 import { canvasImageDownloadTargets, canvasVideoDownloadSelection, selectedDownloadableImageNodes } from "../utils/canvas-download-utils";
 import { collectDroppedImageFiles, collectDroppedMediaFiles, importDroppedImageFiles, layoutDroppedImageGrid } from "../utils/canvas-file-drop";
@@ -71,7 +70,6 @@ import { App, Button, Modal } from "antd";
 import { flushSync } from "react-dom";
 import { NODE_DEFAULT_SIZE, getNodeSpec } from "../constants";
 import { ActiveConnectionPath, ConnectionPath } from "../components/canvas-connections";
-import { imageInputLabel } from "@/lib/generation-input-order";
 import { CONFIG_COMPACT_MAX_SCALE, getConfigCardView } from "@/lib/canvas-config-card";
 import { CanvasConfigNodePanel } from "../components/canvas-config-node-panel";
 import { CanvasNodeContextMenu } from "../components/canvas-context-menu";
@@ -79,7 +77,7 @@ import { CanvasNodeAngleDialog } from "../components/canvas-node-angle-dialog";
 import { CanvasNodeCropDialog } from "../components/canvas-node-crop-dialog";
 import { CanvasNodeVideoTrimDialog } from "../components/canvas-node-video-trim-dialog";
 import type { ImageCropRect } from "../utils/canvas-image-crop";
-import { buildNodeGenerationContext, buildNodeGenerationInputs, hydrateNodeGenerationContext, type NodeGenerationInput } from "../components/canvas-node-generation";
+import { buildNodeGenerationContext, buildNodeGenerationInputs, hydrateNodeGenerationContext } from "../components/canvas-node-generation";
 import { CanvasNodeHoverToolbar } from "../components/canvas-node-hover-toolbar";
 import { InfiniteCanvas, type InfiniteCanvasHandle } from "../components/infinite-canvas";
 import { Minimap } from "../components/canvas-mini-map";
@@ -103,7 +101,8 @@ import { useCanvasHistory } from "../hooks/use-canvas-history";
 import { restoreCanvasVideoMuteMarkers, sameCanvasHistoryNodes, useCanvasVideoMute } from "../hooks/use-canvas-video-mute";
 import { useCanvasInteractions } from "../hooks/use-canvas-interactions";
 import { useCanvasGeneration } from "../hooks/use-canvas-generation";
-import { getCanvasRenderDetail } from "../media/canvas-media-policy";
+import { useCanvasConfigInputs } from "./use-canvas-config-inputs";
+import { useCanvasBatchLayout, useCanvasConnectionRendering } from "./use-canvas-derived-scene";
 import { buildCanvasMediaTargets, useCanvasImageResources } from "../media/use-canvas-image-resources";
 import { createCanvasLocalImageUploadController, type LocalImageUploadIntent } from "../media/canvas-local-image-upload-controller";
 import { isLocalImageUploadNode } from "../utils/canvas-local-image-upload";
@@ -117,13 +116,6 @@ type CanvasHistoryEntry = {
     maskResources: CanvasMaskResources;
     backgroundMode: CanvasBackgroundMode;
     showImageInfo: boolean;
-};
-
-type ConfigInputBadge = {
-    kind: "image" | "text";
-    index: number;
-    configNodeId: string;
-    label: string;
 };
 
 const NODE_STATUS_LOADING = "loading" as const;
@@ -1152,120 +1144,26 @@ function InfiniteCanvasPage() {
     );
     const activeNodeId = hasMultipleSelectedNodes ? null : hoveredNodeId || (selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null);
     const debugSelectedNode = activeNodeId ? nodeById.get(activeNodeId) || null : null;
-    const batchChildCountById = useMemo(() => {
-        const map = new Map<string, number>();
-        nodes.forEach((node) => {
-            if (node.metadata?.isBatchRoot) map.set(node.id, node.metadata.batchChildIds?.length || 0);
-        });
-        return map;
-    }, [nodes]);
-    const batchMotionById = useMemo(() => {
-        const map = new Map<string, { x: number; y: number; index: number }>();
-        nodes.forEach((node) => {
-            const rootId = node.metadata?.batchRootId;
-            if (!rootId) return;
-            const root = nodeById.get(rootId);
-            const index = root?.metadata?.batchChildIds?.indexOf(node.id) ?? 0;
-            const stackX = root ? root.position.x + 34 + index * 14 : node.position.x;
-            const stackY = root ? root.position.y + 14 + index * 8 : node.position.y;
-            map.set(node.id, { x: stackX - node.position.x, y: stackY - node.position.y, index: Math.max(index, 0) });
-        });
-        return map;
-    }, [nodeById, nodes]);
-    const relatedHighlight = useMemo(() => {
-        const nodeIds = new Set<string>();
-        const connectionIds = new Set<string>();
-
-        if (!activeNodeId) return { nodeIds, connectionIds };
-
-        nodeIds.add(activeNodeId);
-        connections.forEach((connection) => {
-            if (connection.fromNodeId !== activeNodeId && connection.toNodeId !== activeNodeId) return;
-            connectionIds.add(connection.id);
-            nodeIds.add(connection.fromNodeId);
-            nodeIds.add(connection.toNodeId);
-        });
-
-        return { nodeIds, connectionIds };
-    }, [activeNodeId, connections]);
-    const canvasRenderDetail = getCanvasRenderDetail(viewport.k);
+    const { batchChildCountById, batchMotionById } = useCanvasBatchLayout(nodes, nodeById);
+    const { relatedHighlight, canvasRenderDetail, overviewConnectionPath, renderedConnections } = useCanvasConnectionRendering({
+        connections,
+        visibleConnections,
+        nodeById,
+        activeNodeId,
+        selectedConnectionId,
+        cutConnectionState,
+        viewportScale: viewport.k,
+    });
     const configCompact = viewport.k < CONFIG_COMPACT_MAX_SCALE;
-    const overviewInteractiveConnectionIds = useMemo(() => {
-        const ids = new Set(relatedHighlight.connectionIds);
-        if (selectedConnectionId) ids.add(selectedConnectionId);
-        cutConnectionState?.connectionIds.forEach((id) => ids.add(id));
-        return ids;
-    }, [cutConnectionState, relatedHighlight.connectionIds, selectedConnectionId]);
-    const overviewConnectionPaths = useMemo(() => {
-        if (canvasRenderDetail !== "overview") return new Map<string, string>();
-        return new Map(
-            connections.flatMap((connection) => {
-                const from = nodeById.get(connection.fromNodeId);
-                const to = nodeById.get(connection.toNodeId);
-                return from && to ? [[connection.id, getConnectionCurve(from, to).pathD] as const] : [];
-            }),
-        );
-    }, [canvasRenderDetail, connections, nodeById]);
-    const overviewConnectionPath = useMemo(() => {
-        if (canvasRenderDetail !== "overview") return "";
-        return buildConnectionPathData(
-            visibleConnections.filter((connection) => !overviewInteractiveConnectionIds.has(connection.id)),
-            nodeById,
-            overviewConnectionPaths,
-        );
-    }, [canvasRenderDetail, nodeById, overviewConnectionPaths, overviewInteractiveConnectionIds, visibleConnections]);
-    const renderedConnections = useMemo(
-        () => (canvasRenderDetail === "overview" ? visibleConnections.filter((connection) => overviewInteractiveConnectionIds.has(connection.id)) : visibleConnections),
-        [canvasRenderDetail, overviewInteractiveConnectionIds, visibleConnections],
-    );
-    const focusedConfigNodeId = useMemo(() => {
-        const previewConfig = Object.keys(configPreviewImageIds).find((id) => nodeById.has(id));
-        if (previewConfig) return previewConfig;
-        const dialogNode = dialogNodeId ? nodeById.get(dialogNodeId) : null;
-        if (dialogNode?.type === CanvasNodeType.Config) return dialogNode.id;
-        const activeNode = activeNodeId ? nodeById.get(activeNodeId) : null;
-        if (activeNode?.type === CanvasNodeType.Config) return activeNode.id;
-        return null;
-    }, [activeNodeId, dialogNodeId, nodeById, configPreviewImageIds]);
-
-    const configInputsById = useMemo(() => {
-        const map = new Map<string, NodeGenerationInput[]>();
-        nodes.forEach((node) => {
-            if (node.type !== CanvasNodeType.Config) return;
-            map.set(node.id, buildNodeGenerationInputs(node.id, nodes, connections, maskResources));
-        });
-        return map;
-    }, [connections, nodes, maskResources]);
-    const focusedConfigInputBadges = useMemo(() => {
-        const map = new Map<string, ConfigInputBadge>();
-        if (!focusedConfigNodeId) return map;
-        const inputs = configInputsById.get(focusedConfigNodeId) || [];
-        let imageIndex = 0;
-        let textIndex = 0;
-        inputs.forEach((input) => {
-            if (input.type === "image") {
-                imageIndex += 1;
-                map.set(input.nodeId, { kind: "image", index: imageIndex, configNodeId: focusedConfigNodeId, label: imageInputLabel(imageIndex - 1) });
-                return;
-            }
-            if (input.type === "text") {
-                textIndex += 1;
-                map.set(input.nodeId, { kind: "text", index: textIndex, configNodeId: focusedConfigNodeId, label: `文本 ${textIndex}` });
-            }
-        });
-        return map;
-    }, [configInputsById, focusedConfigNodeId]);
-    const configInputPanelMetaById = useMemo(() => {
-        const map = new Map<string, { summary: { textCount: number; imageCount: number }; version: string }>();
-        configInputsById.forEach((inputs, nodeId) => {
-            const summary = getInputSummary(inputs);
-            const version = inputs
-                .map((input) => (input.type === "image" ? `image:${input.nodeId}:${input.title}:${input.image?.storageKey || `inline:${input.image?.dataUrl?.length || 0}`}` : `text:${input.nodeId}:${input.title}:${input.text || ""}`))
-                .join("|");
-            map.set(nodeId, { summary, version });
-        });
-        return map;
-    }, [configInputsById]);
+    const { configInputsById, focusedConfigInputBadges, configInputPanelMetaById } = useCanvasConfigInputs({
+        nodes,
+        connections,
+        maskResources,
+        nodeById,
+        configPreviewImageIds,
+        dialogNodeId,
+        activeNodeId,
+    });
 
     useEffect(() => {
         logCanvasPerf("graph snapshot", {

@@ -61,7 +61,7 @@ test("editor preview resolves persisted mask resources before showing numbered i
         { id: "image", type: CanvasNodeType.Image, title: "image", position: { x: 0, y: 0 }, width: 100, height: 100, metadata: { mediaId: "media", maskId: "mask-image" } },
         { id: "config", type: CanvasNodeType.Config, title: "config", position: { x: 0, y: 0 }, width: 360, height: 274, metadata: {} },
     ];
-    const previews = sourceBehavior(new URL("../editor/canvas-client-page.tsx", import.meta.url), {
+    const previews = sourceBehavior(new URL("../editor/use-canvas-config-inputs.ts", import.meta.url), {
         useMemo: (read: () => unknown) => read(), nodes, connections: [{ id: "link", fromNodeId: "image", toNodeId: "config" }],
         maskResources: { "mask-image": mask }, CanvasNodeType, buildNodeGenerationInputs,
     }).named("configInputsById");
