@@ -6,7 +6,7 @@ import { canvasRevisionKey, fetchCanvasRevision } from "@/services/api/shared-ca
 import type { MediaAsset } from "@/stores/use-asset-store";
 import { CanvasInviteDialog, CanvasInvitedAvatars } from "../components/canvas-invite-dialog";
 import { CanvasMaterialPanel } from "../components/canvas-material-panel";
-import { useCanvasCardFavorite, useCanvasMaterialCacheSync } from "../hooks/use-canvas-material-favorite";
+import { useCanvasCardFavorites, useCanvasMaterialCacheSync } from "../hooks/use-canvas-material-favorite";
 import { locateCanvasMaterial, nodeMaterialID } from "../utils/canvas-materials";
 
 import { regenerationNeedsConfirmation, type GenerationRecoveryAction } from "@/lib/generation-task-state";
@@ -1117,13 +1117,15 @@ function InfiniteCanvasPage() {
         (id) => videoMute.switching.has(id) || localVideoUploadController.isPending(id)) : null,
         [contextMenuNodeIds, localVideoUploadController, nodes, videoMute.switching]);
     const contextNode = contextMenu && !isProjectReadonly ? nodeById.get(contextMenu.nodeId) : undefined;
-    const contextFavorite = useCanvasCardFavorite(
+    const materialIDs = useMemo(() => new Set(nodes.flatMap((node) => nodeMaterialID(node) || [])), [nodes]);
+    const favoriteFor = useCanvasCardFavorites(
         canvasScope,
-        contextNode ? nodeMaterialID(contextNode) : undefined,
+        Boolean(ownerUid && projectId && materialIDs.size && !isProjectReadonly),
         canvasSharing.data?.materialFavoritesEnabled,
         canvasSharing.data?.materialFavorites,
         Boolean(projectSync?.serverRevision == null || pendingDocument || projectSync.dirty || projectSync.pending || projectSync.saving || projectSync.conflict || projectSync.unknownRequest),
     );
+    const contextFavorite = favoriteFor(contextNode ? nodeMaterialID(contextNode) : undefined);
     const activeNodeId = hasMultipleSelectedNodes ? null : hoveredNodeId || (selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null);
     const debugSelectedNode = activeNodeId ? nodeById.get(activeNodeId) || null : null;
     const { batchChildCountById, batchMotionById } = useCanvasBatchLayout(nodes, nodeById);
@@ -2024,7 +2026,6 @@ function InfiniteCanvasPage() {
         setContextMenu(null);
     }, []);
 
-    const materialIDs = useMemo(() => new Set(nodes.flatMap((node) => nodeMaterialID(node) || [])), [nodes]);
     const locateMaterial = useCallback((id: string) => {
         const remaining = size.width - Math.min(416, window.innerWidth - 32);
         if (remaining < 300) setCanvasMaterialsOpen(false);
@@ -2146,6 +2147,7 @@ function InfiniteCanvasPage() {
                             <CanvasNode
                                 key={node.id}
                                 data={node}
+                                favorite={favoriteFor(nodeMaterialID(node))}
                                 videoVisible={onScreenNodeIds.has(node.id)}
                                 preloadVideoMetadata={node.type === CanvasNodeType.Video && selectedNodeIds.size === 1 && selectedNodeIds.has(node.id)}
                                 videoUpload={localVideoUploads.get(node.id)}

@@ -15,7 +15,9 @@ import { useCanvasMaterialFavorite, useCanvasMaterials } from "../hooks/use-canv
 import { canvasMaterialAsAsset } from "../utils/canvas-materials";
 import { MaterialDrawer } from "./material-drawer";
 import { PRIVATE_IMAGE_DRAG_TYPE, PRIVATE_VIDEO_DRAG_TYPE, PUBLIC_IMAGE_DRAG_TYPE } from "./material-image-drag";
-import { MaterialImagePreviewModal, MaterialVideoPreviewModal } from "./material-image-preview";
+import { CanvasMaterialPreview, CanvasMaterialThumbnail } from "./canvas-material-preview";
+import { MaterialThumbnailControl } from "./material-drawer-toolbar";
+import { DEFAULT_MATERIAL_THUMBNAIL_STAGE, materialThumbnailGridClass } from "./material-folder-ui";
 
 type DownloadTarget = { id: string; filename: string; contentType: string };
 type PanelProps = {
@@ -36,20 +38,6 @@ function formatMaterialDuration(seconds: number) {
     return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
-// Every list response carries freshly signed addresses for the same pictures.
-// A thumbnail keeps the address it first loaded and takes a newer one only
-// after that address fails, so a reload of the list does not make it flash.
-function MaterialThumbnail({ url }: { url: string }) {
-    const [src, setSrc] = useState(url);
-    const [failed, setFailed] = useState(false);
-    useEffect(() => {
-        if (!failed || url === src) return;
-        setSrc(url);
-        setFailed(false);
-    }, [failed, src, url]);
-    return failed ? null : <img src={src} alt="" draggable={false} loading="lazy" className="absolute inset-0 size-full object-cover" onError={() => setFailed(true)} />;
-}
-
 export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, canAddFavorite, referencedIDs, onLocate, onDragAsset, onAccessRevoked }: PanelProps) {
     const { message, modal } = App.useApp();
     const { selectionStroke, selectionFill } = canvasThemes[useThemeStore((state) => state.theme)].canvas;
@@ -65,8 +53,8 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
     const [dropping, setDropping] = useState(false);
     const dropDepth = useRef(0);
     const [upload, setUpload] = useState<{ name: string; percent: number }>();
-    const [preview, setPreview] = useState<{ id: string; title: string; url?: string; video: boolean }>();
-    const previewRequest = useRef<AbortController | null>(null);
+    const [previewId, setPreviewId] = useState<string>();
+    const [thumbnailStage, setThumbnailStage] = useState(DEFAULT_MATERIAL_THUMBNAIL_STAGE);
     const loadAccess = useCallback((id: string, signal: AbortSignal) => canvasMaterialAccess({ ownerUid, projectId }, id, false, signal), [ownerUid, projectId]);
     const materials = useCanvasMaterials(scope, open, favoritesOnly);
     const { refetch } = materials;
@@ -91,20 +79,27 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
     }, "素材下载失败"), [ownerUid, projectId]);
     const download = useSyncExternalStore(queue.subscribe, queue.getSnapshot, () => null);
     const downloading = download?.phase === "reading" || download?.phase === "waiting";
-    useEffect(() => () => {
-        queue.cancel();
-        previewRequest.current?.abort();
-    }, [queue]);
+    useEffect(() => () => queue.cancel(), [queue]);
 
-    const days = new Map<string, CanvasMaterial[]>();
-    for (const item of materials.data ?? []) {
-        if (!favoritesOnly && item.source !== currentCategory) continue;
-        const date = new Date(item.createdAt);
-        const label = Number.isNaN(date.getTime()) ? "日期未知" : dateLabel.format(date);
-        const group = days.get(label) ?? [];
-        group.push(item);
-        days.set(label, group);
-    }
+    const days = useMemo(() => {
+        const groups = new Map<string, { video: CanvasMaterial[]; image: CanvasMaterial[] }>();
+        for (const item of materials.data ?? []) {
+            if (!favoritesOnly && item.source !== currentCategory) continue;
+            const type = item.contentType.startsWith("video/") ? "video" : item.contentType.startsWith("image/") ? "image" : undefined;
+            if (!type) continue;
+            const date = new Date(item.createdAt);
+            const label = Number.isNaN(date.getTime()) ? "日期未知" : dateLabel.format(date);
+            const group = groups.get(label) ?? { video: [], image: [] };
+            group[type].push(item);
+            groups.set(label, group);
+        }
+        return Array.from(groups, ([label, group]) => ({ label, group }));
+    }, [currentCategory, favoritesOnly, materials.data]);
+    const previewItems = useMemo(() => days.flatMap(({ group }) => [...group.video, ...group.image]), [days]);
+    const previewIndex = previewId && open ? previewItems.findIndex((item) => item.id === previewId) : -1;
+    useEffect(() => {
+        if (previewId && previewIndex < 0) setPreviewId(undefined);
+    }, [previewId, previewIndex]);
 
     const toggle = (ids: string[], add: boolean) => setSelected((previous) => {
         const next = new Set(previous);
@@ -124,27 +119,6 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
             else skipped++;
         }
         void queue.start(targets, skipped);
-    };
-    const closePreview = () => {
-        previewRequest.current?.abort();
-        setPreview(undefined);
-    };
-    const openPreview = async (item: CanvasMaterial) => {
-        previewRequest.current?.abort();
-        const video = item.contentType.startsWith("video/");
-        const title = item.title || item.filename;
-        if (video) {
-            setPreview({ id: item.id, title, video });
-            return;
-        }
-        const controller = new AbortController();
-        previewRequest.current = controller;
-        try {
-            const access = await loadAccess(item.id, controller.signal);
-            if (!controller.signal.aborted) setPreview({ id: item.id, title, url: access.url, video });
-        } catch (error) {
-            if (!controller.signal.aborted) message.error(error instanceof Error ? error.message : "预览失败");
-        }
     };
     const handleUpload = async (files: File[]) => {
         for (const file of files) {
@@ -200,7 +174,9 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
     // Box selection starts on empty space. Holding Ctrl or Command adds to the
     // current selection; a plain click on empty space clears it.
     const beginBox = (event: PointerEvent<HTMLDivElement>) => {
-        if (event.button !== 0 || (event.target as HTMLElement).closest("[data-material-card], button, a")) return;
+        const { currentTarget, target } = event;
+        // Dropdowns render in a portal, but React still bubbles their pointer events here.
+        if (event.button !== 0 || !(target instanceof Element) || !currentTarget.contains(target) || target.closest("[data-material-card], button, a")) return;
         boxDrag.current = { x: event.clientX, y: event.clientY, base: event.metaKey || event.ctrlKey ? new Set(selected) : new Set(), moved: false };
         event.currentTarget.setPointerCapture(event.pointerId);
     };
@@ -255,16 +231,16 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
                 {box ? <div aria-hidden className="pointer-events-none absolute z-10 border" style={{ ...box, borderColor: selectionStroke, background: selectionFill }} /> : null}
                 {materials.isPending && open ? <div className="text-center"><Spin /></div> : materials.isError && (!materials.data || isCanvasAccessRevoked(materials.error)) ? <div role="alert" className="space-y-2 text-sm">
                     <p>{materials.error.message}</p><Button size="small" onClick={() => void refetch()}>重新加载</Button>
-                </div> : !days.size ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={favoritesOnly ? "暂无收藏" : currentCategory === "generated" ? "暂无成品" : "暂无素材"} /> : null}
-                {Array.from(days, ([day, items]) => {
-                    return <section key={day} className="space-y-3">
-                        <h3 className="text-sm font-medium">{day}</h3>
+                </div> : !days.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={favoritesOnly ? "暂无收藏" : currentCategory === "generated" ? "暂无成品" : "暂无素材"} /> : null}
+                {days.map(({ label, group: day }) => {
+                    return <section key={label} className="space-y-3">
+                        <h3 className="text-sm font-medium">{label}</h3>
                         {(["video", "image"] as const).map((type) => {
-                            const group = items.filter((item) => item.contentType.startsWith(type + "/"));
+                            const group = day[type];
                             if (!group.length) return null;
                             return <div key={type} className="space-y-2">
                                 <h4 className="flex items-center gap-2 text-xs text-stone-600 dark:text-stone-400">{type === "video" ? <Video className="size-3.5" /> : <Images className="size-3.5" />}{type === "video" ? "视频" : "图片"} · {group.length}</h4>
-                                <div className="grid grid-cols-4 gap-2">
+                                <div className={`grid gap-2 ${materialThumbnailGridClass(thumbnailStage)}`}>
                                     {group.map((item) => {
                                         const filename = item.title || item.filename;
                                         const isSelected = selected.has(item.id);
@@ -295,10 +271,10 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
                                                 className={`relative min-w-0 cursor-pointer overflow-hidden rounded-lg border border-stone-200 text-left dark:border-stone-700 ${isSelected ? "ring-2 ring-blue-500" : ""}`}
                                                 onDragStart={(event) => startDrag(item, event)}
                                                 onDragEnd={() => onDragAsset?.(null)}
-                                                onClick={(event) => event.metaKey || event.ctrlKey ? toggle([item.id], !isSelected) : void openPreview(item)}>
+                                                onClick={(event) => event.metaKey || event.ctrlKey ? toggle([item.id], !isSelected) : setPreviewId(item.id)}>
                                                 <div className="relative flex aspect-square items-center justify-center bg-stone-100 dark:bg-stone-800">
                                                     {type === "video" ? <Video className="size-4 text-stone-400" /> : <Image className="size-4 text-stone-400" />}
-                                                    {item.previewUrl ? <MaterialThumbnail url={canvasMaterialURL(item.previewUrl)} /> : null}
+                                                    {item.previewUrl ? <CanvasMaterialThumbnail url={canvasMaterialURL(item.previewUrl)} /> : null}
                                                     {type === "video" ? <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 text-[10px] leading-4 text-white">{item.duration > 0 ? formatMaterialDuration(item.duration) : "视频"}</span> : null}
                                                     {item.uploader ? <span className="absolute left-1 top-1 max-w-[70%] truncate rounded bg-black/70 px-1 text-[10px] leading-4 text-white" title={item.uploader}>{item.uploader}</span> : null}
                                                     {item.favorited && !favoritesOnly && !isSelected ? <span aria-label="已收藏" className="absolute right-1 top-1 rounded bg-black/70 p-0.5 text-amber-300"><Star className="size-3 fill-current" /></span> : null}
@@ -328,8 +304,9 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
                 </Button>
                 <Button disabled={!selected.size} onClick={() => setSelected(new Set())}>取消选择</Button>
             </footer>
+            <MaterialThumbnailControl thumbnailStage={thumbnailStage} onThumbnailStageChange={setThumbnailStage} />
         </MaterialDrawer>
-        <MaterialImagePreviewModal preview={preview && !preview.video && preview.url ? { title: preview.title, url: preview.url } : undefined} onClose={closePreview} />
-        <MaterialVideoPreviewModal preview={preview?.video ? { title: preview.title, mediaId: preview.id } : undefined} onClose={closePreview} scope={JSON.stringify([ownerUid, projectId, "materials"])} loadAccess={loadAccess} />
+        <CanvasMaterialPreview items={previewItems} index={previewIndex} onSelect={setPreviewId} onClose={() => setPreviewId(undefined)}
+            scope={JSON.stringify([ownerUid, projectId, "materials"])} loadAccess={loadAccess} />
     </>;
 }

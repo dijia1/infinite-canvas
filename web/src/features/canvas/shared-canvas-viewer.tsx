@@ -18,12 +18,13 @@ import { readImageDownload } from "@/services/image-download";
 import { issueVideoDownload } from "@/services/video-download";
 import { ConnectionPath } from "./components/canvas-connections";
 import { CanvasMaterialPanel } from "./components/canvas-material-panel";
+import { CanvasCardFavoriteButton } from "./components/canvas-card-favorite-button";
 import { Minimap } from "./components/canvas-mini-map";
 import { CanvasVideoContent, ScopedVideoResourceProvider } from "./components/canvas-video-content";
 import { CanvasZoomControls } from "@/components/canvas/canvas-zoom-controls";
 import { InfiniteCanvas, type InfiniteCanvasHandle } from "./components/infinite-canvas";
 import { MaterialImagePreviewModal, type MaterialImagePreview } from "./components/material-image-preview";
-import { useCanvasCardFavorite, useCanvasMaterialCacheSync } from "./hooks/use-canvas-material-favorite";
+import { useCanvasCardFavorites, useCanvasMaterialCacheSync } from "./hooks/use-canvas-material-favorite";
 import { CanvasImageMaskOverlay } from "./image-mask/canvas-image-mask-overlay";
 import { resolveCanvasNodeMask, type CanvasMaskResources } from "./image-mask/mask-resources";
 import { getCanvasImageVariant, type CanvasImageVariant } from "./media/canvas-media-policy";
@@ -92,9 +93,10 @@ function ViewerScene({ scope, project, ownerName, favoritesVersion, canAddFavori
     const { nodes, connections, backgroundMode, maskResources } = project.document;
     const nodeMap = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
     const contextNode = contextNodeId ? nodeMap.get(contextNodeId) : undefined;
-    const contextFavorite = useCanvasCardFavorite(scope, contextNode ? nodeMaterialID(contextNode) : undefined, canAddFavorite, favoritesVersion);
     const nodeIds = useMemo(() => nodes.map((node) => node.id), [nodes]);
     const materialIDs = useMemo(() => new Set(nodes.flatMap((node) => nodeMaterialID(node) || [])), [nodes]);
+    const favoriteFor = useCanvasCardFavorites(scope, materialIDs.size > 0, canAddFavorite, favoritesVersion);
+    const contextFavorite = favoriteFor(contextNode ? nodeMaterialID(contextNode) : undefined);
     const bounds = getCanvasViewportBounds(viewport, size, 300);
     const graphMedia = useQuery({
         queryKey: ["shared-canvas-graph-media", ownerUid, projectId, project.revision],
@@ -195,6 +197,7 @@ function ViewerScene({ scope, project, ownerName, favoritesVersion, canAddFavori
                         const { x, y } = node.position;
                         const visible = x + node.width >= bounds.left && x <= bounds.right && y + node.height >= bounds.top && y <= bounds.bottom;
                         const id = nodeMaterialID(node);
+                        const favorite = visible ? favoriteFor(id) : undefined;
                         const isImage = node.type === CanvasNodeType.Image;
                         const menu = [
                             ...(isImage && (id || node.metadata?.content) ? [{ key: "preview", label: "查看大图", icon: <Eye className="size-4" />, onClick: () => void previewImage(node, id) }] : []),
@@ -220,6 +223,7 @@ function ViewerScene({ scope, project, ownerName, favoritesVersion, canAddFavori
                                 {visible ? <ViewerNodeContent node={node} materialID={id} access={id ? graphMedia.data?.get(id) : undefined}
                                     loadingMedia={graphMedia.isPending || graphMedia.isPlaceholderData} retryMedia={retryGraphMedia}
                                     scale={viewport.k} selected={selected === node.id} maskResources={maskResources} /> : null}
+                                {favorite ? <CanvasCardFavoriteButton action={favorite} /> : null}
                             </div>
                         );
                         return menu.length ? <Dropdown key={node.id} trigger={["contextMenu"]} open={contextNodeId === node.id}

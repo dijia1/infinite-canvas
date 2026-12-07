@@ -25,9 +25,12 @@ import { CONFIG_NODE_MIN_SIZE, type ConfigCardView } from "@/lib/canvas-config-c
 import { CanvasInputBadge, CanvasNodeFrame, CanvasResizeHandle as ResizeHandle, CanvasConnectionHandle as ConnectionHandleDot, canvasNodeSelectionColor as selectionBlue, type CanvasResizeCorner as ResizeCorner } from "@/components/canvas/canvas-node-primitives";
 import { CanvasOverviewNode } from "@/components/canvas-overview-node";
 import { CanvasReadyImage } from "@/components/canvas-ready-image";
+import { CanvasCardFavoriteButton } from "./canvas-card-favorite-button";
+import type { CanvasCardFavoriteAction } from "../hooks/use-canvas-material-favorite";
 
 type CanvasNodeProps = {
     data: CanvasNodeData;
+    favorite?: CanvasCardFavoriteAction;
     videoVisible?: boolean;
     preloadVideoMetadata?: boolean;
     onVideoDimensions?: (nodeId: string, mediaId: string | undefined, dimensions: { width: number; height: number }) => void;
@@ -116,6 +119,7 @@ type NodeContentRendererProps = {
 
 export const CanvasNode = React.memo(function CanvasNode({
     data,
+    favorite,
     videoVisible,
     preloadVideoMetadata,
     onVideoDimensions,
@@ -334,6 +338,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                 onImageLoaded={(storageKey) => onImageLoaded?.(data.id, storageKey)}
             >
                 {connectionHandles}
+                {favorite ? <CanvasCardFavoriteButton action={favorite} /> : null}
                 {inputBadgeLabel ? <CanvasInputBadge label={inputBadgeLabel} kind={data.type === CanvasNodeType.Text ? "text" : "image"} /> : null}
             </CanvasOverviewNode>
         );
@@ -426,6 +431,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                 {inputBadgeLabel ? <CanvasInputBadge label={inputBadgeLabel} kind={data.type === CanvasNodeType.Text ? "text" : "image"} /> : null}
 
                 {showImageInfo && hasImageContent ? <ImageInfoBar node={data} /> : null}
+                {favorite ? <CanvasCardFavoriteButton action={favorite} /> : null}
 
                 {data.type !== CanvasNodeType.Config && !hasImageContent && !hasVideoContent ? <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12" style={{ background: `linear-gradient(to top, ${theme.canvas.background}66, transparent)` }} /> : null}
 
@@ -445,6 +451,7 @@ export const CanvasNode = React.memo(function CanvasNode({
 function areCanvasNodePropsEqual(prev: CanvasNodeProps, next: CanvasNodeProps) {
     return (
         prev.data === next.data &&
+        prev.favorite === next.favorite &&
         prev.videoVisible === next.videoVisible &&
         prev.preloadVideoMetadata === next.preloadVideoMetadata &&
         prev.onVideoDimensions === next.onVideoDimensions &&

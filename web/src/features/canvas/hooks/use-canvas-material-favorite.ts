@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useIsMutating, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { App } from "antd";
 import { canvasMaterialsKey, canvasRevisionKey, fetchCanvasMaterials, isCanvasAccessRevoked, setCanvasMaterialFavorite, type CanvasMaterial, type CanvasScope } from "@/services/api/shared-canvas";
@@ -58,7 +58,8 @@ export function useCanvasMaterialCacheSync(scope: CanvasScope, revision?: number
 export function useCanvasMaterialFavorite(scope: CanvasScope) {
     const { message } = App.useApp();
     const queryClient = useQueryClient();
-    const mutationKey = favoriteMutationKey(scope);
+    const { ownerUid, projectId } = scope;
+    const mutationKey = useMemo(() => favoriteMutationKey({ ownerUid, projectId }), [ownerUid, projectId]);
     const pending = useIsMutating({ mutationKey }) > 0;
     const { mutate } = useMutation({
         mutationKey,
@@ -79,31 +80,38 @@ export function useCanvasMaterialFavorite(scope: CanvasScope) {
             void queryClient.invalidateQueries({ queryKey: canvasRevisionKey(change.scope) });
         },
     });
-    return { pending, change: (item: CanvasMaterial, add: boolean) => {
-        if (!queryClient.isMutating({ mutationKey })) mutate({ scope, item, add });
-    } };
+    const change = useCallback((item: CanvasMaterial, add: boolean) => {
+        if (!queryClient.isMutating({ mutationKey })) mutate({ scope: { ownerUid, projectId }, item, add });
+    }, [mutate, mutationKey, ownerUid, projectId, queryClient]);
+    return { pending, change };
 }
 
 export type CanvasCardFavoriteAction = { label: string; favorited?: boolean; onClick?: () => void };
 
-export function useCanvasCardFavorite(scope: CanvasScope, materialID: string | undefined, canAddFavorite?: boolean, favoritesVersion?: string, waitingForSave = false): CanvasCardFavoriteAction | undefined {
-    const enabled = Boolean(materialID && (canAddFavorite || favoritesVersion) && !waitingForSave);
-    const materials = useCanvasMaterials(scope, enabled);
+export function useCanvasCardFavorites(scope: CanvasScope, hasMedia: boolean, canAddFavorite?: boolean, favoritesVersion?: string, waitingForSave = false): (materialId: string | undefined) => CanvasCardFavoriteAction | undefined {
+    const enabled = Boolean(hasMedia && (canAddFavorite || favoritesVersion));
+    const { data, error, isError, isPending, isFetching } = useCanvasMaterials(scope, enabled && !waitingForSave);
     const { pending, change } = useCanvasMaterialFavorite(scope);
 
-    if (!materialID) return;
-    if (waitingForSave && canAddFavorite) return { label: "等待画布保存后收藏" };
-    if (!enabled) return;
-    if (materials.isError && (!materials.data || isCanvasAccessRevoked(materials.error))) return { label: "收藏状态加载失败" };
-    const item = materials.data?.find((material) => material.id === materialID);
-    if (!item) {
-        if (materials.isPending || materials.isFetching) return { label: "正在读取收藏状态…" };
-        return;
-    }
-    if (!canAddFavorite && !item.favorited) return;
-    return {
-        label: item.favorited ? "取消收藏" : "添加到收藏",
-        favorited: item.favorited,
-        onClick: pending ? undefined : () => change(item, !item.favorited),
-    };
+    return useMemo(() => {
+        if (!enabled) return () => undefined;
+
+        const waiting = { label: "等待画布保存后收藏" };
+        const unavailable = isError && (!data || isCanvasAccessRevoked(error));
+        const fallback = waitingForSave && canAddFavorite ? waiting
+            : unavailable ? { label: "收藏状态加载失败" }
+            : isPending || isFetching ? { label: "正在读取收藏状态…" } : undefined;
+        const actions = new Map<string, CanvasCardFavoriteAction>();
+        if (!unavailable) {
+            for (const item of data ?? []) {
+                if (!canAddFavorite && !item.favorited) continue;
+                actions.set(item.id, {
+                    label: waitingForSave ? waiting.label : item.favorited ? "取消收藏" : "添加到收藏",
+                    favorited: item.favorited,
+                    onClick: pending || waitingForSave ? undefined : () => change(item, !item.favorited),
+                });
+            }
+        }
+        return (materialId: string | undefined) => materialId ? actions.get(materialId) ?? fallback : undefined;
+    }, [canAddFavorite, change, data, enabled, error, isError, isFetching, isPending, pending, waitingForSave]);
 }
