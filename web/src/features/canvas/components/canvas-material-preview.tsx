@@ -21,7 +21,7 @@ export function CanvasMaterialThumbnail({ url }: { url: string }) {
     return failed ? null : <img src={src} alt="" draggable={false} loading="lazy" className="absolute inset-0 size-full object-cover" onError={() => setFailed(true)} />;
 }
 
-function PreviewImage({ item, loadAccess }: { item: CanvasMaterial; loadAccess: LoadAccess }) {
+function PreviewImage({ item, loadAccess, onLoaded }: { item: CanvasMaterial; loadAccess: LoadAccess; onLoaded: () => void }) {
     const [src, setSrc] = useState<string>();
     const [error, setError] = useState<string>();
     const [attempt, setAttempt] = useState(0);
@@ -44,7 +44,48 @@ function PreviewImage({ item, loadAccess }: { item: CanvasMaterial; loadAccess: 
         }}>重试</Button>
     </div>;
     if (!src) return <div role="status" aria-label="正在加载图片"><Spin /></div>;
-    return <img src={src} alt={item.title || item.filename} className="size-full min-h-0 min-w-0 object-contain" onError={() => setError("图片加载失败")} />;
+    return <img src={src} alt={item.title || item.filename} className="size-full min-h-0 min-w-0 object-contain"
+        onLoad={onLoaded} onError={() => setError("图片加载失败")} />;
+}
+
+const MAX_RETAINED_PREVIEW_IMAGES = 4;
+const previewImageKey = (item: CanvasMaterial) => JSON.stringify([item.id, item.mediaId]);
+
+function PreviewStage({ item, items, scope, loadAccess }: {
+    item: CanvasMaterial;
+    items: CanvasMaterial[];
+    scope: string;
+    loadAccess: LoadAccess;
+}) {
+    const [recent, setRecent] = useState<string[]>([]);
+    const video = item.contentType.startsWith("video/");
+    const activeKey = video ? undefined : previewImageKey(item);
+    const remember = (key: string) => setRecent((previous) => previous.at(-1) === key
+        ? previous
+        : [...previous.filter((id) => id !== key), key].slice(-MAX_RETAINED_PREVIEW_IMAGES));
+
+    useEffect(() => {
+        if (!activeKey) return;
+        setRecent((previous) => previous.includes(activeKey) && previous.at(-1) !== activeKey
+            ? [...previous.filter((key) => key !== activeKey), activeKey]
+            : previous);
+    }, [activeKey]);
+
+    // Keep only successfully loaded images attached for this dialog session.
+    // Reusing the element avoids another remote request even with no-store.
+    return <div className="relative h-[min(64dvh,640px)] min-w-0 overflow-hidden rounded-md bg-black/5 dark:bg-black/25">
+        {items.map((entry) => {
+            const key = previewImageKey(entry);
+            const active = key === activeKey;
+            if (!active && !recent.includes(key)) return null;
+            return <div key={key} hidden={!active} className={active ? "grid size-full place-items-center" : undefined}>
+                <PreviewImage item={entry} loadAccess={loadAccess} onLoaded={() => remember(key)} />
+            </div>;
+        })}
+        {video ? <ScopedVideoResourceProvider key={item.id} scope={scope} nodeIds={[item.id]} loadAccess={loadAccess}>
+            <div className="size-full min-h-0 min-w-0"><CanvasVideoContent nodeId={item.id} mediaId={item.id} showGenerationFooter={false} /></div>
+        </ScopedVideoResourceProvider> : null}
+    </div>;
 }
 
 export function CanvasMaterialPreview({ items, index, scope, loadAccess, onSelect, onClose }: {
@@ -89,11 +130,7 @@ export function CanvasMaterialPreview({ items, index, scope, loadAccess, onSelec
     return <Modal open={Boolean(item)} title={item?.title || item?.filename} footer={null} onCancel={onClose}
         width="min(92vw, 72rem)" centered destroyOnHidden>
         {item ? <div data-canvas-no-zoom>
-            <div className="grid h-[min(64dvh,640px)] min-w-0 place-items-center overflow-hidden rounded-md bg-black/5 dark:bg-black/25">
-                {item.contentType.startsWith("video/") ? <ScopedVideoResourceProvider key={item.id} scope={scope} nodeIds={[item.id]} loadAccess={loadAccess}>
-                    <div className="size-full min-h-0 min-w-0"><CanvasVideoContent nodeId={item.id} mediaId={item.id} showGenerationFooter={false} /></div>
-                </ScopedVideoResourceProvider> : <PreviewImage key={item.id} item={item} loadAccess={loadAccess} />}
-            </div>
+            <PreviewStage key={scope} item={item} items={items} scope={scope} loadAccess={loadAccess} />
             <div className="mt-3 flex items-center gap-2">
                 <Button type="text" aria-label="上一项素材" aria-disabled={!previous} className="aria-disabled:opacity-40"
                     icon={<ChevronLeft className="size-4" />} onClick={() => previous && onSelect(previous.id)} />

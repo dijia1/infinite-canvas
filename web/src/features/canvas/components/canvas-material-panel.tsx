@@ -63,13 +63,13 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
         if (open && isCanvasAccessRevoked(materials.error)) onAccessRevoked?.();
     }, [materials.error, onAccessRevoked, open]);
     useEffect(() => {
-        if (!materials.data || favorite.pending) return;
+        if (!materials.data || favorite.pendingMediaIds.size) return;
         const available = new Set(materials.data.map((item) => item.id));
         setSelected((previous) => {
             const next = new Set([...previous].filter((id) => available.has(id)));
             return next.size === previous.size ? previous : next;
         });
-    }, [materials.data, favorite.pending]);
+    }, [materials.data, favorite.pendingMediaIds.size]);
 
     const queue = useMemo(() => createDownloadQueue(async (target: DownloadTarget, signal) => {
         const access = await canvasMaterialAccess({ ownerUid, projectId }, target.id, true, signal, target.filename);
@@ -251,7 +251,7 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
                                             ...(canAddFavorite || item.favorited ? [{
                                                 key: "favorite", label: item.favorited ? "取消收藏" : "添加到收藏",
                                                 icon: <Star className={item.favorited ? "size-4 fill-current text-amber-300" : "size-4"} />,
-                                                disabled: favorite.pending, onClick: () => favorite.change(item, !item.favorited),
+                                                disabled: favorite.pendingMediaIds.has(item.mediaId), onClick: () => favorite.change(item, !item.favorited),
                                             }] : []),
                                             ...(item.canRemove ? [{ key: "remove", label: "移除", danger: true, icon: <Trash2 className="size-4" />, onClick: () => modal.confirm({
                                                 title: "移除上传登记？", content: filename, okText: "移除", cancelText: "取消",
