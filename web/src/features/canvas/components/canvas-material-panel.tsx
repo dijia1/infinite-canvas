@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type PointerEvent } from "react";
-import { App, Button, Dropdown, Empty, Progress, Segmented, Spin } from "antd";
-import { Download, Image, Images, LocateFixed, Star, Trash2, Upload, Video } from "lucide-react";
+import { App, Button, Dropdown, Empty, Popover, Progress, Segmented, Spin } from "antd";
+import { CircleAlert, Download, Image, Images, LoaderCircle, LocateFixed, Star, Trash2, Upload, Video, X } from "lucide-react";
 import { saveAs } from "file-saver";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { canvasMaterialAccess, isCanvasAccessRevoked, removeCanvasMaterial, uploadCanvasMaterial, type CanvasMaterial, type CanvasScope } from "@/services/api/shared-canvas";
@@ -97,9 +97,13 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
     }, [currentCategory, favoritesOnly, materials.data]);
     const previewItems = useMemo(() => days.flatMap(({ group }) => [...group.video, ...group.image]), [days]);
     const previewIndex = previewId && open ? previewItems.findIndex((item) => item.id === previewId) : -1;
+    const previewOpen = previewIndex >= 0;
     useEffect(() => {
-        if (previewId && previewIndex < 0) setPreviewId(undefined);
-    }, [previewId, previewIndex]);
+        if (previewId && !previewOpen) setPreviewId(undefined);
+    }, [previewId, previewOpen]);
+    useEffect(() => {
+        if (previewOpen && download && !downloading && !download.failed && !download.skipped) queue.dismiss();
+    }, [download, downloading, previewOpen, queue]);
 
     const toggle = (ids: string[], add: boolean) => setSelected((previous) => {
         const next = new Set(previous);
@@ -216,7 +220,7 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
             event.dataTransfer.setData(asset.kind === "video" ? PRIVATE_VIDEO_DRAG_TYPE : PRIVATE_IMAGE_DRAG_TYPE, JSON.stringify({ assetId: asset.id }));
         }
     };
-    const downloadProgress = download ? <div role="status" className="max-h-[30vh] shrink-0 space-y-2 overflow-y-auto border-t border-stone-200 px-4 py-3 text-xs dark:border-stone-800">
+    const downloadDetails = download ? <>
         <div>已发起 {download.issued} · 失败 {download.failed} · 跳过 {download.skipped}{download.phase === "cancelled" ? " · 已取消" : ""}</div>
         {download.currentFilename ? <div className="truncate">{download.currentFilename}</div> : null}
         {download.error ? <div className="break-words text-red-600 dark:text-red-400">{download.error}</div> : null}
@@ -224,7 +228,18 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
             {download.failed ? <Button size="small" onClick={() => void queue.retry()}>重试失败项</Button> : null}
             <Button size="small" onClick={queue.dismiss}>关闭进度</Button>
         </div>}
-    </div> : null;
+    </> : null;
+    const previewDownloadStatus = downloading && download ? <div className="flex shrink-0 items-center gap-1 whitespace-nowrap">
+        <span role="status" aria-label="下载进度" className="flex items-center gap-1.5 text-xs font-normal text-stone-600 tabular-nums dark:text-stone-300">
+            <LoaderCircle aria-hidden className="size-3.5 animate-spin motion-reduce:animate-none" />
+            <span>{download.processed}/{download.total}</span>
+        </span>
+        <Button type="text" size="small" aria-label="取消下载" title="取消下载" icon={<X className="size-3.5" />} onClick={queue.cancel} />
+    </div> : download && (download.failed > 0 || download.skipped > 0) ? <Popover placement="bottomRight" trigger="click"
+        getPopupContainer={(trigger) => trigger.parentElement ?? trigger}
+        content={<div role="status" className="max-h-[30vh] max-w-[min(15rem,65vw)] space-y-2 overflow-y-auto text-xs">{downloadDetails}</div>}>
+        <Button type="text" size="small" aria-label="查看下载结果" icon={<CircleAlert className="size-4 text-amber-600 dark:text-amber-400" />} />
+    </Popover> : null;
 
     return <>
         <MaterialDrawer open={open} title="画布素材" closeLabel="关闭画布素材" onClose={onClose} side="right" dropHandlers={dropHandlers} header={
@@ -298,7 +313,9 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
                     </section>;
                 })}
             </div>
-            {previewIndex < 0 ? downloadProgress : null}
+            {!previewOpen && downloadDetails ? <div role="status" className="max-h-[30vh] shrink-0 space-y-2 overflow-y-auto border-t border-stone-200 px-4 py-3 text-xs dark:border-stone-800">
+                {downloadDetails}
+            </div> : null}
             <footer className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] gap-2 border-t border-stone-200 px-4 py-3 dark:border-stone-800">
                 <Button type="primary" icon={<Download className="size-4 shrink-0" />} disabled={!selected.size || downloading} onClick={() => downloadItems(selected)}>
                     {selected.size ? `下载 ${selected.size} 项` : "下载"}
@@ -309,6 +326,6 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
         </MaterialDrawer>
         <CanvasMaterialPreview items={previewItems} index={previewIndex} onSelect={setPreviewId} onClose={() => setPreviewId(undefined)}
             scope={JSON.stringify([ownerUid, projectId, "materials"])} loadAccess={loadAccess}
-            onDownload={downloadItems} downloading={downloading} downloadProgress={downloadProgress} />
+            onDownload={downloadItems} downloading={downloading} downloadStatus={previewDownloadStatus} />
     </>;
 }

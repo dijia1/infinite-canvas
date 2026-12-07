@@ -133,7 +133,7 @@ function PreviewStage({ item, items, scope, loadAccess }: {
     </div>;
 }
 
-export function CanvasMaterialPreview({ items, index, scope, loadAccess, onSelect, onClose, onDownload, downloading, downloadProgress }: {
+export function CanvasMaterialPreview({ items, index, scope, loadAccess, onSelect, onClose, onDownload, downloading, downloadStatus }: {
     items: CanvasMaterial[];
     index: number;
     scope: string;
@@ -142,7 +142,7 @@ export function CanvasMaterialPreview({ items, index, scope, loadAccess, onSelec
     onClose: () => void;
     onDownload: (ids: string[]) => void;
     downloading: boolean;
-    downloadProgress: ReactNode;
+    downloadStatus: ReactNode;
 }) {
     const strip = useRef<HTMLDivElement>(null);
     const activeThumb = useRef<HTMLDivElement>(null);
@@ -191,10 +191,13 @@ export function CanvasMaterialPreview({ items, index, scope, loadAccess, onSelec
     const title = item?.title || item?.filename;
     return <Modal open={open} title={item ? <div className="flex min-w-0 items-center justify-between gap-2 pr-10">
         <span className="truncate" title={title}>{title}</span>
-        <Button type="primary" size="small" className="shrink-0" icon={<Download className="size-3.5" />}
-            disabled={!downloadIds.length || downloading} onClick={() => onDownload(downloadIds)}>
-            {downloadIds.length ? `下载 ${downloadIds.length} 项` : "下载"}
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+            {downloadStatus}
+            <Button type="primary" size="small" icon={<Download className="size-3.5" />}
+                disabled={!downloadIds.length || downloading} onClick={() => onDownload(downloadIds)}>
+                {downloadIds.length ? `下载 ${downloadIds.length} 项` : "下载"}
+            </Button>
+        </div>
     </div> : null} footer={null} onCancel={onClose}
         width="min(92vw, 72rem)" centered destroyOnHidden>
         {item ? <div data-canvas-no-zoom>
@@ -234,7 +237,6 @@ export function CanvasMaterialPreview({ items, index, scope, loadAccess, onSelec
                 <Button type="text" aria-label="下一项素材" aria-disabled={!next} className="aria-disabled:opacity-40"
                     icon={<ChevronRight className="size-4" />} onClick={() => next && onSelect(next.id)} />
             </div>
-            {downloadProgress ? <div className="mt-3">{downloadProgress}</div> : null}
         </div> : null}
     </Modal>;
 }
