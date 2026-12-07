@@ -7,6 +7,7 @@ import { canvasMaterialURL, type CanvasMaterial } from "@/services/api/shared-ca
 import type { VideoMediaAccess } from "@/services/api/video-media";
 import { imageBlobFromResponse } from "@/services/image-blob";
 import { createImagePreview, getImageBlob, imageStorageKeyForMedia, loadMediaOriginalBlob, loadMediaThumbnailBlob } from "@/services/image-storage";
+import { CanvasMaterialPreviewImage } from "./canvas-material-preview-image";
 import { CanvasVideoContent, ScopedVideoResourceProvider } from "./canvas-video-content";
 import { useVisibleMediaPreview } from "./use-visible-media-preview";
 
@@ -43,7 +44,7 @@ export function CanvasMaterialThumbnail({ item }: { item: CanvasMaterial }) {
     </div>;
 }
 
-function PreviewImage({ item, loadAccess, onLoaded }: { item: CanvasMaterial; loadAccess: LoadAccess; onLoaded: () => void }) {
+function PreviewImage({ item, active, loadAccess, onLoaded }: { item: CanvasMaterial; active: boolean; loadAccess: LoadAccess; onLoaded: () => void }) {
     const [src, setSrc] = useState<string>();
     const [error, setError] = useState<string>();
     const [attempt, setAttempt] = useState(0);
@@ -88,7 +89,7 @@ function PreviewImage({ item, loadAccess, onLoaded }: { item: CanvasMaterial; lo
         }}>重试</Button>
     </div>;
     if (!src) return <div role="status" aria-label="正在加载图片"><Spin /></div>;
-    return <img src={src} alt={item.title || item.filename} className="size-full min-h-0 min-w-0 object-contain"
+    return <CanvasMaterialPreviewImage active={active} src={src} alt={item.title || item.filename}
         onLoad={onLoaded} onError={() => setError("图片加载失败")} />;
 }
 
@@ -123,7 +124,7 @@ function PreviewStage({ item, items, scope, loadAccess }: {
             const active = key === activeKey;
             if (!active && !recent.includes(key)) return null;
             return <div key={key} hidden={!active} className={active ? "grid size-full place-items-center" : undefined}>
-                <PreviewImage item={entry} loadAccess={loadAccess} onLoaded={() => remember(key)} />
+                <PreviewImage item={entry} active={active} loadAccess={loadAccess} onLoaded={() => remember(key)} />
             </div>;
         })}
         {video ? <ScopedVideoResourceProvider key={item.id} scope={scope} nodeIds={[item.id]} loadAccess={loadAccess}>
