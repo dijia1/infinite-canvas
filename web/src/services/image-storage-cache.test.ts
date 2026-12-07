@@ -90,6 +90,20 @@ test("original and thumbnail variants use versioned stable cache keys", () => {
     assert.equal(imageThumbnailStorageKey("media-1"), "media:media-1:v1:thumbnail");
 });
 
+test("original preview blobs share the existing image cache and refresh on explicit retry", async () => {
+    const store = new MemoryStore();
+    const first = createTestOperations({ store }).operations;
+    const original = new Blob(["original"], { type: "image/png" });
+    await first.storeImage(original, imageStorageKeyForMedia("result"));
+
+    const reopened = createTestOperations({ store }).operations;
+    assert.equal(await reopened.loadMediaOriginalBlob("result", async () => assert.fail("cached originals need no remote access")), original);
+
+    const replacement = new Blob(["recovered"], { type: "image/png" });
+    assert.equal(await reopened.loadMediaOriginalBlob("result", async () => replacement, { refresh: true }), replacement);
+    assert.equal(await first.getImageBlob(imageStorageKeyForMedia("result")), replacement);
+});
+
 test("video posters survive resource-manager recreation and signed URL changes using the image thumbnail cache", async () => {
     const store = new MemoryStore();
     const poster = new Blob(["first-frame"], { type: "image/jpeg" });

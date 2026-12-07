@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type RefObject } from "react";
 
-import { releaseImageObjectURL, type UploadedImage } from "@/services/image-storage";
+import { releaseImageObjectURL } from "@/services/image-storage";
 
 const PREFETCH_MARGIN = "400px";
 const MAX_CONCURRENT_PREVIEW_LOADS = 4;
@@ -24,6 +24,13 @@ function schedulePreviewLoad<T>(load: () => Promise<T>) {
     });
 }
 
+type PreviewSource = { url: string; storageKey?: string; dispose?: () => void };
+
+function releasePreview(source?: PreviewSource) {
+    if (source?.dispose) source.dispose();
+    else if (source?.storageKey) releaseImageObjectURL(source.storageKey);
+}
+
 export function useVisibleMediaPreview({
     identity,
     enabled,
@@ -33,10 +40,10 @@ export function useVisibleMediaPreview({
     identity: string;
     enabled: boolean;
     fallback?: string;
-    load: () => Promise<UploadedImage>;
+    load: () => Promise<PreviewSource>;
 }) {
     const ref = useRef<HTMLDivElement>(null);
-    const storageKeyRef = useRef<string | undefined>(undefined);
+    const sourceRef = useRef<PreviewSource | undefined>(undefined);
     const [isNearViewport, setIsNearViewport] = useState(false);
     const [url, setURL] = useState(() => (enabled ? "" : fallback));
     const [error, setError] = useState<unknown>();
@@ -65,10 +72,8 @@ export function useVisibleMediaPreview({
             return;
         }
         if (!isNearViewport) {
-            if (storageKeyRef.current) {
-                releaseImageObjectURL(storageKeyRef.current);
-                storageKeyRef.current = undefined;
-            }
+            releasePreview(sourceRef.current);
+            sourceRef.current = undefined;
             setURL("");
             setError(undefined);
             setLoading(true);
@@ -80,10 +85,11 @@ export function useVisibleMediaPreview({
         void schedulePreviewLoad(load)
             .then((image) => {
                 if (cancelled) {
-                    releaseImageObjectURL(image.storageKey);
+                    releasePreview(image);
                     return;
                 }
-                storageKeyRef.current = image.storageKey;
+                if (sourceRef.current?.url !== image.url) releasePreview(sourceRef.current);
+                sourceRef.current = image;
                 setURL(image.url || fallback);
                 setError(undefined);
             })
@@ -103,7 +109,8 @@ export function useVisibleMediaPreview({
 
     useEffect(() => {
         return () => {
-            if (storageKeyRef.current) releaseImageObjectURL(storageKeyRef.current);
+            releasePreview(sourceRef.current);
+            sourceRef.current = undefined;
         };
     }, []);
 

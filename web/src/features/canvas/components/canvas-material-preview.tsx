@@ -1,39 +1,83 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Modal, Spin } from "antd";
 import { ChevronLeft, ChevronRight, Image, Video } from "lucide-react";
 import { canvasMaterialURL, type CanvasMaterial } from "@/services/api/shared-canvas";
 import type { VideoMediaAccess } from "@/services/api/video-media";
+import { imageBlobFromResponse } from "@/services/image-blob";
+import { createImagePreview, getImageBlob, imageStorageKeyForMedia, loadMediaOriginalBlob, loadMediaThumbnailBlob } from "@/services/image-storage";
 import { CanvasVideoContent, ScopedVideoResourceProvider } from "./canvas-video-content";
+import { useVisibleMediaPreview } from "./use-visible-media-preview";
 
 type LoadAccess = (id: string, signal: AbortSignal) => Promise<VideoMediaAccess>;
 
-// Keep a loaded thumbnail through list refreshes that only rotate its signed URL.
-export function CanvasMaterialThumbnail({ url }: { url: string }) {
-    const [src, setSrc] = useState(url);
-    const [failed, setFailed] = useState(false);
-    useEffect(() => {
-        if (!failed || url === src) return;
-        setSrc(url);
-        setFailed(false);
-    }, [failed, src, url]);
-    return failed ? null : <img src={src} alt="" draggable={false} loading="lazy" className="absolute inset-0 size-full object-cover" onError={() => setFailed(true)} />;
+export function CanvasMaterialThumbnail({ item }: { item: CanvasMaterial }) {
+    const { id, mediaId, previewUrl, contentType } = item;
+    const signedURL = previewUrl ? canvasMaterialURL(previewUrl) : "";
+    const video = contentType.startsWith("video/");
+    const [failedURL, setFailedURL] = useState("");
+    const load = useCallback(async () => {
+        const blob = await loadMediaThumbnailBlob(mediaId, async () => {
+            if (!video) {
+                const preview = await getImageBlob(imageStorageKeyForMedia(mediaId))
+                    .then((original) => original && createImagePreview(original))
+                    .catch(() => null);
+                if (preview) return preview;
+            }
+            if (!signedURL) throw new Error("素材缩略图不可用");
+            return imageBlobFromResponse(await fetch(signedURL));
+        });
+        const url = URL.createObjectURL(blob);
+        return { url, dispose: () => URL.revokeObjectURL(url) };
+    }, [mediaId, signedURL, video]);
+    const { ref, url } = useVisibleMediaPreview({
+        identity: id,
+        enabled: Boolean(mediaId),
+        fallback: signedURL,
+        load,
+    });
+
+    return <div ref={ref} aria-hidden="true" className="pointer-events-none absolute inset-0">
+        {url && url !== failedURL ? <img src={url} alt="" draggable={false} className="size-full object-cover" onError={() => setFailedURL(url)} /> : null}
+    </div>;
 }
 
 function PreviewImage({ item, loadAccess, onLoaded }: { item: CanvasMaterial; loadAccess: LoadAccess; onLoaded: () => void }) {
     const [src, setSrc] = useState<string>();
     const [error, setError] = useState<string>();
     const [attempt, setAttempt] = useState(0);
+    const { id, mediaId } = item;
     useEffect(() => {
         const controller = new AbortController();
-        void loadAccess(item.id, controller.signal).then(({ url }) => {
+        const { signal } = controller;
+        let objectURL: string | undefined;
+        let remote: Promise<string> | undefined;
+        const loadURL = () => (remote ??= loadAccess(id, signal).then(({ url }) => url));
+        const load = async () => {
+            try {
+                // Read the authorized material's cached bytes before asking for a new signature.
+                const blob = await loadMediaOriginalBlob(mediaId,
+                    async () => imageBlobFromResponse(await fetch(await loadURL(), { signal })), { signal, refresh: attempt > 0 });
+                signal.throwIfAborted();
+                objectURL = URL.createObjectURL(blob);
+                return objectURL;
+            } catch {
+                signal.throwIfAborted();
+                // A remote image can still render when the browser cannot cache its bytes.
+                return loadURL();
+            }
+        };
+        void load().then((url) => {
             if (!controller.signal.aborted) setSrc(url);
         }, (error: unknown) => {
             if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "图片加载失败");
         });
-        return () => controller.abort();
-    }, [item.id, loadAccess, attempt]);
+        return () => {
+            controller.abort();
+            if (objectURL) URL.revokeObjectURL(objectURL);
+        };
+    }, [id, mediaId, loadAccess, attempt]);
 
     if (error) return <div role="alert" className="flex flex-col items-center gap-2 text-center text-sm">
         <span>{error}</span>
@@ -144,7 +188,7 @@ export function CanvasMaterialPreview({ items, index, scope, loadAccess, onSelec
                             className={`relative grid size-14 shrink-0 cursor-pointer place-items-center overflow-hidden rounded-md border bg-stone-100 text-stone-500 focus-visible:outline-2 dark:bg-stone-800 ${active ? "border-blue-500 ring-2 ring-blue-500" : "border-stone-300 dark:border-stone-700"}`}
                             onClick={() => onSelect(entry.id)}>
                             <Icon className="size-4" aria-hidden />
-                            {entry.previewUrl ? <CanvasMaterialThumbnail url={canvasMaterialURL(entry.previewUrl)} /> : null}
+                            <CanvasMaterialThumbnail item={entry} />
                             {entry.contentType.startsWith("video/") && entry.previewUrl ? <Video className="absolute bottom-0.5 right-0.5 size-4 rounded bg-black/70 p-0.5 text-white" aria-hidden /> : null}
                         </button>;
                     })}

@@ -5,7 +5,7 @@ import { App, Button, Dropdown, Empty, Progress, Segmented, Spin } from "antd";
 import { Download, Image, Images, LocateFixed, Star, Trash2, Upload, Video } from "lucide-react";
 import { saveAs } from "file-saver";
 import { canvasThemes } from "@/lib/canvas-theme";
-import { canvasMaterialAccess, canvasMaterialURL, isCanvasAccessRevoked, removeCanvasMaterial, uploadCanvasMaterial, type CanvasMaterial, type CanvasScope } from "@/services/api/shared-canvas";
+import { canvasMaterialAccess, isCanvasAccessRevoked, removeCanvasMaterial, uploadCanvasMaterial, type CanvasMaterial, type CanvasScope } from "@/services/api/shared-canvas";
 import { createDownloadQueue } from "@/services/download-queue";
 import { readImageDownload } from "@/services/image-download";
 import { issueVideoDownload } from "@/services/video-download";
@@ -274,7 +274,7 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
                                                 onClick={(event) => event.metaKey || event.ctrlKey ? toggle([item.id], !isSelected) : setPreviewId(item.id)}>
                                                 <div className="relative flex aspect-square items-center justify-center bg-stone-100 dark:bg-stone-800">
                                                     {type === "video" ? <Video className="size-4 text-stone-400" /> : <Image className="size-4 text-stone-400" />}
-                                                    {item.previewUrl ? <CanvasMaterialThumbnail url={canvasMaterialURL(item.previewUrl)} /> : null}
+                                                    <CanvasMaterialThumbnail item={item} />
                                                     {type === "video" ? <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 text-[10px] leading-4 text-white">{item.duration > 0 ? formatMaterialDuration(item.duration) : "视频"}</span> : null}
                                                     {item.uploader ? <span className="absolute left-1 top-1 max-w-[70%] truncate rounded bg-black/70 px-1 text-[10px] leading-4 text-white" title={item.uploader}>{item.uploader}</span> : null}
                                                     {item.favorited && !favoritesOnly && !isSelected ? <span aria-label="已收藏" className="absolute right-1 top-1 rounded bg-black/70 p-0.5 text-amber-300"><Star className="size-3 fill-current" /></span> : null}

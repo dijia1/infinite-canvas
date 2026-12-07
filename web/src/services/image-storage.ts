@@ -598,15 +598,14 @@ export function createImageStorageOperations(options: ImageStorageOperationsOpti
         revokeObjectURL(url);
     };
     const getImageBlob = async (storageKey: string) => (await readBlob(storageKey)) || null;
-    // Video resources own their Blob URLs; share thumbnail bytes and storage policy without creating another image URL.
-    const loadMediaThumbnailBlob = (mediaId: string, load: () => Promise<Blob>, { signal }: Pick<MediaLoadOptions, "signal"> = {}) => {
-        const storageKey = imageThumbnailStorageKey(mediaId);
+    // Some preview surfaces own their Blob URLs while sharing the cached bytes.
+    const loadCachedMediaBlob = (storageKey: string, load: () => Promise<Blob>, { signal, refresh = false }: Pick<MediaLoadOptions, "signal"> & { refresh?: boolean } = {}) => {
         const generation = currentGeneration(storageKey);
-        return coalesceMediaLoad(`${scopedLoadKey(options, storageKey)}#${generation}:blob`, async () => {
+        return coalesceMediaLoad(`${scopedLoadKey(options, storageKey)}#${generation}:blob:${refresh}`, async () => {
             const finish = markInFlight([storageKey]);
             try {
                 throwIfImageLoadAborted(signal);
-                const cached = await readBlob(storageKey, generation);
+                const cached = refresh ? undefined : await readBlob(storageKey, generation);
                 if (cached) return cached;
                 const blob = await load();
                 throwIfImageLoadAborted(signal);
@@ -618,6 +617,10 @@ export function createImageStorageOperations(options: ImageStorageOperationsOpti
             }
         }, { signal });
     };
+    const loadMediaThumbnailBlob = (mediaId: string, load: () => Promise<Blob>, options?: Pick<MediaLoadOptions, "signal">) =>
+        loadCachedMediaBlob(imageThumbnailStorageKey(mediaId), load, options);
+    const loadMediaOriginalBlob = (mediaId: string, load: () => Promise<Blob>, options?: Pick<MediaLoadOptions, "signal"> & { refresh?: boolean }) =>
+        loadCachedMediaBlob(imageStorageKeyForMedia(mediaId), load, options);
     const setImageBlob = async (storageKey: string, blob: Blob) => {
         const generation = currentGeneration(storageKey);
         const finish = markInFlight([storageKey]);
@@ -764,7 +767,7 @@ export function createImageStorageOperations(options: ImageStorageOperationsOpti
         await enforceCacheBudget();
     };
 
-    return { loadMediaImage, loadMediaThumbnail, loadMediaThumbnailBlob, storeImage, resolveImageUrl, releaseObjectURL, getImageBlob, setImageBlob, promoteImageStorageKey, deleteStoredImages, cleanupUnusedImages, enforceCacheBudget };
+    return { loadMediaImage, loadMediaThumbnail, loadMediaThumbnailBlob, loadMediaOriginalBlob, storeImage, resolveImageUrl, releaseObjectURL, getImageBlob, setImageBlob, promoteImageStorageKey, deleteStoredImages, cleanupUnusedImages, enforceCacheBudget };
 }
 
 export async function createImagePreview(blob: Blob) {
@@ -821,6 +824,10 @@ export async function loadMediaThumbnail(mediaId: string, remoteThumbnailURL: Re
 
 export async function loadMediaThumbnailBlob(mediaId: string, load: () => Promise<Blob>, loadOptions?: Pick<MediaLoadOptions, "signal">): Promise<Blob> {
     return currentOperations().loadMediaThumbnailBlob(mediaId, load, loadOptions);
+}
+
+export async function loadMediaOriginalBlob(mediaId: string, load: () => Promise<Blob>, loadOptions?: Pick<MediaLoadOptions, "signal"> & { refresh?: boolean }): Promise<Blob> {
+    return currentOperations().loadMediaOriginalBlob(mediaId, load, loadOptions);
 }
 
 export async function promoteImageStorageKey(image: UploadedImage, mediaId: string, options?: { retainSource?: boolean }): Promise<UploadedImage> {

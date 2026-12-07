@@ -117,6 +117,22 @@ test("unmount releases a loaded preview and disconnects its observer", async () 
     assert.equal(preview.observer!.disconnected, true);
 });
 
+test("preview disposes its own object URL without releasing the shared image URL", async () => {
+    const environment = previewEnvironment(false);
+    let disposed = 0;
+    const preview = environment.mount({
+        identity: "canvas-poster",
+        enabled: true,
+        load: async () => ({ url: "blob:canvas-poster", dispose: () => { disposed++; } }),
+    });
+    preview.render();
+    await flushAsync();
+    assert.equal(preview.render().url, "blob:canvas-poster");
+    preview.unmount();
+    assert.equal(disposed, 1);
+    assert.deepEqual(environment.releases, []);
+});
+
 test("a result arriving after leaving the viewport is released without reviving the hidden preview", async (t) => {
     const environment = previewEnvironment();
     const request = deferred<UploadedImage>();
