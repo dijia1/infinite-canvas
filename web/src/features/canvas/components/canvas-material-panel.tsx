@@ -216,6 +216,15 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
             event.dataTransfer.setData(asset.kind === "video" ? PRIVATE_VIDEO_DRAG_TYPE : PRIVATE_IMAGE_DRAG_TYPE, JSON.stringify({ assetId: asset.id }));
         }
     };
+    const downloadProgress = download ? <div role="status" className="max-h-[30vh] shrink-0 space-y-2 overflow-y-auto border-t border-stone-200 px-4 py-3 text-xs dark:border-stone-800">
+        <div>已发起 {download.issued} · 失败 {download.failed} · 跳过 {download.skipped}{download.phase === "cancelled" ? " · 已取消" : ""}</div>
+        {download.currentFilename ? <div className="truncate">{download.currentFilename}</div> : null}
+        {download.error ? <div className="break-words text-red-600 dark:text-red-400">{download.error}</div> : null}
+        {downloading ? <Button size="small" onClick={queue.cancel}>取消下载</Button> : <div className="flex gap-2">
+            {download.failed ? <Button size="small" onClick={() => void queue.retry()}>重试失败项</Button> : null}
+            <Button size="small" onClick={queue.dismiss}>关闭进度</Button>
+        </div>}
+    </div> : null;
 
     return <>
         <MaterialDrawer open={open} title="画布素材" closeLabel="关闭画布素材" onClose={onClose} side="right" dropHandlers={dropHandlers} header={
@@ -289,15 +298,7 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
                     </section>;
                 })}
             </div>
-            {download ? <div role="status" className="max-h-[30vh] shrink-0 space-y-2 overflow-y-auto border-t border-stone-200 px-4 py-3 text-xs dark:border-stone-800">
-                <div>已发起 {download.issued} · 失败 {download.failed} · 跳过 {download.skipped}{download.phase === "cancelled" ? " · 已取消" : ""}</div>
-                {download.currentFilename ? <div className="truncate">{download.currentFilename}</div> : null}
-                {download.error ? <div className="break-words text-red-600 dark:text-red-400">{download.error}</div> : null}
-                {downloading ? <Button size="small" onClick={queue.cancel}>取消下载</Button> : <div className="flex gap-2">
-                    {download.failed ? <Button size="small" onClick={() => void queue.retry()}>重试失败项</Button> : null}
-                    <Button size="small" onClick={queue.dismiss}>关闭进度</Button>
-                </div>}
-            </div> : null}
+            {previewIndex < 0 ? downloadProgress : null}
             <footer className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] gap-2 border-t border-stone-200 px-4 py-3 dark:border-stone-800">
                 <Button type="primary" icon={<Download className="size-4 shrink-0" />} disabled={!selected.size || downloading} onClick={() => downloadItems(selected)}>
                     {selected.size ? `下载 ${selected.size} 项` : "下载"}
@@ -307,6 +308,7 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
             <MaterialThumbnailControl thumbnailStage={thumbnailStage} onThumbnailStageChange={setThumbnailStage} />
         </MaterialDrawer>
         <CanvasMaterialPreview items={previewItems} index={previewIndex} onSelect={setPreviewId} onClose={() => setPreviewId(undefined)}
-            scope={JSON.stringify([ownerUid, projectId, "materials"])} loadAccess={loadAccess} />
+            scope={JSON.stringify([ownerUid, projectId, "materials"])} loadAccess={loadAccess}
+            onDownload={downloadItems} downloading={downloading} downloadProgress={downloadProgress} />
     </>;
 }
