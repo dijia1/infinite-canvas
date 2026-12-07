@@ -98,12 +98,14 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
     const previewItems = useMemo(() => days.flatMap(({ group }) => [...group.video, ...group.image]), [days]);
     const previewIndex = previewId && open ? previewItems.findIndex((item) => item.id === previewId) : -1;
     const previewOpen = previewIndex >= 0;
+    const autoDismissDownload = download && !download.failed && !download.skipped
+        && (download.phase === "completed" || (previewOpen && download.phase === "cancelled"));
     useEffect(() => {
         if (previewId && !previewOpen) setPreviewId(undefined);
     }, [previewId, previewOpen]);
     useEffect(() => {
-        if (previewOpen && download && !downloading && !download.failed && !download.skipped) queue.dismiss();
-    }, [download, downloading, previewOpen, queue]);
+        if (autoDismissDownload) queue.dismiss();
+    }, [autoDismissDownload, queue]);
 
     const toggle = (ids: string[], add: boolean) => setSelected((previous) => {
         const next = new Set(previous);
@@ -220,7 +222,7 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
             event.dataTransfer.setData(asset.kind === "video" ? PRIVATE_VIDEO_DRAG_TYPE : PRIVATE_IMAGE_DRAG_TYPE, JSON.stringify({ assetId: asset.id }));
         }
     };
-    const downloadDetails = download ? <>
+    const downloadDetails = download && !autoDismissDownload ? <>
         <div>已发起 {download.issued} · 失败 {download.failed} · 跳过 {download.skipped}{download.phase === "cancelled" ? " · 已取消" : ""}</div>
         {download.currentFilename ? <div className="truncate">{download.currentFilename}</div> : null}
         {download.error ? <div className="break-words text-red-600 dark:text-red-400">{download.error}</div> : null}
