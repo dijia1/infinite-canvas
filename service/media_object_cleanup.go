@@ -2,10 +2,11 @@ package service
 
 import (
 	"context"
-	"github.com/basketikun/infinite-canvas/model"
-	"github.com/basketikun/infinite-canvas/repository"
 	"log"
 	"time"
+
+	"github.com/basketikun/infinite-canvas/model"
+	"github.com/basketikun/infinite-canvas/repository"
 )
 
 func reserveMediaObject(ctx context.Context, owner, key string) error {
@@ -13,14 +14,15 @@ func reserveMediaObject(ctx context.Context, owner, key string) error {
 	return repository.SaveMediaUploadIntent(model.MediaUploadIntent{ID: newID("object-reservation"), OwnerUID: owner, ObjectKey: key, Intent: repository.InternalMediaUploadIntent, ExpiresAt: current.Add(24 * time.Hour).Format(time.RFC3339Nano), CreatedAt: current.Format(time.RFC3339Nano)})
 }
 
+// True means storage removal succeeded and the caller can finalize the last row.
+// The repository completes record-only deletions in the decision transaction.
 func deleteClaimedMediaObject(ctx context.Context, store imageStore, item model.Media, current time.Time) (bool, error) {
-	if _, versioned := store.(interface {
+	_, versioned := store.(interface {
 		DeleteObjectVersions(context.Context, string) error
-	}); versioned {
-		ready, err := repository.BeginMediaObjectDeletion(ctx, item, current)
-		if err != nil || !ready {
-			return false, err
-		}
+	})
+	outcome, err := repository.BeginMediaObjectDeletion(ctx, item, current, versioned)
+	if err != nil || outcome != repository.MediaObjectDeletionReady {
+		return false, err
 	}
 	if err := deleteImageObject(ctx, store, item.ObjectKey); err != nil {
 		return false, err

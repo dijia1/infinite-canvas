@@ -3,17 +3,44 @@ package repository
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
+	"time"
+
 	"github.com/basketikun/infinite-canvas/model"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
-	"strings"
-	"time"
 )
 
 const InternalMediaUploadIntent = "internal"
 const mediaObjectCleanupRecheck = 24 * time.Hour
 const mediaObjectCleanupClaimPrefix = "cleanup:"
+const mediaObjectLockNamespace int64 = 0x6d656469616b6579
+
+type MediaObjectDeletion int
+
+const (
+	MediaObjectDeletionDeferred MediaObjectDeletion = iota
+	MediaObjectDeletionRecordRemoved
+	MediaObjectDeletionReady
+)
+
+// Take object locks before media rows and upload intents. Writers linking an
+// existing object must take the same lock before checking the source row.
+func lockMediaObjectKeys(tx *gorm.DB, keys ...string) error {
+	ordered := slices.Clone(keys)
+	slices.Sort(ordered)
+	for index, key := range ordered {
+		if key == "" || (index > 0 && key == ordered[index-1]) {
+			continue
+		}
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, ?))", key, mediaObjectLockNamespace).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // Called in the publication transaction, before inserting media. Cleanup closes
 // this same reservation first, so a late publisher cannot resurrect a deleted key.
@@ -35,22 +62,49 @@ func completeMediaObjectReservation(tx *gorm.DB, item model.Media) error {
 	return tx.Model(&intent).Updates(map[string]any{"completed_media_id": item.ID, "completed_at": time.Now().UTC().Format(time.RFC3339Nano)}).Error
 }
 
-// Media row first, then its upload intent: the same order as the cleanup claim.
-// A still-valid browser PUT URL delays physical deletion, while the deleting
-// media remains hidden. The intent survives record deletion for a later sweep.
-func BeginMediaObjectDeletion(ctx context.Context, item model.Media, current time.Time) (bool, error) {
+// Only the final media record can authorize physical deletion. Keep that row
+// in the deleting state until storage confirms removal, so a worker can retry.
+// For versioned storage, a still-valid browser PUT URL delays physical deletion.
+func BeginMediaObjectDeletion(ctx context.Context, item model.Media, current time.Time, protectUploadReservation bool) (MediaObjectDeletion, error) {
+	if item.CleanupClaimID == "" {
+		return MediaObjectDeletionDeferred, nil
+	}
+	if item.ObjectKey == "" {
+		return MediaObjectDeletionDeferred, errors.New("media object key is empty")
+	}
 	db, err := DB()
 	if err != nil {
-		return false, err
+		return MediaObjectDeletionDeferred, err
 	}
-	ready := false
+	outcome := MediaObjectDeletionDeferred
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockMediaObjectKeys(tx, item.ObjectKey); err != nil {
+			return err
+		}
 		var media model.Media
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND cleanup_status = ? AND cleanup_claim_id = ?", item.ID, model.MediaCleanupDeleting, item.CleanupClaimID).First(&media).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND object_key = ? AND cleanup_status = ? AND cleanup_claim_id = ?", item.ID, item.ObjectKey, model.MediaCleanupDeleting, item.CleanupClaimID).First(&media).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil
 			}
 			return err
+		}
+		// Include other deleting records. Their workers will make the final
+		// decision under the same object lock when they remove their record.
+		var other model.Media
+		result := tx.Select("id").Where("object_key = ? AND id <> ?", media.ObjectKey, media.ID).Limit(1).Find(&other)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 0 {
+			if err := removeClaimedMediaRecord(tx, media, "shared_object_retained"); err != nil {
+				return err
+			}
+			outcome = MediaObjectDeletionRecordRemoved
+			return nil
+		}
+		if !protectUploadReservation {
+			outcome = MediaObjectDeletionReady
+			return nil
 		}
 		var intent model.MediaUploadIntent
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("object_key = ?", item.ObjectKey).First(&intent).Error
@@ -77,10 +131,13 @@ func BeginMediaObjectDeletion(ctx context.Context, item model.Media, current tim
 		if err = tx.Model(&intent).Updates(updates).Error; err != nil {
 			return err
 		}
-		ready = true
+		outcome = MediaObjectDeletionReady
 		return nil
 	})
-	return ready, err
+	if err != nil {
+		return MediaObjectDeletionDeferred, err
+	}
+	return outcome, nil
 }
 
 func ListMediaUploadCleanupCandidates(current time.Time, after string) ([]model.MediaUploadIntent, error) {
@@ -111,9 +168,13 @@ func ClaimMediaUploadCleanup(ctx context.Context, id string, current time.Time) 
 			}
 			return err
 		}
-		objectKeys := []string{intent.ObjectKey}
+		objectKey, finalObjectKey := intent.ObjectKey, intent.FinalObjectKey
+		objectKeys := []string{objectKey}
 		if intent.FinalObjectKey != "" {
 			objectKeys = append(objectKeys, intent.FinalObjectKey)
+		}
+		if err := lockMediaObjectKeys(tx, objectKeys...); err != nil {
+			return err
 		}
 		var media []model.Media
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("object_key IN ?", objectKeys).Order("id").Find(&media).Error; err != nil {
@@ -134,11 +195,12 @@ func ClaimMediaUploadCleanup(ctx context.Context, id string, current time.Time) 
 			intent = model.MediaUploadIntent{}
 			return nil
 		}
-		// The final key and publication may have changed while waiting for the lock.
-		objectKeys = []string{intent.ObjectKey}
-		if intent.FinalObjectKey != "" {
-			objectKeys = append(objectKeys, intent.FinalObjectKey)
+		// Retry on the next sweep if a publisher added a key we did not lock.
+		if intent.ObjectKey != objectKey || intent.FinalObjectKey != finalObjectKey {
+			intent = model.MediaUploadIntent{}
+			return nil
 		}
+		// Publication may have completed while waiting to lock the intent.
 		if err := tx.Where("object_key IN ?", objectKeys).Find(&media).Error; err != nil {
 			return err
 		}

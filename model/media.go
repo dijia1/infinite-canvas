@@ -23,7 +23,8 @@ type Media struct {
 	ID                string             `json:"id" gorm:"primaryKey"`
 	OwnerUID          string             `json:"-" gorm:"index"`
 	Source            MediaSource        `json:"source" gorm:"index;index:idx_media_source_expires"`
-	ObjectKey         string             `json:"-" gorm:"uniqueIndex"`
+	ReceivedFromShare *bool              `json:"receivedFromShare,omitempty"`
+	ObjectKey         string             `json:"-" gorm:"index:idx_media_object_key_lookup"`
 	ObjectVersionID   string             `json:"-"`
 	ObjectETag        string             `json:"-" gorm:"column:object_etag"`
 	ContentType       string             `json:"contentType"`

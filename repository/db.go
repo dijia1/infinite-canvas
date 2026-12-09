@@ -112,6 +112,9 @@ func MigrateDatabase() error {
 		&model.OperationLog{},
 	)
 	if err == nil {
+		err = dropLegacyMediaObjectKeyIndex(database)
+	}
+	if err == nil {
 		err = migrateExplicitAspectRatios(database)
 	}
 	if err == nil {
@@ -121,6 +124,13 @@ func MigrateDatabase() error {
 		err = clearTerminalGenerationTaskConfigs(database)
 	}
 	return err
+}
+
+func dropLegacyMediaObjectKeyIndex(database *gorm.DB) error {
+	// AutoMigrate creates the ordinary lookup index before this removes the old unique index.
+	return database.Exec(`DO $$ BEGIN
+		EXECUTE format('DROP INDEX IF EXISTS %I.idx_media_object_key', current_schema());
+	END $$`).Error
 }
 
 func rejectLegacyCanvasPrimaryKey(database *gorm.DB) error {

@@ -28,6 +28,9 @@ func TestMediaCleanupMigrationPreservesLegacyRows(t *testing.T) {
  )`).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := legacy.Exec(`CREATE UNIQUE INDEX idx_media_object_key ON media (object_key)`).Error; err != nil {
+		t.Fatal(err)
+	}
 	expiry := time.Date(2026, 9, 7, 1, 2, 3, 456000000, time.UTC)
 	for _, row := range []struct {
 		id     string
@@ -37,7 +40,8 @@ func TestMediaCleanupMigrationPreservesLegacyRows(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, column := range []string{"cleanup_status", "cleanup_started_at", "cleanup_claim_id", "cleanup_lease_until"} {
+	columns := []string{"cleanup_status", "cleanup_started_at", "cleanup_claim_id", "cleanup_lease_until", "received_from_share"}
+	for _, column := range columns {
 		if legacy.Migrator().HasColumn("media", column) {
 			t.Fatalf("legacy fixture already has %s", column)
 		}
@@ -49,7 +53,7 @@ func TestMediaCleanupMigrationPreservesLegacyRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("migrate legacy media: %v", err)
 	}
-	for _, column := range []string{"cleanup_status", "cleanup_started_at", "cleanup_claim_id", "cleanup_lease_until"} {
+	for _, column := range columns {
 		if !database.Migrator().HasColumn(&model.Media{}, column) {
 			t.Errorf("migration omitted %s", column)
 		}
@@ -65,7 +69,7 @@ func TestMediaCleanupMigrationPreservesLegacyRows(t *testing.T) {
 		if row.OwnerUID != "legacy-owner" || row.ObjectKey != "legacy/"+row.ID || row.Source != model.MediaSourceUpload || row.CleanupStatus != model.MediaCleanupActive {
 			t.Fatalf("legacy media changed during migration: %#v", row)
 		}
-		if row.CleanupStartedAt != nil || row.CleanupClaimID != "" || row.CleanupLeaseUntil != nil {
+		if row.CleanupStartedAt != nil || row.CleanupClaimID != "" || row.CleanupLeaseUntil != nil || row.ReceivedFromShare != nil {
 			t.Fatalf("legacy row unexpectedly claimed: %#v", row)
 		}
 		if row.ID == "active" && row.ExpiresAt != nil {
@@ -74,5 +78,20 @@ func TestMediaCleanupMigrationPreservesLegacyRows(t *testing.T) {
 		if row.ID == "pending" && (row.ExpiresAt == nil || !row.ExpiresAt.Equal(expiry)) {
 			t.Fatalf("pending expiry changed: %v", row.ExpiresAt)
 		}
+	}
+	if database.Migrator().HasIndex(&model.Media{}, "idx_media_object_key") || !database.Migrator().HasIndex(&model.Media{}, "idx_media_object_key_lookup") {
+		t.Fatal("migration did not replace the legacy unique index with an object key lookup index")
+	}
+	shared := true
+	copy := model.Media{ID: "alias", OwnerUID: "recipient", Source: model.MediaSourceUpload, ObjectKey: "legacy/active", ReceivedFromShare: &shared}
+	if err := database.Create(&copy).Error; err != nil {
+		t.Fatalf("insert second record for the same object key: %v", err)
+	}
+	if err := MigrateDatabase(); err != nil {
+		t.Fatalf("repeat migration with shared media already present: %v", err)
+	}
+	read, found, err := GetMedia(copy.ID)
+	if err != nil || !found || read.ReceivedFromShare == nil || !*read.ReceivedFromShare || read.ObjectKey != copy.ObjectKey {
+		t.Fatalf("repeat migration changed shared media: %+v, found=%t, err=%v", read, found, err)
 	}
 }

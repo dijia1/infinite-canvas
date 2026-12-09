@@ -374,16 +374,20 @@ func DeleteClaimedCanvasMedia(id, claimID string) (bool, error) {
 			}
 			return err
 		}
-		if err := tx.Where("id = ? AND cleanup_status = ? AND cleanup_claim_id = ?", id, model.MediaCleanupDeleting, claimID).Delete(&model.Media{}).Error; err != nil {
-			return err
-		}
-		if err := recordMediaLifecycle(tx, item, "", "deleted", "", "object_and_record_deleted"); err != nil {
+		if err := removeClaimedMediaRecord(tx, item, "object_and_record_deleted"); err != nil {
 			return err
 		}
 		deleted = true
 		return nil
 	})
 	return deleted, err
+}
+
+func removeClaimedMediaRecord(tx *gorm.DB, item model.Media, reason string) error {
+	if err := tx.Where("id = ? AND cleanup_status = ? AND cleanup_claim_id = ?", item.ID, model.MediaCleanupDeleting, item.CleanupClaimID).Delete(&model.Media{}).Error; err != nil {
+		return err
+	}
+	return recordMediaLifecycle(tx, item, "", "deleted", "", reason)
 }
 
 // PreparePrivateMediaDeletion uses the same lock as Canvas/task creation so a
