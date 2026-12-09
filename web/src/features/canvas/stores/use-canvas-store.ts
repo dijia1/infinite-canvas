@@ -44,6 +44,8 @@ type CanvasProjectSaveRequestSnapshot = {
 export type CanvasBootstrapStatus = "loading" | "ready" | "offline" | "error";
 type CanvasProjectPatch = Partial<Pick<CanvasProject, "nodes" | "maskResources" | "connections" | "backgroundMode" | "showImageInfo" | "viewport">>;
 
+type CanvasDeleteResult = { deleted: string[]; failed: { id: string; reason: string }[] };
+
 export type CanvasStore = {
     hydrated: boolean;
     bootstrapStatus: CanvasBootstrapStatus;
@@ -78,6 +80,7 @@ export type CanvasStore = {
     applyLegacyImageNormalization: (id: string, capturedNodes: CanvasNodeData[], normalizedNodes: CanvasNodeData[]) => boolean;
     replaceProjectsFromServer: (projects: CanvasProjectDetail[], notifyEditor?: boolean) => void;
     mergeProjectSummaries: (summaries: CanvasSummary[]) => void;
+    recoverLegacyDeletes: (summaries: CanvasSummary[]) => Promise<number>;
     ensureProjectDetail: (id: string, options?: { revalidate?: boolean }) => Promise<CanvasProject>;
     refreshProjectFromServer: (id: string) => Promise<void>;
     retryPendingSaves: (projectId?: string) => Promise<void>;
@@ -85,7 +88,7 @@ export type CanvasStore = {
     duplicateProject: (id: string) => string | null;
     openProject: (id: string) => CanvasProject | null;
     renameProject: (id: string, title: string) => void;
-    deleteProjects: (ids: string[]) => void;
+    deleteProjectsConfirmed: (ids: string[]) => Promise<CanvasDeleteResult>;
     updateProject: (id: string, patch: CanvasProjectPatch) => void;
 };
 
@@ -129,16 +132,15 @@ function cleanSyncState(serverRevision: number | null): CanvasProjectSync {
     };
 }
 
-function pendingSyncState(previous?: CanvasProjectSync, operation: CanvasProjectSync["operation"] = "save", deletedProject?: CanvasProject): CanvasProjectSync {
+function pendingSyncState(previous?: CanvasProjectSync): CanvasProjectSync {
     const next: CanvasProjectSync = {
         ...(previous || cleanSyncState(null)),
         dirty: true,
         pending: true,
         error: null,
-        operation,
+        operation: "save",
     };
-    if (deletedProject) next.deletedProject = deletedProject;
-    else if (operation === "save") delete next.deletedProject;
+    delete next.deletedProject;
     return next;
 }
 
@@ -454,6 +456,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): UseBoundSto
     const inFlightDone = new Map<string, Promise<void>>();
     const finishInFlight = new Map<string, () => void>();
     const refreshing = new Map<string, number>();
+    const deletingProjects = new Set<string>();
     const detailLoads = new Map<string, Promise<CanvasProject>>();
     const detailGenerations = new Map<string, number>();
     let catalogGeneration = 0;
@@ -483,7 +486,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): UseBoundSto
                 const isProjectSyncBlocked = (id: string) => Boolean(get().blockedProjectSync[id]);
 
                 const scheduleSave = (id: string, delay = serverDebounceMs) => {
-                    if (!get().syncEnabled) return;
+                    if (!get().syncEnabled || deletingProjects.has(id) || get().projectSync[id]?.operation === "delete") return;
                     const currentTimer = saveTimers.get(id);
                     if (currentTimer) clearTimeout(currentTimer);
                     saveTimers.set(
@@ -495,10 +498,10 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): UseBoundSto
                     );
                 };
 
-                const changedSync = (state: CanvasStore, id: string, operation: CanvasProjectSync["operation"] = "save", deletedProject?: CanvasProject) => {
+                const changedSync = (state: CanvasStore, id: string) => {
                     if (!state.syncScope || state.syncScope === CANVAS_GUEST_SCOPE) return state.projectSync;
                     const previous = state.projectSync[id] || (state.summaries.find((item) => item.id === id) ? cleanSyncState(state.summaries.find((item) => item.id === id)!.revision) : undefined);
-                    const next = pendingSyncState(previous, operation, deletedProject);
+                    const next = pendingSyncState(previous);
                     if (next.pauseReason === "rejected") delete next.pauseReason;
                     if (next.conflict || next.pauseReason) {
                         next.pending = false;
@@ -516,11 +519,11 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): UseBoundSto
                     if (state.syncEnabled && sync && !sync.conflict && !sync.pauseReason && !state.blockedProjectSync[id]) scheduleSave(id);
                 };
 
-                const saveProject = async (id: string) => {
+                const saveProject = async (id: string, confirmPreviousSave = false) => {
                     let state = get(),
                         metadata = state.projectSync[id];
-                    if (releasedEditors.has(id) || refreshing.has(id) || !state.syncEnabled || isProjectSyncBlocked(id) || !metadata || metadata.conflict || metadata.pauseReason || (!metadata.dirty && !metadata.pending && !metadata.unknownRequest))
-                        return;
+                    if (releasedEditors.has(id) || refreshing.has(id) || !state.syncEnabled || isProjectSyncBlocked(id) || !metadata || metadata.operation === "delete" || metadata.conflict || metadata.pauseReason) return;
+                    if (confirmPreviousSave ? !metadata.unknownRequest : deletingProjects.has(id) || !hasUnsyncedChanges(metadata)) return;
                     if (inFlight.has(id)) return;
                     const scope = state.syncScope,
                         session = sessionGeneration,
@@ -529,7 +532,6 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): UseBoundSto
                     const maySend = () => ownsOperation() && !releasedEditors.has(id) && get().syncEnabled && !isProjectSyncBlocked(id) && !refreshing.has(id);
                     inFlight.add(id);
                     inFlightDone.set(id, new Promise<void>((resolve) => finishInFlight.set(id, resolve)));
-                    let operation = metadata.operation;
                     let request = metadata.unknownRequest;
                     const replaying = Boolean(request);
                     let completed = false,
@@ -556,62 +558,49 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): UseBoundSto
                         state = get();
                         metadata = state.projectSync[id];
                         if (!maySend() || !metadata || metadata.conflict || metadata.pauseReason) return;
-                        // Resolve an unknown PUT before a queued deletion uses its revision.
-                        operation = request ? "save" : metadata.operation;
-                        const project = state.projects.find((item) => item.id === id) || metadata.deletedProject;
-                        if (operation === "save" && !project) return;
+                        const project = state.projects.find((item) => item.id === id);
+                        if (!project || metadata.operation === "delete") return;
                         if (request && !validSaveRequest(request)) {
                             updateSync(id, (current) => (current ? { ...current, pauseReason: "recovery", error: "画布保存请求损坏或不兼容，请保留草稿并核对服务器副本" } : current));
                             return;
                         }
-                        submittedDocument = request?.document || (project ? canvasDocument(project) : undefined);
-                        submittedTitle = request?.title ?? project?.title;
+                        submittedDocument = request?.document || canvasDocument(project);
+                        submittedTitle = request?.title ?? project.title;
                         submittedRevision = request?.baseRevision ?? metadata.serverRevision;
-                        const trace = request?.trace || writeTracer.next(operation === "delete" ? "delete" : metadata.offline ? "retry" : "autosave");
-                        if (!request && operation === "save" && submittedRevision !== null && submittedDocument && submittedTitle) {
+                        const trace = request?.trace || writeTracer.next(metadata.offline ? "retry" : "autosave");
+                        if (!request && submittedRevision !== null && submittedDocument && submittedTitle) {
                             request = { trace, baseRevision: submittedRevision, title: submittedTitle, document: submittedDocument };
                         }
-                        updateSync(id, (current) => (current ? { ...current, ...(request ? { unknownRequest: request } : {}), saving: true, dirty: false, pending: false, offline: false, error: null } : current));
+                        updateSync(id, (current) => (current ? { ...current, ...(request ? { unknownRequest: request } : { needsRevalidation: true }), saving: true, dirty: false, pending: false, offline: false, error: null } : current));
                         await persistence.waitForLatestWrite();
                         const matchesRequest = () => !request || get().projectSync[id]?.unknownRequest?.trace.requestId === request.trace.requestId;
                         if (!maySend() || !matchesRequest() || get().projectSync[id]?.conflict) return;
                         sent = true;
-                        if (operation === "delete") {
-                            await api.delete(id, submittedRevision ?? 1, trace);
-                            if (!ownsOperation()) return;
-                            set((state) => {
-                                const projectSync = { ...state.projectSync };
-                                delete projectSync[id];
-                                return { projectSync, summaries: state.summaries.filter((item) => item.id !== id) };
-                            });
-                        } else if (project && submittedDocument) {
-                            const record =
-                                submittedRevision === null
-                                    ? await api.create({ id, title: submittedTitle!, document: submittedDocument, createdAt: project.createdAt, updatedAt: project.updatedAt })
-                                    : await api.update(id, { revision: submittedRevision, title: submittedTitle!, document: submittedDocument }, trace);
-                            if (!ownsOperation() || !matchesRequest()) return;
-                            if (record.id !== id || !Number.isInteger(record.revision) || (submittedRevision !== null && record.revision !== submittedRevision + 1)) throw new Error("画布保存回执无效，请重试确认");
-                            if ((get().projectSync[id]?.serverRevision ?? 0) > record.revision) throw new ApiRequestError("画布已在其他位置更新，请保留草稿并核对", 409, 1);
-                            const savedSummary = summarizeCanvasProject(record);
-                            confirming = true;
-                            set((state) => {
-                                const current = state.projectSync[id];
-                                if (!current) return state;
-                                const latest = state.projects.find((item) => item.id === id);
-                                const changed =
-                                    current.operation !== operation ||
-                                    !latest ||
-                                    latest.title !== submittedTitle ||
-                                    !sameCanvasJSON(canvasDocument(latest), submittedDocument) ||
-                                    (submittedRevision === null && (!("document" in record) || !serverRecordMatchesSubmittedProject(record, project, submittedDocument!)));
-                                const { unknownRequest: _, needsRevalidation: _validation, ...synced } = current;
-                                const summary = state.summaries.find((item) => item.id === id);
-                                return {
-                                    summaries: !latest || (summary && summary.revision > record.revision) ? state.summaries : [...state.summaries.filter((item) => item.id !== id), savedSummary],
-                                    projectSync: { ...state.projectSync, [id]: { ...synced, serverRevision: record.revision, saving: false, dirty: changed, pending: changed, offline: false, error: null } },
-                                };
-                            });
-                        }
+                        const record =
+                            submittedRevision === null
+                                ? await api.create({ id, title: submittedTitle!, document: submittedDocument, createdAt: project.createdAt, updatedAt: project.updatedAt })
+                                : await api.update(id, { revision: submittedRevision, title: submittedTitle!, document: submittedDocument }, trace);
+                        if (!ownsOperation() || !matchesRequest()) return;
+                        if (record.id !== id || !Number.isInteger(record.revision) || (submittedRevision !== null && record.revision !== submittedRevision + 1)) throw new Error("画布保存回执无效，请重试确认");
+                        if ((get().projectSync[id]?.serverRevision ?? 0) > record.revision) throw new ApiRequestError("画布已在其他位置更新，请保留草稿并核对", 409, 1);
+                        const savedSummary = summarizeCanvasProject(record);
+                        confirming = true;
+                        set((state) => {
+                            const current = state.projectSync[id];
+                            if (!current) return state;
+                            const latest = state.projects.find((item) => item.id === id);
+                            const changed =
+                                !latest ||
+                                latest.title !== submittedTitle ||
+                                !sameCanvasJSON(canvasDocument(latest), submittedDocument) ||
+                                (submittedRevision === null && (!("document" in record) || !serverRecordMatchesSubmittedProject(record, project, submittedDocument!)));
+                            const { unknownRequest: _, needsRevalidation: _validation, ...synced } = current;
+                            const summary = state.summaries.find((item) => item.id === id);
+                            return {
+                                summaries: !latest || (summary && summary.revision > record.revision) ? state.summaries : [...state.summaries.filter((item) => item.id !== id), savedSummary],
+                                projectSync: { ...state.projectSync, [id]: { ...synced, serverRevision: record.revision, saving: false, dirty: changed, pending: changed, offline: false, error: null } },
+                            };
+                        });
                         await persistence.waitForLatestWrite();
                         completed = true;
                     } catch (error) {
@@ -643,8 +632,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): UseBoundSto
                             }
                             if (permission) next.pauseReason = "permission";
                             if (recovery) next.pauseReason = "recovery";
-                            const restoreDeleted = conflict && operation === "delete" && current.deletedProject && !state.projects.some((item) => item.id === id);
-                            return { projectSync: { ...state.projectSync, [id]: next }, projects: restoreDeleted ? [current.deletedProject!, ...state.projects] : state.projects };
+                            return { projectSync: { ...state.projectSync, [id]: next } };
                         });
                         try {
                             await persistence.waitForLatestWrite();
@@ -680,9 +668,140 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): UseBoundSto
                             !isProjectSyncBlocked(id) &&
                             !current.conflict &&
                             (current.dirty || current.pending || current.unknownRequest) &&
-                            (completed || current.operation !== operation || !ownsOperation())
+                            (completed || !ownsOperation())
                         )
                             scheduleSave(id);
+                    }
+                };
+
+                const deleteProject = async (id: string) => {
+                    const { syncScope, syncEnabled, bootstrapStatus } = get();
+                    const session = sessionGeneration;
+                    const editorOwned = ownedEditors.has(id);
+                    const isCurrent = () => get().syncScope === syncScope && sessionGeneration === session;
+                    const checkSession = () => {
+                        if (!isCurrent()) throw new Error("画布账号已变更，请重新进入");
+                    };
+                    if (deletingProjects.has(id)) throw new Error("这张画布正在删除，请稍候");
+                    if (syncScope && syncScope !== CANVAS_GUEST_SCOPE && !syncEnabled && bootstrapStatus === "loading") throw new Error("正在同步画布列表，请稍后再删除");
+                    deletingProjects.add(id);
+                    let resumeSave = false;
+                    let removed = false;
+                    const trace = writeTracer.next("delete");
+                    try {
+                        await withCanvasProjectLocks(editorOwned ? [] : [id], trace.tabId, async () => {
+                            const timer = saveTimers.get(id);
+                            if (timer) clearTimeout(timer);
+                            saveTimers.delete(id);
+                            resumeSave = true;
+                            await inFlightDone.get(id);
+                            checkSession();
+                            if (!editorOwned) await get().reloadProjectFromStorage(id, isCurrent);
+                            checkSession();
+                            const project = get().projects.find((item) => item.id === id);
+                            let sync = get().projectSync[id];
+                            const summary = get().summaries.find((item) => item.id === id);
+                            if (sync?.operation === "delete") throw new Error("请刷新画布列表后重新确认删除");
+                            if (!project && !summary && !sync) {
+                                removed = true;
+                                return;
+                            }
+                            const uncertainCreate = sync?.serverRevision === null && (sync.needsRevalidation || (sync.offline && sync.error));
+                            let revision = sync?.serverRevision ?? summary?.revision;
+                            const serverCanvas = revision != null || Boolean(uncertainCreate);
+                            if (serverCanvas) {
+                                if (!isOnline()) throw new Error("当前离线，无法删除画布");
+                                if (!get().syncEnabled) throw new Error("画布同步未连接，请刷新后重试");
+                                if (sync?.unknownRequest && !sync.conflict && !sync.pauseReason) {
+                                    if (!editorOwned) get().setProjectSyncBlocked(id, false);
+                                    await saveProject(id, true);
+                                    checkSession();
+                                    sync = get().projectSync[id];
+                                    revision = sync?.serverRevision ?? revision;
+                                }
+                                if (sync?.conflict) throw new Error("画布已在其他位置更新，请刷新后再删");
+                                if (sync?.unknownRequest || sync?.pauseReason === "recovery") throw new Error(sync.error || "上次保存结果尚未确认，请先确认保存状态");
+                                if (revision == null && uncertainCreate) {
+                                    // A lost create response leaves no version in the local draft.
+                                    const latest = (await api.list()).items.find((item) => item.id === id);
+                                    checkSession();
+                                    revision = latest?.revision;
+                                }
+                                if (editorOwned && !ownedEditors.has(id)) throw new Error("画布编辑权已失效，请重新进入后再删除");
+                                if (revision != null) {
+                                    try {
+                                        await api.delete(id, revision, trace);
+                                    } catch (error) {
+                                        checkSession();
+                                        if (error instanceof ApiRequestError && (error.status === 401 || error.status === 403 || /未登录|未经过 Portal Gateway 身份验证/.test(error.message))) {
+                                            throw new Error("登录已过期或没有删除权限，请重新登录后重试");
+                                        }
+                                        if (error instanceof ApiRequestError && error.status === 409) {
+                                            const reason = "画布已在其他位置更新，请刷新后再删";
+                                            if (project) updateSync(id, (current) => current && { ...current, conflict: true, pending: false, error: reason });
+                                            try {
+                                                const latest = summarizeCanvasProject(await api.get(id));
+                                                if (isCurrent()) set((state) => ({
+                                                    summaries: [...state.summaries.filter((item) => item.id !== id), latest],
+                                                    projectSync: project ? state.projectSync : { ...state.projectSync, [id]: cleanSyncState(latest.revision) },
+                                                }));
+                                            } catch (refreshError) {
+                                                console.warn("画布删除冲突后无法刷新摘要", refreshError);
+                                            }
+                                            throw new Error(reason);
+                                        }
+                                        if (error instanceof ApiRequestError && error.status < 500) throw error;
+                                        // A lost DELETE response can only be confirmed by a fresh server list.
+                                        const listed = await api.list().catch((listError) => {
+                                            console.warn("无法确认画布删除结果", listError);
+                                            return null;
+                                        });
+                                        checkSession();
+                                        if (!listed || listed.items.some((item) => item.id === id)) throw new Error("删除结果未知，请刷新画布列表确认");
+                                    }
+                                }
+                            }
+                            checkSession();
+                            detailGenerations.set(id, (detailGenerations.get(id) || 0) + 1);
+                            const beforeRemoval = get();
+                            set((state) => {
+                                const projectSync = { ...state.projectSync };
+                                const blockedProjectSync = { ...state.blockedProjectSync };
+                                delete projectSync[id];
+                                delete blockedProjectSync[id];
+                                return { projectSync, blockedProjectSync, projects: state.projects.filter((item) => item.id !== id), summaries: state.summaries.filter((item) => item.id !== id) };
+                            });
+                            try {
+                                await persistence.waitForLatestWrite();
+                            } catch (error) {
+                                if (!serverCanvas && isCurrent()) {
+                                    const local = beforeRemoval.projects.find((item) => item.id === id);
+                                    const localSync = beforeRemoval.projectSync[id];
+                                    set((state) => ({
+                                        projects: local ? [...state.projects, local] : state.projects,
+                                        projectSync: localSync ? { ...state.projectSync, [id]: localSync } : state.projectSync,
+                                        blockedProjectSync: beforeRemoval.blockedProjectSync[id] ? { ...state.blockedProjectSync, [id]: true } : state.blockedProjectSync,
+                                    }));
+                                    throw new Error("本地画布删除失败，请重试", { cause: error });
+                                }
+                                console.warn("画布已删除，但本地记录清理失败", error);
+                            }
+                            removed = true;
+                            try {
+                                const snapshots = await readCanvasProjectRecoverySnapshots(new Set([id]));
+                                await Promise.all(snapshots.map(({ key }) => removeCanvasProjectRecoverySnapshot(key)));
+                            } catch (error) {
+                                console.warn("画布已删除，但恢复快照清理失败", error);
+                            }
+                        });
+                    } catch (error) {
+                        if (!removed) throw error;
+                    } finally {
+                        deletingProjects.delete(id);
+                        if (resumeSave && isCurrent()) {
+                            const sync = get().projectSync[id];
+                            if (sync && !sync.conflict && !sync.pauseReason && !sync.offline && !releasedEditors.has(id) && !isProjectSyncBlocked(id) && hasUnsyncedChanges(sync)) scheduleSave(id);
+                        }
                     }
                 };
 
@@ -896,8 +1015,8 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): UseBoundSto
                                     continue;
                                 }
                                 const current = projectSync[record.id];
-                                const operation = current?.operation || (currentProject ? "save" : "delete");
-                                const pending = pendingSyncState(current, operation, current?.deletedProject || (!currentProject ? snapshot : undefined));
+                                if (!currentProject) continue;
+                                const pending = pendingSyncState(current);
                                 projectSync[record.id] = { ...pending, serverRevision: record.revision, dirty: true, pending: !pending.conflict, saving: false };
                             }
                             return { projectSync };
@@ -916,6 +1035,30 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): UseBoundSto
                             queueChange(id);
                         }
                         return complete;
+                    },
+                    recoverLegacyDeletes: async (records) => {
+                        const ids = Object.keys(get().projectSync).filter((id) => get().projectSync[id]?.operation === "delete");
+                        if (!ids.length) return 0;
+                        await Promise.all(ids.map((id) => get().reloadProjectFromStorage(id)));
+                        const legacyIds = ids.filter((id) => get().projectSync[id]?.operation === "delete");
+                        const remote = new Map(records.map((record) => [record.id, record]));
+                        const recovered = new Set(legacyIds);
+                        set((state) => {
+                            const projectSync = { ...state.projectSync };
+                            const blockedProjectSync = { ...state.blockedProjectSync };
+                            const summaries = state.summaries.filter((summary) => !recovered.has(summary.id));
+                            for (const id of legacyIds) {
+                                delete projectSync[id];
+                                delete blockedProjectSync[id];
+                                const summary = remote.get(id);
+                                if (summary) summaries.push(summary);
+                            }
+                            return { projectSync, blockedProjectSync, summaries, projects: state.projects.filter((project) => !recovered.has(project.id)) };
+                        });
+                        await persistence.waitForLatestWrite();
+                        const count = legacyIds.filter((id) => remote.has(id)).length;
+                        if (legacyIds.length) console.info("已处理旧版画布待删除记录", { restored: count, cleared: legacyIds.length });
+                        return count;
                     },
                     mergeProjectSummaries: (records) => {
                         catalogGeneration++;
@@ -1029,11 +1172,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): UseBoundSto
                             if (isCurrent()) updateSync(id, (current) => (current ? { ...current, saving: false, error: error instanceof Error ? error.message : "画布刷新失败" } : current));
                             throw error;
                         } finally {
-                            if (refreshing.get(id) === generation) {
-                                refreshing.delete(id);
-                                const current = get().projectSync[id];
-                                if (get().syncScope === scope && current?.operation === "delete" && current.pending && !current.conflict) scheduleSave(id);
-                            }
+                            if (refreshing.get(id) === generation) refreshing.delete(id);
                         }
                     },
                     retryPendingSaves: async (projectId) => {
@@ -1043,7 +1182,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): UseBoundSto
                         const pending = Object.entries(get().projectSync).filter(([id]) => !projectId || id === projectId);
                         for (const [id] of pending) {
                             const metadata = get().projectSync[id];
-                            if (!metadata || get().blockedProjectSync[id] || metadata.conflict || metadata.pauseReason === "recovery" || (metadata.pauseReason && !projectId) || (!metadata.dirty && !metadata.pending && !metadata.unknownRequest)) continue;
+                            if (!metadata || metadata.operation === "delete" || deletingProjects.has(id) || get().blockedProjectSync[id] || metadata.conflict || metadata.pauseReason === "recovery" || (metadata.pauseReason && !projectId) || (!metadata.dirty && !metadata.pending && !metadata.unknownRequest)) continue;
                             if (get().syncScope !== scope || sessionGeneration !== session) return;
                             updateSync(id, (current) => {
                                 if (!current) return current;
@@ -1105,25 +1244,17 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): UseBoundSto
                         }));
                         queueChange(id);
                     },
-                    deleteProjects: (ids) => {
-                        const current = get();
-                        const deletableIDs = ids.filter((id) => !isProjectSyncBlocked(id));
-                        if (deletableIDs.length === 0) return;
-                        let projectSync = current.projectSync;
-                        for (const id of deletableIDs) {
-                            const timer = saveTimers.get(id);
-                            if (timer) clearTimeout(timer);
-                            saveTimers.delete(id);
-                            detailGenerations.set(id, (detailGenerations.get(id) || 0) + 1);
-                            projectSync = changedSync(
-                                { ...current, projectSync },
-                                id,
-                                "delete",
-                                current.projects.find((item) => item.id === id),
-                            );
+                    deleteProjectsConfirmed: async (ids) => {
+                        const result: CanvasDeleteResult = { deleted: [], failed: [] };
+                        for (const id of new Set(ids)) {
+                            try {
+                                await deleteProject(id);
+                                result.deleted.push(id);
+                            } catch (error) {
+                                result.failed.push({ id, reason: error instanceof Error ? error.message : "删除画布失败，请重试" });
+                            }
                         }
-                        set({ projects: current.projects.filter((item) => !deletableIDs.includes(item.id)), projectSync });
-                        deletableIDs.forEach(queueChange);
+                        return result;
                     },
                     updateProject: (id, patch) => {
                         if (isProjectSyncBlocked(id)) return;

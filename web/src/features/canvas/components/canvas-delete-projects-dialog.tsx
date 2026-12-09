@@ -1,32 +1,44 @@
 "use client";
 
-import { App, Button, Modal } from "antd";
-
+import { Alert, Button, Modal } from "antd";
 import { useState } from "react";
 
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useCanvasStore } from "../stores/use-canvas-store";
 import { useCanvasUiStore } from "../stores/use-canvas-ui-store";
 
-export function CanvasDeleteProjectsDialog({ sharedIds }: { sharedIds?: ReadonlySet<string> } = {}) {
-    const { message } = App.useApp();
+type DeleteConfirmationProps = {
+    ids: string[];
+    onChange: (ids: string[]) => void;
+    onDeleted?: () => void;
+    sharedIds?: ReadonlySet<string>;
+};
+
+export function CanvasProjectDeleteConfirmation({ ids, onChange, onDeleted, sharedIds }: DeleteConfirmationProps) {
     const [deleting, setDeleting] = useState(false);
-    const withProjectMutation = useCanvasStore((state) => state.withProjectMutation);
-    const ids = useCanvasUiStore((state) => state.deleteProjectIds);
-    const setDeleteIds = useCanvasUiStore((state) => state.setDeleteProjectIds);
-    const deleteProjects = useCanvasStore((state) => state.deleteProjects);
+    const [error, setError] = useState<string | null>(null);
+    const deleteProjectsConfirmed = useCanvasStore((state) => state.deleteProjectsConfirmed);
     const cleanupImages = useAssetStore((state) => state.cleanupImages);
+
+    const cancel = () => {
+        if (deleting) return;
+        setError(null);
+        onChange([]);
+    };
     const confirm = async () => {
         if (deleting) return;
         setDeleting(true);
+        setError(null);
         try {
-            await withProjectMutation(ids, async () => {
-                deleteProjects(ids);
-            });
-            cleanupImages();
-            setDeleteIds([]);
-        } catch (error) {
-            message.error(error instanceof Error ? error.message : "删除画布失败");
+            const { deleted, failed } = await deleteProjectsConfirmed(ids);
+            if (deleted.length) cleanupImages();
+            onChange(failed.map(({ id }) => id));
+            if (failed.length) {
+                const reason = failed[0].reason;
+                setError(ids.length === 1 ? reason : `已删除 ${deleted.length} 张，失败 ${failed.length} 张。${reason}`);
+            } else {
+                onDeleted?.();
+            }
         } finally {
             setDeleting(false);
         }
@@ -34,20 +46,30 @@ export function CanvasDeleteProjectsDialog({ sharedIds }: { sharedIds?: Readonly
 
     return (
         <Modal
-            title="删除画布？"
+            title={onDeleted ? "删除当前画布？" : "删除画布？"}
             open={ids.length > 0}
             centered
-            onCancel={() => setDeleteIds([])}
+            onCancel={cancel}
+            closable={!deleting}
+            keyboard={!deleting}
+            mask={{ closable: !deleting }}
             footer={
                 <>
-                    <Button onClick={() => setDeleteIds([])}>取消</Button>
-                    <Button danger type="primary" loading={deleting} onClick={() => void confirm()}>
-                        删除
+                    <Button disabled={deleting} onClick={cancel}>取消</Button>
+                    <Button danger type="primary" loading={deleting} aria-label={deleting ? "删除中" : "删除"} onClick={() => void confirm()}>
+                        {deleting ? "删除中" : "删除"}
                     </Button>
                 </>
             }
         >
             <p className="text-sm text-stone-500">将删除 {ids.length} 个画布，里面的节点和连线也会一起移除。{ids.some((id) => sharedIds?.has(id)) ? "受邀成员将无法再访问被删除的共享画布。" : null}</p>
+            {error ? <Alert className="mt-3" type="error" showIcon title={error} /> : null}
         </Modal>
     );
+}
+
+export function CanvasDeleteProjectsDialog({ sharedIds }: { sharedIds?: ReadonlySet<string> } = {}) {
+    const ids = useCanvasUiStore((state) => state.deleteProjectIds);
+    const setDeleteIds = useCanvasUiStore((state) => state.setDeleteProjectIds);
+    return <CanvasProjectDeleteConfirmation ids={ids} onChange={setDeleteIds} sharedIds={sharedIds} />;
 }

@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
+import { App } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { portalSessionQuery } from "@/services/api/session";
 
@@ -13,6 +14,7 @@ import { setImageStorageScope } from "@/services/image-storage";
 import { bootstrapCanvasProjects, retryCanvasBootstrapOnOnline } from "@/services/canvas-project-bootstrap";
 
 export function ClientRootInit({ children }: { children: ReactNode }) {
+    const { message } = App.useApp();
     const hydrateCanvas = useCanvasStore((state) => state.hydrate);
     const hydrateAssets = useAssetStore((state) => state.hydrate);
     const loadPublicSettings = useConfigStore((state) => state.loadPublicSettings);
@@ -46,7 +48,15 @@ export function ClientRootInit({ children }: { children: ReactNode }) {
                 const state = useCanvasStore.getState();
                 await bootstrapCanvasProjects({
                     uid,
-                    getProjects: () => useCanvasStore.getState().projects,
+                    getProjects: () => {
+                        const { projects, projectSync } = useCanvasStore.getState();
+                        // Only local drafts are import candidates. A stale saved copy must not recreate a server deletion.
+                        return projects.filter(({ id }) => projectSync[id]?.serverRevision == null);
+                    },
+                    recoverLegacyDeletes: async (summaries) => {
+                        const count = await state.recoverLegacyDeletes(summaries);
+                        if (count && !disposed) message.info(`有 ${count} 张画布之前没有删除成功，已恢复显示。需要删除请重新操作。`);
+                    },
                     persistNormalizedProject: state.applyLegacyImageNormalization,
                     adoptImportedProjects: state.adoptImportedProjects,
                     mergeProjectSummaries: state.mergeProjectSummaries,
@@ -69,7 +79,7 @@ export function ClientRootInit({ children }: { children: ReactNode }) {
             bootstrapRetry?.dispose();
             useCanvasStore.getState().setBootstrapRetry(null);
         };
-    }, [hydrateAssets, hydrateCanvas, uid]);
+    }, [hydrateAssets, hydrateCanvas, message, uid]);
 
     return <>{children}</>;
 }

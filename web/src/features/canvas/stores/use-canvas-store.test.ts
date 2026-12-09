@@ -703,18 +703,19 @@ test("serializes deletion after an in-flight save without saving the deleted pro
 
     store.getState().renameProject("project-1", "保存后删除");
     await waitForDebounce();
-    store.getState().deleteProjects(["project-1"]);
+    const deletion = store.getState().deleteProjectsConfirmed(["project-1"]);
     await waitForDebounce();
     assert.deepEqual(operations, ["update:1:保存后删除"]);
+    assert.ok(store.getState().openProject("project-1"));
 
     firstSave.resolve();
-    await waitForDebounce();
+    assert.deepEqual(await deletion, { deleted: ["project-1"], failed: [] });
     assert.deepEqual(operations, ["update:1:保存后删除", "delete:2"]);
     assert.equal(store.getState().openProject("project-1"), null);
     assert.equal(store.getState().projectSync["project-1"], undefined);
 });
 
-test("restores the local project when a stale delete conflicts", async () => {
+test("keeps the local project and refreshes the summary when deletion conflicts", async () => {
     let deleteCount = 0;
     const local = serverProject({
         title: "本地待删除版本",
@@ -734,6 +735,7 @@ test("restores the local project when a stale delete conflicts", async () => {
         },
     });
     const { api } = apiDouble({
+        get: async () => serverProject({ title: "服务器已更新", revision: 2 }),
         delete: async () => {
             deleteCount += 1;
             throw new ApiRequestError("版本冲突", 409, 1);
@@ -743,14 +745,15 @@ test("restores the local project when a stale delete conflicts", async () => {
     store.getState().replaceProjectsFromServer([local]);
     store.getState().startSync("portal-user");
 
-    store.getState().deleteProjects([local.id]);
-    await waitForDebounce();
+    const result = await store.getState().deleteProjectsConfirmed([local.id]);
+    assert.match(result.failed[0].reason, /其他位置更新/);
+    assert.equal(store.getState().summaries[0]?.revision, 2);
 
     assert.equal(deleteCount, 1);
     assert.equal(store.getState().openProject(local.id)?.title, "本地待删除版本");
     assert.equal(store.getState().openProject(local.id)?.nodes[0]?.metadata?.content, "本地内容");
     assert.equal(store.getState().projectSync[local.id]?.conflict, true);
-    assert.equal(store.getState().projectSync[local.id]?.operation, "delete");
+    assert.equal(store.getState().projectSync[local.id]?.operation, "save");
 });
 
 test("authenticated hydration blocks initial editing until bootstrap succeeds or falls back offline", async () => {
@@ -798,7 +801,7 @@ test("keeps an authenticated online bootstrap failure distinct and exposes a ret
     assert.equal(store.getState().bootstrapError, "网关超时");
 });
 
-test("retains authenticated rename and delete races while adopting listed server revisions", async () => {
+test("retains pending renames while adopting listed server revisions", async () => {
     const local = serverProject({ title: "本地原始标题" });
     const localValue = { ...local.document, id: local.id, title: local.title, createdAt: local.createdAt, updatedAt: local.updatedAt };
     const storage: PersistStorage<CanvasStore> = {
@@ -816,14 +819,6 @@ test("retains authenticated rename and delete races while adopting listed server
     assert.equal(renamed.getState().projectSync[local.id]?.dirty, true);
     assert.equal(renamed.getState().projectSync[local.id]?.serverRevision, 4);
 
-    const deleted = createCanvasStore({ api, storage, serverDebounceMs: 10_000, isOnline: () => false });
-    await deleted.getState().hydrate("portal-user");
-    deleted.getState().deleteProjects([local.id]);
-    deleted.getState().replaceProjectsFromServer([serverProject({ revision: 5 })]);
-
-    assert.equal(deleted.getState().openProject(local.id), null);
-    assert.equal(deleted.getState().projectSync[local.id]?.operation, "delete");
-    assert.equal(deleted.getState().projectSync[local.id]?.serverRevision, 5);
 });
 
 test("adopts an imported revision cleanly only when the local snapshot has not changed", async () => {
@@ -913,18 +908,18 @@ test("normal save strips transient image URLs from the request and keeps the loc
     assert.equal(store.getState().openProject("project-1")?.nodes[0]?.metadata?.content, "blob:local-preview");
 });
 
-test("a project deleted during import adopts the revision and next sync deletes instead of creating", async () => {
+test("rejects deletion during an active legacy import and uses its confirmed revision afterwards", async () => {
     const calls: string[] = [];
     const { api } = apiDouble({ delete: async (id, revision) => void calls.push(`delete:${id}:${revision}`) });
-    const store = createCanvasStore({ api, storage: { getItem: async () => null, setItem: async () => undefined, removeItem: async () => undefined }, serverDebounceMs: 0, isOnline: () => true });
+    const store = createCanvasStore({ api, serverDebounceMs: 0, isOnline: () => true });
     await store.getState().hydrate("portal-user");
     const id = store.getState().createProject("导入后删除");
     const snapshot = store.getState().openProject(id)!;
-    store.getState().deleteProjects([id]);
+    assert.match((await store.getState().deleteProjectsConfirmed([id])).failed[0].reason, /正在同步/);
+    assert.equal(store.getState().openProject(id), snapshot);
     store.getState().adoptImportedProjects([serverProject({ id, revision: 9 })], new Map([[id, snapshot]]));
     store.getState().startSync("portal-user");
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
+    assert.deepEqual((await store.getState().deleteProjectsConfirmed([id])).deleted, [id]);
     assert.deepEqual(calls, [`delete:${id}:9`]);
 });
 
@@ -964,11 +959,12 @@ test("reconciles an accepted create after its response is lost and then saves ne
 test("deletes a remotely accepted create when the create response is lost after a local delete", async () => {
     const createResponse = Promise.withResolvers<CanvasProjectDetail>();
     const createStarted = Promise.withResolvers<void>();
-    let remoteExists = false;
+    let remote: CanvasProjectDetail | null = null;
     const calls: string[] = [];
     const { api } = apiDouble({
+        list: async () => ({ items: remote ? [{ ...remote, nodeCount: 0, connectionCount: 0 }] : [], total: remote ? 1 : 0 }),
         create: async (input) => {
-            remoteExists = true;
+            remote = serverProject(input);
             calls.push(`create:${input.id}`);
             createStarted.resolve();
             return createResponse.promise;
@@ -976,7 +972,7 @@ test("deletes a remotely accepted create when the create response is lost after 
         delete: async (id, revision) => {
             calls.push(`delete:${id}:${revision}`);
             assert.equal(revision, 1);
-            remoteExists = false;
+            remote = null;
         },
     });
     const store = createCanvasStore({ api, storage: { getItem: async () => null, setItem: async () => undefined, removeItem: async () => undefined }, serverDebounceMs: 0, isOnline: () => true });
@@ -985,12 +981,12 @@ test("deletes a remotely accepted create when the create response is lost after 
     const id = store.getState().createProject("创建后立即删除");
     await createStarted.promise;
 
-    store.getState().deleteProjects([id]);
+    const deletion = store.getState().deleteProjectsConfirmed([id]);
     createResponse.reject(new Error("create response lost"));
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.deepEqual((await deletion).deleted, [id]);
 
     assert.deepEqual(calls, [`create:${id}`, `delete:${id}:1`]);
-    assert.equal(remoteExists, false);
+    assert.equal(remote, null);
     assert.equal(store.getState().openProject(id), null);
     assert.equal(store.getState().projectSync[id], undefined);
 });

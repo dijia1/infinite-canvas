@@ -93,7 +93,7 @@ test("deleting a previous conflict copy does not make the next replacement skip 
     const store = await setup(disk);
     const source = structuredClone(store.getState().openProject("a")!);
     const first = await store.getState().preserveProjectDraft("a", source);
-    store.getState().deleteProjects([first!]);
+    assert.deepEqual((await store.getState().deleteProjectsConfirmed([first!])).deleted, [first!]);
     await store.getState().waitForLocalPersistence();
     const next = await store.getState().preserveProjectDraft("a", source);
     assert.ok(next);

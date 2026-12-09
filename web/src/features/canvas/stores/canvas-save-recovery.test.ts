@@ -415,7 +415,7 @@ test("permission failures and ambiguous rejections retain the original identity"
     }
 });
 
-test("a queued delete first confirms an unknown PUT and uses the acknowledged revision", async () => {
+test("a confirmed deletion first resolves an unknown PUT and uses the acknowledged revision", async () => {
     const disk = memory(),
         failed = Promise.withResolvers<void>(),
         deleted = Promise.withResolvers<void>();
@@ -442,8 +442,7 @@ test("a queued delete first confirms an unknown PUT and uses the acknowledged re
     store.getState().renameProject(base.id, "A");
     await failed.promise;
     await flush();
-    store.getState().deleteProjects([base.id]);
-    await store.getState().retryPendingSaves();
+    assert.deepEqual((await store.getState().deleteProjectsConfirmed([base.id])).deleted, [base.id]);
     await deleted.promise;
     await flush();
     assert.deepEqual(calls, ["put:1", "put:1", "delete:2"]);

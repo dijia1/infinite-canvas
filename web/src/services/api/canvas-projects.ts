@@ -66,7 +66,7 @@ export type CanvasProjectsApi = {
 };
 
 export function fetchCanvasProjects() {
-    return apiGet<CanvasProjectList>("/api/v1/canvas/projects");
+    return apiGet<CanvasProjectList>("/api/v1/canvas/projects", undefined, { timeout: 15_000 });
 }
 
 export function fetchCanvasProject(id: string) {
@@ -126,7 +126,8 @@ export function updateCanvasProject(id: string, input: UpdateCanvasProjectInput,
 }
 
 export async function deleteCanvasProject(id: string, revision: number, trace?: CanvasProjectWriteTrace) {
-    await apiDelete<true>(`/api/v1/canvas/projects/${encodeURIComponent(id)}`, { revision }, canvasProjectWriteHeaders(trace));
+    const deleted = await apiDelete<true>(`/api/v1/canvas/projects/${encodeURIComponent(id)}`, { revision }, canvasProjectWriteHeaders(trace), 15_000);
+    if (deleted !== true) throw new Error("画布删除回执无效");
 }
 
 export const canvasProjectsApi: CanvasProjectsApi = {

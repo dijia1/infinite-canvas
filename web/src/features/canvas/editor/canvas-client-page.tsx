@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { portalSessionQuery } from "@/services/api/session";
 import { canvasRevisionKey, fetchCanvasRevision } from "@/services/api/shared-canvas";
 import type { MediaAsset } from "@/stores/use-asset-store";
+import { CanvasProjectDeleteConfirmation } from "../components/canvas-delete-projects-dialog";
 import { CanvasInviteDialog, CanvasInvitedAvatars } from "../components/canvas-invite-dialog";
 import { CanvasMaterialPanel } from "../components/canvas-material-panel";
 import { useCanvasCardFavorites, useCanvasMaterialCacheSync } from "../hooks/use-canvas-material-favorite";
@@ -232,7 +233,7 @@ function InfiniteCanvasPage() {
     const videoBatchDownloads = useVideoDownloads(downloadScope);
     const createProject = useCanvasStore((state) => state.createProject);
     const renameProject = useCanvasStore((state) => state.renameProject);
-    const deleteProjects = useCanvasStore((state) => state.deleteProjects);
+    const [deleteProjectIds, setDeleteProjectIds] = useState<string[]>([]);
     const currentProject = useCanvasStore((state) => state.projects.find((project) => project.id === projectId));
     const projectSync = useCanvasStore((state) => state.projectSync[projectId]);
     const isProjectBlocked = useCanvasStore((state) => Boolean(state.blockedProjectSync[projectId]));
@@ -1277,12 +1278,10 @@ function InfiniteCanvasPage() {
         router.push(appPath(`/canvas/${id}`));
     }, [createProject, router]);
 
-    const deleteCurrentProject = useCallback(() => {
+    const afterDeleteCurrentProject = useCallback(() => {
         discardLocalImageUploads(nodesRef.current);
-        deleteProjects([projectId]);
-        cleanupAssetImages();
         router.push(appPath("/canvas"));
-    }, [cleanupAssetImages, deleteProjects, discardLocalImageUploads, projectId, router]);
+    }, [discardLocalImageUploads, router]);
 
     const createImageFileNode = useCallback(
         async (file: File, position: Position, options: { focus?: boolean } = {}) => {
@@ -2074,7 +2073,7 @@ function InfiniteCanvasPage() {
                     canRedo={canRedo}
                     onProjects={returnHome}
                     onCreateProject={isProjectReadonly ? () => undefined : createAndOpenProject}
-                    onDeleteProject={isProjectReadonly ? () => undefined : deleteCurrentProject}
+                    onDeleteProject={isProjectReadonly ? () => undefined : () => setDeleteProjectIds([projectId])}
                     onImportImage={isProjectReadonly ? () => undefined : () => handleUploadRequest()}
                     onUndo={isProjectReadonly ? () => undefined : undo}
                     onRedo={isProjectReadonly ? () => undefined : redo}
@@ -2087,6 +2086,8 @@ function InfiniteCanvasPage() {
                     </> : null}
                 />
 
+                <CanvasProjectDeleteConfirmation ids={deleteProjectIds} onChange={setDeleteProjectIds} onDeleted={afterDeleteCurrentProject}
+                    sharedIds={canvasSharing.data?.shared ? new Set([projectId]) : undefined} />
                 {ownerUid ? <>
                     <CanvasInviteDialog scope={canvasScope} title={currentProject?.title} open={canvasInviteOpen} onClose={() => setCanvasInviteOpen(false)} />
                     <CanvasMaterialPanel key={JSON.stringify([ownerUid, projectId])} scope={canvasScope} open={canvasMaterialsOpen} onClose={() => setCanvasMaterialsOpen(false)}

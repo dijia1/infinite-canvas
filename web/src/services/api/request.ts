@@ -80,10 +80,11 @@ export async function apiPost<T>(url: string, body?: unknown, timeout?: number) 
     });
 }
 
-export async function apiDelete<T>(url: string, body?: unknown, headers?: Record<string, string>) {
+export async function apiDelete<T>(url: string, body?: unknown, headers?: Record<string, string>, timeout?: number) {
     return apiRequest<T>({
         url,
         method: "DELETE",
+        timeout,
         data: body,
         headers: { ...jsonRequestHeaders(body), ...headers },
     });

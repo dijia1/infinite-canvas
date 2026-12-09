@@ -26,6 +26,7 @@ type CanvasBootstrapOptions = {
     api?: Pick<CanvasProjectsApi, "list" | "importProjects">;
     persistNormalizedProject?: (id: string, capturedNodes: CanvasNodeData[], normalizedNodes: CanvasNodeData[]) => boolean | void;
     adoptImportedProjects?: (projects: CanvasProjectDetail[], snapshots: Map<string, CanvasProject>) => void;
+    recoverLegacyDeletes?: (projects: CanvasSummary[]) => Promise<void>;
     mergeProjectSummaries: (projects: CanvasSummary[]) => void;
     isCurrent?: () => boolean;
     startSync: (uid: string) => void;
@@ -187,6 +188,8 @@ export async function bootstrapCanvasProjects(options: CanvasBootstrapOptions) {
 
     const api = options.api || canvasProjectsApi;
     const server = await api.list();
+    if (options.isCurrent?.() === false) return false;
+    if (options.recoverLegacyDeletes) await options.recoverLegacyDeletes(server.items);
     if (options.isCurrent?.() === false) return false;
     const serverIds = new Set(server.items.map((project) => project.id));
     const missingLocalProjects = options.getProjects().filter((project) => !serverIds.has(project.id));

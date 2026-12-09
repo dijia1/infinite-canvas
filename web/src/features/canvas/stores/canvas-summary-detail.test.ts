@@ -20,7 +20,7 @@ const detail = (id = "a", revision = 1): CanvasProjectDetail => ({
     },
 });
 const summary = (id = "a", revision = 1) => ({ id, title: `Canvas ${id}`, revision, createdAt: "2026-09-01T00:00:00Z", updatedAt: "2026-09-02T00:00:00Z", nodeCount: 1, connectionCount: 0 });
-function setup(overrides: Partial<CanvasProjectsApi> = {}) {
+function setup(overrides: Partial<CanvasProjectsApi> = {}, online = false) {
     const requests: string[] = [];
     const api: CanvasProjectsApi = {
         list: async () => ({ items: [], total: 0 }),
@@ -34,7 +34,7 @@ function setup(overrides: Partial<CanvasProjectsApi> = {}) {
         delete: async () => {},
         ...overrides,
     };
-    const store = createCanvasStore({ api, isOnline: () => false, storage: { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} } });
+    const store = createCanvasStore({ api, isOnline: () => online, storage: { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} } });
     store.setState({ syncScope: "owner", syncEnabled: true });
     return { store, requests };
 }
@@ -121,14 +121,14 @@ test("late detail from a previous session cannot populate the current store", as
 
 test("deleting a summary during GET does not resurrect its document", async () => {
     const response = Promise.withResolvers<CanvasProjectDetail>();
-    const { store } = setup({ get: async () => response.promise });
+    const { store } = setup({ get: async () => response.promise }, true);
     store.getState().mergeProjectSummaries([summary()]);
     const loading = store.getState().ensureProjectDetail("a");
-    store.getState().deleteProjects(["a"]);
+    assert.deepEqual((await store.getState().deleteProjectsConfirmed(["a"])).deleted, ["a"]);
     response.resolve(detail());
     await assert.rejects(loading);
     assert.equal(store.getState().openProject("a"), null);
-    assert.equal(store.getState().projectSync.a?.operation, "delete");
+    assert.equal(store.getState().projectSync.a, undefined);
 });
 
 test("failed detail loading leaves no empty canvas and can be retried", async () => {
@@ -255,15 +255,13 @@ test("a dirty save still submits its original revision and receives 409 after a 
     assert.equal(store.getState().openProject("a")?.title, "dirty title");
 });
 
-test("summary-only deletion uses the latest listed revision and restores its card on 409", async () => {
+test("summary-only deletion uses the latest listed revision and keeps its card on 409", async () => {
     const { ApiRequestError } = await import("@/services/api/request");
     const { selectCanvasProjectSummaries } = await import("./use-canvas-store");
     const revisions: number[] = [];
     const api: CanvasProjectsApi = {
         list: async () => ({ items: [], total: 0 }),
-        get: async () => {
-            throw new Error("delete must not fetch detail");
-        },
+        get: async () => detail("a", 10),
         importProjects: async () => ({ items: [], total: 0 }),
         create: async () => detail(),
         update: async () => detail(),
@@ -276,12 +274,11 @@ test("summary-only deletion uses the latest listed revision and restores its car
     store.setState({ syncScope: "owner", syncEnabled: true });
     store.getState().mergeProjectSummaries([summary("a", 1)]);
     store.getState().mergeProjectSummaries([summary("a", 9)]);
-    store.getState().deleteProjects(["a"]);
-    assert.deepEqual(selectCanvasProjectSummaries(store.getState()), []);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    const result = await store.getState().deleteProjectsConfirmed(["a"]);
+    assert.match(result.failed[0].reason, /其他位置更新/);
     assert.deepEqual(revisions, [9]);
     assert.equal(selectCanvasProjectSummaries(store.getState())[0]?.id, "a");
-    assert.equal(store.getState().projectSync.a?.conflict, true);
+    assert.equal(store.getState().projectSync.a?.serverRevision, 10);
     assert.equal(store.getState().openProject("a"), null);
 });
 
@@ -301,9 +298,8 @@ test("successful summary-only deletion stays removed after sync metadata is clea
     const store = createCanvasStore({ api, serverDebounceMs: 1, isOnline: () => true, storage: { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} } });
     store.setState({ syncScope: "owner", syncEnabled: true });
     store.getState().mergeProjectSummaries([summary()]);
-    store.getState().deleteProjects(["a"]);
+    assert.deepEqual((await store.getState().deleteProjectsConfirmed(["a"])).deleted, ["a"]);
     await deleted.promise;
-    await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(store.getState().projectSync.a, undefined);
     assert.deepEqual(store.getState().summaries, []);
     assert.deepEqual(selectCanvasProjectSummaries(store.getState()), []);
@@ -339,16 +335,15 @@ test("summary bootstrap finishing after scope change cannot publish or start syn
 
 test("a late force-refresh response cannot undo a deletion made while GET was pending", async () => {
     const response = Promise.withResolvers<CanvasProjectDetail>();
-    const { store } = setup({ get: async () => response.promise });
+    const { store } = setup({ get: async () => response.promise }, true);
     store.getState().replaceProjectsFromServer([detail()]);
     const loading = store.getState().refreshProjectFromServer("a");
     await Promise.resolve();
-    store.getState().deleteProjects(["a"]);
+    assert.deepEqual((await store.getState().deleteProjectsConfirmed(["a"])).deleted, ["a"]);
     response.resolve(detail("a", 2));
     await assert.rejects(loading, /失效/);
     assert.equal(store.getState().openProject("a"), null);
-    assert.equal(store.getState().projectSync.a?.operation, "delete");
-    assert.equal(store.getState().projectSync.a?.dirty, true);
+    assert.equal(store.getState().projectSync.a, undefined);
 });
 
 test("a detail response cannot restore an ID removed by a newer catalog", async () => {
@@ -373,35 +368,4 @@ test("a force refresh from the previous account cannot change current documents 
     await assert.rejects(loading, /失效/);
     assert.deepEqual(store.getState().projects, []);
     assert.deepEqual(store.getState().projectSync, {});
-});
-
-test("deletion queued during a force refresh still reaches the server after the late GET", async () => {
-    const response = Promise.withResolvers<CanvasProjectDetail>();
-    const deleted = Promise.withResolvers<void>();
-    const api: CanvasProjectsApi = {
-        list: async () => ({ items: [], total: 0 }),
-        get: async () => response.promise,
-        importProjects: async () => ({ items: [], total: 0 }),
-        create: async () => detail(),
-        update: async () => detail(),
-        delete: async () => deleted.resolve(),
-    };
-    const store = createCanvasStore({ api, serverDebounceMs: 1, isOnline: () => true, storage: { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} } });
-    store.setState({ syncScope: "owner", syncEnabled: true });
-    store.getState().replaceProjectsFromServer([detail()]);
-    const loading = store.getState().refreshProjectFromServer("a");
-    await Promise.resolve();
-    store.getState().deleteProjects(["a"]);
-    await new Promise((resolve) => setTimeout(resolve, 15));
-    response.resolve(detail("a", 2));
-    await assert.rejects(loading);
-    const timer = setTimeout(() => deleted.reject(new Error("pending delete never resumed")), 1000);
-    try {
-        await deleted.promise;
-    } finally {
-        clearTimeout(timer);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.equal(store.getState().openProject("a"), null);
-    assert.equal(store.getState().projectSync.a, undefined);
 });
