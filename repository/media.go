@@ -51,20 +51,24 @@ type CanvasShareMedia struct {
 }
 
 func GetCanvasShareMedia(ids []string) (map[string]CanvasShareMedia, error) {
-	byID := make(map[string]CanvasShareMedia, len(ids))
 	if len(ids) == 0 {
-		return byID, nil
+		return map[string]CanvasShareMedia{}, nil
 	}
 	db, err := DB()
 	if err != nil {
 		return nil, err
 	}
+	return getCanvasShareMedia(db, ids)
+}
+
+func getCanvasShareMedia(db *gorm.DB, ids []string) (map[string]CanvasShareMedia, error) {
 	var rows []CanvasShareMedia
 	if err := db.Model(&model.Media{}).
 		Select("media.*, EXISTS (SELECT 1 FROM public_images WHERE public_images.media_id = media.id) AS public").
-		Where("media.id IN ?", ids).Find(&rows).Error; err != nil {
+		Where("media.id IN ?", ids).Order("media.id").Find(&rows).Error; err != nil {
 		return nil, err
 	}
+	byID := make(map[string]CanvasShareMedia, len(rows))
 	for _, row := range rows {
 		byID[row.ID] = row
 	}

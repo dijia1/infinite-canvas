@@ -3,6 +3,7 @@ import { apiDelete, apiGet, apiPatch, apiPost } from "./request";
 export type PrivateImage = {
     id: string;
     source: "upload" | "generated" | "canvas_temporary";
+    receivedFromShare?: boolean;
     contentType: string;
     bytes: number;
     width: number;

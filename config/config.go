@@ -33,6 +33,7 @@ type Config struct {
 	AIImageTaskTimeout             string  `env:"AI_IMAGE_TASK_TIMEOUT" envDefault:"3m"`
 	AIImageTaskWaitTimeout         string  `env:"AI_IMAGE_TASK_WAIT_TIMEOUT" envDefault:"30m"`
 	WorkflowEnabled                bool    `env:"WORKFLOW_ENABLED" envDefault:"true"`
+	CanvasShareReuseFilesEnabled   bool    `env:"CANVAS_SHARE_REUSE_FILES_ENABLED" envDefault:"false"`
 	CanvasMaterialFavoritesEnabled bool    `env:"CANVAS_MATERIAL_FAVORITES_ENABLED" envDefault:"false"`
 	WorkflowGlobalConcurrency      int     `env:"WORKFLOW_GLOBAL_CONCURRENCY" envDefault:"4"`
 	WorkflowRunConcurrency         int     `env:"WORKFLOW_RUN_CONCURRENCY" envDefault:"2"`

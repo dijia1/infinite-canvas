@@ -2,8 +2,9 @@ import { imageStorageKeyForMedia } from "@/services/image-storage";
 import type { PrivateFolder, PrivateFolderList, PrivateImage, PrivateImageList } from "@/services/api/private-images";
 import type { Asset, PrivateAssetFolder } from "./asset-types";
 
-function sourceLabel(source: PrivateImage["source"]) {
-    if (source === "generated") return "AI 生成";
+function sourceLabel(image: PrivateImage) {
+    if (image.receivedFromShare) return "来自分享";
+    if (image.source === "generated") return "AI 生成";
     return "我的上传";
 }
 
@@ -26,14 +27,20 @@ export function privateCatalogToAssetState(images: PrivateImageList, folders: Pr
             title: image.title,
             coverUrl: "",
             tags: [],
-            source: sourceLabel(image.source),
+            source: sourceLabel(image),
             folderId: image.folderId || undefined,
             data: image.contentType.startsWith("video/") ? {
                 url: "", width: image.width, height: image.height, bytes: image.bytes, mimeType: image.contentType, duration: image.duration,
             } : {
                 dataUrl: "", storageKey: imageStorageKeyForMedia(image.id), width: image.width, height: image.height, bytes: image.bytes, mimeType: image.contentType,
             },
-            metadata: { mediaId: image.id, mediaSource: image.source, ...(image.expiresAt ? { expiresAt: image.expiresAt } : {}), uploadState: "uploaded" },
+            metadata: {
+                mediaId: image.id,
+                mediaSource: image.source,
+                ...(image.receivedFromShare ? { receivedFromShare: true } : {}),
+                ...(image.expiresAt ? { expiresAt: image.expiresAt } : {}),
+                uploadState: "uploaded",
+            },
             createdAt: image.createdAt,
             updatedAt: image.createdAt,
         } as Asset)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),

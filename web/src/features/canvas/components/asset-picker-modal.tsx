@@ -21,11 +21,12 @@ import { PRIVATE_IMAGE_DRAG_TYPE, PRIVATE_VIDEO_DRAG_TYPE, readImageDropPayload,
 import { useMaterialMediaPreview } from "./use-material-media-preview";
 
 const PAGE_SIZE = 24;
-type PrivateMediaSource = "upload" | "generated_image" | "generated_video";
+type PrivateMediaSource = "upload" | "generated_image" | "generated_video" | "shared";
 const PRIVATE_SYSTEM_FOLDERS: Array<{ source: PrivateMediaSource; title: string }> = [
     { source: "upload", title: "我的上传" },
     { source: "generated_image", title: "AI 生成图片" },
     { source: "generated_video", title: "AI 生成视频" },
+    { source: "shared", title: "来自分享" },
 ];
 type ContextMenu = { x: number; y: number };
 type ImageContextMenu = ContextMenu & { asset: MediaAsset };
@@ -504,8 +505,11 @@ function MyAssetsTab({
         const query = keyword.trim().toLowerCase();
         return assets
             .filter((asset): asset is MediaAsset => asset.kind !== "text")
-            .filter((asset) => !currentSystemSource || privateMediaSource(asset) === currentSystemSource)
-            .filter((asset) => currentSystemSource || (asset.folderId || undefined) === currentFolderId)
+            .filter((asset) => {
+                if (currentSystemSource) return privateMediaSource(asset) === currentSystemSource;
+                if (currentFolderId) return asset.folderId === currentFolderId;
+                return !asset.folderId && privateMediaSource(asset) !== "shared";
+            })
             .filter((asset) => !query || [asset.title, ...(asset.tags || [])].join(" ").toLowerCase().includes(query));
     }, [assets, currentFolderId, currentSystemSource, keyword]);
     const visible = useMemo(() => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), [filtered, page]);
@@ -572,6 +576,7 @@ function MyAssetsTab({
 }
 
 function privateMediaSource(asset: MediaAsset): PrivateMediaSource {
+    if (asset.metadata?.receivedFromShare === true) return "shared";
     const source = asset.metadata?.mediaSource;
     return source === "generated" ? asset.kind === "video" ? "generated_video" : "generated_image" : "upload";
 }

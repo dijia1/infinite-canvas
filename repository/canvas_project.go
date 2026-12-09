@@ -15,6 +15,10 @@ var ErrCanvasSaveRequestMismatch = errors.New("canvas save request does not matc
 var errCanvasProjectRevisionConflict = errors.New("canvas project revision condition was not accepted")
 
 func CreateCanvasProject(item model.CanvasProject, contexts ...context.Context) (model.CanvasProject, bool, error) {
+	return createCanvasProject(item, nil, contexts...)
+}
+
+func createCanvasProject(item model.CanvasProject, beforeMediaReferences func(*gorm.DB) error, contexts ...context.Context) (model.CanvasProject, bool, error) {
 	database, err := DB()
 	if err != nil {
 		return model.CanvasProject{}, false, err
@@ -31,6 +35,11 @@ func CreateCanvasProject(item model.CanvasProject, contexts ...context.Context) 
 		}
 		if result.RowsAffected == 0 {
 			return tx.Where("id = ? AND owner_uid = ?", item.ID, item.OwnerUID).First(&created).Error
+		}
+		if beforeMediaReferences != nil {
+			if err := beforeMediaReferences(tx); err != nil {
+				return err
+			}
 		}
 		change, err := newCanvasMediaChange(item.OwnerUID, item.ID, nil, item.Document)
 		if err != nil {

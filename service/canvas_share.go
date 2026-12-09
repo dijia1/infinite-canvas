@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/basketikun/infinite-canvas/config"
 	"github.com/basketikun/infinite-canvas/model"
 	"github.com/basketikun/infinite-canvas/repository"
 )
@@ -87,6 +88,9 @@ func ShareCanvasProject(ctx context.Context, user PortalUser, sourceID string, i
 	defer cancel()
 	started := time.Now()
 	var transfer canvasShareTransfer
+	reuseFiles := config.Cfg.CanvasShareReuseFilesEnabled
+	var sharedSources []model.Media
+	var sharedSourceErr error
 	defer func() {
 		failed := 0
 		for _, delivery := range result.Deliveries {
@@ -100,8 +104,8 @@ func ShareCanvasProject(ctx context.Context, user PortalUser, sourceID string, i
 		} else if failed > 0 {
 			status = "delivery_failed"
 		}
-		log.Printf("canvas_share status=%s recipients=%d media=%d delivered_new=%d failed=%d total_ms=%d lookup_ms=%d source_verify_ms=%d media_copy_ms=%d slowest_media_copy_ms=%d project_write_ms=%d",
-			status, len(input.RecipientUserUIDs), len(transfer.sources), transfer.newDeliveries, failed,
+		log.Printf("canvas_share status=%s reuse_files=%t recipients=%d media=%d delivered_new=%d failed=%d total_ms=%d lookup_ms=%d source_verify_ms=%d media_copy_ms=%d slowest_media_copy_ms=%d project_write_ms=%d",
+			status, reuseFiles, len(input.RecipientUserUIDs), len(transfer.sources), transfer.newDeliveries, failed,
 			time.Since(started).Milliseconds(), transfer.lookup.Milliseconds(), transfer.verify.Milliseconds(), transfer.copy.Milliseconds(), transfer.slowestCopy.Milliseconds(), transfer.write.Milliseconds())
 	}()
 	if strings.TrimSpace(user.UID) == "" {
@@ -163,8 +167,20 @@ func ShareCanvasProject(ctx context.Context, user PortalUser, sourceID string, i
 			if err != nil {
 				return CanvasShareResult{}, err
 			}
+			if reuseFiles {
+				sharedSources, sharedSourceErr = transfer.verifySharedSources(ctx, mediaIDs)
+			}
 		}
-		project, err := transfer.copyProject(ctx, source, plan.document, mediaIDs, recipient, projectID, user)
+		var project model.CanvasProject
+		var err error
+		if reuseFiles {
+			err = sharedSourceErr
+			if err == nil {
+				project, err = transfer.reuseProject(ctx, source, plan.document, sharedSources, recipient, projectID, user)
+			}
+		} else {
+			project, err = transfer.copyProject(ctx, source, plan.document, mediaIDs, recipient, projectID, user)
+		}
 		if err != nil {
 			message := "分享失败，请稍后重试"
 			if ctx.Err() != nil {
@@ -212,10 +228,6 @@ func normalizeCanvasShareRecipients(senderUID string, values []string) ([]model.
 }
 
 func (transfer *canvasShareTransfer) copyProject(ctx context.Context, source model.CanvasProject, document map[string]any, mediaIDsInOrder []string, recipient model.PortalMember, projectID string, sender PortalUser) (model.CanvasProject, error) {
-	targetDocument, err := cloneCanvasShareDocument(document)
-	if err != nil {
-		return model.CanvasProject{}, err
-	}
 	mediaIDs := make(map[string]string, len(mediaIDsInOrder))
 	created := make([]model.Media, 0, len(mediaIDsInOrder))
 	store := transfer.store
@@ -228,22 +240,11 @@ func (transfer *canvasShareTransfer) copyProject(ctx context.Context, source mod
 		created = append(created, copied)
 		mediaIDs[sourceID] = copied.ID
 	}
-	if err := rewriteCanvasShareMedia(targetDocument, mediaIDs); err != nil {
-		cleanupCanvasShareMedia(ctx, store, created)
-		return model.CanvasProject{}, err
+	item, err := buildCanvasShareProject(source, document, mediaIDs, recipient.UserUID, projectID, sender)
+	if err == nil {
+		err = ctx.Err()
 	}
-	encoded, err := json.Marshal(targetDocument)
 	if err != nil {
-		cleanupCanvasShareMedia(ctx, store, created)
-		return model.CanvasProject{}, err
-	}
-	encoded, err = sanitizeCanvasDocumentAgainstBaseline(encoded, json.RawMessage(source.Document))
-	if err != nil {
-		cleanupCanvasShareMedia(ctx, store, created)
-		return model.CanvasProject{}, err
-	}
-	item := model.CanvasProject{ID: projectID, OwnerUID: recipient.UserUID, Title: canvasShareTitle(source.Title, PortalDisplayName(sender)), Document: model.CanvasProjectDocument(encoded), Revision: 1, CreatedAt: now(), UpdatedAt: now()}
-	if err := ctx.Err(); err != nil {
 		cleanupCanvasShareMedia(ctx, store, created)
 		return model.CanvasProject{}, err
 	}
@@ -263,7 +264,80 @@ func (transfer *canvasShareTransfer) copyProject(ctx context.Context, source mod
 	return createdProject, nil
 }
 
-func (transfer *canvasShareTransfer) sourceForCopy(ctx context.Context, id string) (model.Media, error) {
+func (transfer *canvasShareTransfer) verifySharedSources(ctx context.Context, mediaIDs []string) ([]model.Media, error) {
+	sources := make([]model.Media, 0, len(mediaIDs))
+	_, versioned := transfer.store.(mediaVersionStore)
+	for _, id := range mediaIDs {
+		source, err := transfer.verifiedSource(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if source.Bytes <= 0 || source.Bytes > mediaSizeLimit(source.ContentType) {
+			return nil, errors.New("分享素材大小无效")
+		}
+		if !versioned {
+			// Local storage has no object versions. Opening the file checks it
+			// exists without reading its contents, including large videos.
+			started := time.Now()
+			file, err := transfer.store.Get(ctx, source.ObjectKey)
+			if err == nil {
+				err = file.Close()
+			}
+			transfer.verify += time.Since(started)
+			if err != nil {
+				return nil, err
+			}
+		}
+		sources = append(sources, source)
+	}
+	return sources, nil
+}
+
+func (transfer *canvasShareTransfer) reuseProject(ctx context.Context, source model.CanvasProject, document map[string]any, sources []model.Media, recipient model.PortalMember, projectID string, sender PortalUser) (model.CanvasProject, error) {
+	replacements := make(map[string]string, len(sources))
+	links := make([]repository.CanvasShareMediaLink, 0, len(sources))
+	for _, item := range sources {
+		id := newID("media")
+		replacements[item.ID] = id
+		links = append(links, repository.CanvasShareMediaLink{Source: item, RecipientID: id})
+	}
+	project, err := buildCanvasShareProject(source, document, replacements, recipient.UserUID, projectID, sender)
+	if err != nil {
+		return model.CanvasProject{}, err
+	}
+	started := time.Now()
+	created, inserted, err := repository.CreateCanvasProjectWithSharedMedia(ctx, project, sender.UID, links)
+	transfer.write += time.Since(started)
+	if inserted {
+		transfer.newDeliveries++
+	}
+	return created, err
+}
+
+func buildCanvasShareProject(source model.CanvasProject, document map[string]any, replacements map[string]string, recipientUID, projectID string, sender PortalUser) (model.CanvasProject, error) {
+	targetDocument, err := cloneCanvasShareDocument(document)
+	if err != nil {
+		return model.CanvasProject{}, err
+	}
+	if err := rewriteCanvasShareMedia(targetDocument, replacements); err != nil {
+		return model.CanvasProject{}, err
+	}
+	encoded, err := json.Marshal(targetDocument)
+	if err != nil {
+		return model.CanvasProject{}, err
+	}
+	encoded, err = sanitizeCanvasDocumentAgainstBaseline(encoded, json.RawMessage(source.Document))
+	if err != nil {
+		return model.CanvasProject{}, err
+	}
+	timestamp := now()
+	return model.CanvasProject{
+		ID: projectID, OwnerUID: recipientUID, Title: canvasShareTitle(source.Title, PortalDisplayName(sender)),
+		Document: model.CanvasProjectDocument(encoded), Revision: 1, CreatedAt: timestamp, UpdatedAt: timestamp,
+	}, nil
+}
+
+func (transfer *canvasShareTransfer) verifiedSource(ctx context.Context, id string) (model.Media, error) {
 	if verified, ok := transfer.verified[id]; ok {
 		return verified, nil
 	}
@@ -275,8 +349,8 @@ func (transfer *canvasShareTransfer) sourceForCopy(ctx context.Context, id strin
 		if err != nil {
 			return model.Media{}, err
 		}
-		// Each recipient copies the same pinned source version. CopyVersion still
-		// checks that version and its ETag at OSS when making the copy.
+		// Each recipient gets the same verified version. The physical-copy
+		// path also checks the version and ETag at OSS when copying.
 		if transfer.verified == nil {
 			transfer.verified = make(map[string]model.Media, len(transfer.sources))
 		}
@@ -302,7 +376,7 @@ func (transfer *canvasShareTransfer) copyMedia(ctx context.Context, sourceID str
 	if err := ctx.Err(); err != nil {
 		return model.Media{}, err
 	}
-	source, err := transfer.sourceForCopy(ctx, sourceID)
+	source, err := transfer.verifiedSource(ctx, sourceID)
 	if err != nil {
 		return model.Media{}, err
 	}
@@ -313,6 +387,7 @@ func (transfer *canvasShareTransfer) copyMedia(ctx context.Context, sourceID str
 		transfer.slowestCopy = max(transfer.slowestCopy, elapsed)
 	}()
 	store := transfer.store
+	receivedFromShare := true
 	if versioned, ok := store.(mediaVersionStore); ok {
 		if source.Bytes <= 0 || source.Bytes > mediaSizeLimit(source.ContentType) {
 			return model.Media{}, errors.New("分享素材大小无效")
@@ -328,7 +403,7 @@ func (transfer *canvasShareTransfer) copyMedia(ctx context.Context, sourceID str
 			return model.Media{}, errors.New("分享素材格式无效")
 		}
 		expiry := time.Now().Add(24 * time.Hour)
-		item := model.Media{ID: newID("media"), OwnerUID: recipientUID, Source: model.MediaSourceUpload, ObjectKey: privateImageObjectKey(recipientUID, model.MediaSourceUpload, extension, time.Now()), ContentType: source.ContentType, Bytes: source.Bytes, Width: source.Width, Height: source.Height, Duration: source.Duration, Filename: source.Filename, Title: source.Title, CreatedAt: now(), ExpiresAt: &expiry}
+		item := model.Media{ID: newID("media"), OwnerUID: recipientUID, Source: model.MediaSourceUpload, ReceivedFromShare: &receivedFromShare, ObjectKey: privateImageObjectKey(recipientUID, model.MediaSourceUpload, extension, time.Now()), ContentType: source.ContentType, Bytes: source.Bytes, Width: source.Width, Height: source.Height, Duration: source.Duration, Filename: source.Filename, Title: source.Title, CreatedAt: now(), ExpiresAt: &expiry}
 		if _, err := repository.SaveMedia(item, ctx); err != nil {
 			return model.Media{}, err
 		}
@@ -358,7 +433,7 @@ func (transfer *canvasShareTransfer) copyMedia(ctx context.Context, sourceID str
 			return model.Media{}, errors.New("当前存储不支持视频复制")
 		}
 		key := privateImageObjectKey(recipientUID, model.MediaSourceUpload, "mp4", time.Now())
-		item := model.Media{ID: newID("media"), OwnerUID: recipientUID, Source: model.MediaSourceUpload, ObjectKey: key, ContentType: source.ContentType, Bytes: metadata.Bytes, Width: source.Width, Height: source.Height, Duration: source.Duration, Filename: source.Filename, Title: source.Title, CreatedAt: now(), ExpiresAt: &expiresAt}
+		item := model.Media{ID: newID("media"), OwnerUID: recipientUID, Source: model.MediaSourceUpload, ReceivedFromShare: &receivedFromShare, ObjectKey: key, ContentType: source.ContentType, Bytes: metadata.Bytes, Width: source.Width, Height: source.Height, Duration: source.Duration, Filename: source.Filename, Title: source.Title, CreatedAt: now(), ExpiresAt: &expiresAt}
 		if _, err := repository.SaveMedia(item, ctx); err != nil {
 			return model.Media{}, err
 		}
@@ -385,7 +460,7 @@ func (transfer *canvasShareTransfer) copyMedia(ctx context.Context, sourceID str
 		return model.Media{}, errors.New("分享图片格式无效")
 	}
 	key := privateImageObjectKey(recipientUID, model.MediaSourceUpload, extension, time.Now())
-	item := model.Media{ID: newID("media"), OwnerUID: recipientUID, Source: model.MediaSourceUpload, ObjectKey: key, ContentType: source.ContentType, Bytes: int64(len(data)), Width: source.Width, Height: source.Height, Filename: source.Filename, Title: source.Title, CreatedAt: now(), ExpiresAt: &expiresAt}
+	item := model.Media{ID: newID("media"), OwnerUID: recipientUID, Source: model.MediaSourceUpload, ReceivedFromShare: &receivedFromShare, ObjectKey: key, ContentType: source.ContentType, Bytes: int64(len(data)), Width: source.Width, Height: source.Height, Filename: source.Filename, Title: source.Title, CreatedAt: now(), ExpiresAt: &expiresAt}
 	if _, err := repository.SaveMedia(item, ctx); err != nil {
 		return model.Media{}, err
 	}
