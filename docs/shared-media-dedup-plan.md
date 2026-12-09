@@ -1,6 +1,6 @@
 # 历史副本素材去重：补充说明
 
-本文是 [canvas-copy-shared-media-plan.md](canvas-copy-shared-media-plan.md) 的补充，对应其中的阶段 4。主方案解决以后的发送。本文解决已经存在的重复文件。
+本文是 [canvas-copy-shared-media-plan.md](canvas-copy-shared-media-plan.md) 的补充，对应其中的阶段 4。共用文件的做法已改为 [shared-media-reference-plan.md](shared-media-reference-plan.md)：多条素材记录指向同一个文件，不再新建文件记录表。本文里依赖文件记录表的部分以那份文档为准。主方案解决以后的发送。本文解决已经存在的重复文件。
 
 状态：建议稿，未实现。写于 2026-12-03。
 
@@ -16,7 +16,7 @@
 |---|---|
 | 「发送副本」为每个收件人、每个素材新建一条素材记录和一份 OSS 文件 | `service/canvas_share.go` 的 `copyCanvasShareMedia` |
 | 副本没有记录它是从哪个素材复制来的 | `model/media.go`，没有来源字段 |
-| 副本是正常使用中的文件。收件人删掉画布后，它会过期并被回收 | `repository/media.go` 的到期清理 |
+| 副本是正常使用中的文件。收件人从画布里移除节点后，它会过期并被回收。**删除整张画布不会触发回收**，见 [shared-media-reference-plan.md](shared-media-reference-plan.md) 第 5.1 节 | `repository/canvas_media.go`、`repository/canvas_project.go` |
 | 所有文件都由单次写入或 OSS 复制产生，代码里没有分片上传 | `service/image_store.go`、`service/media.go` |
 | 版本和校验值绑定在 2026-09-16 上线。分享功能在 2026-09-03 上线。这之间的副本可能没有记录校验值 | `service/media_version.go`，提交 `9f635f6` |
 | 删除文件时会删掉这个文件名下的全部版本 | `service/image_store.go` 的 `DeleteObjectVersions` |
