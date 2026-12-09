@@ -66,9 +66,9 @@ func TestReleaseWorkflowBuildsAndDeploysPrivateImageSecurely(t *testing.T) {
 	workflow := readDeploymentFile(t, ".github/workflows/docker-image.yml")
 	for _, expected := range []string{
 		"go test ./...",
-		"git bundle create",
-		"checkout --detach '$DEPLOY_SHA'",
-		"'$release_dir.bundle' HEAD",
+		`"deploy $DEPLOY_SHA"`,
+		"unsupported release command",
+		"install-production-release-gate.sh",
 		"postgres:17-alpine",
 		"TEST_DATABASE_DSN",
 		"pg_isready",
@@ -95,14 +95,27 @@ func TestReleaseWorkflowBuildsAndDeploysPrivateImageSecurely(t *testing.T) {
 		"StrictHostKeyChecking=yes",
 		"IdentitiesOnly=yes",
 		"UserKnownHostsFile=\"$known_hosts_file\"",
-		"/program/apps/infinite-canvas/releases/$DEPLOY_SHA",
 	} {
 		if !strings.Contains(workflow, expected) {
 			t.Fatalf("release workflow missing %q", expected)
 		}
 	}
-	if strings.Contains(workflow, "ssh-keyscan") || strings.Contains(workflow, "fetch origin") || strings.Contains(workflow, "git pull") {
-		t.Fatal("release workflow must not weaken host verification or require server Git credentials")
+	for _, forbidden := range []string{"ssh-keyscan", "git bundle create", "$release_dir/scripts/deploy-production.sh"} {
+		if strings.Contains(workflow, forbidden) {
+			t.Fatalf("release workflow must use the fixed server gate, found %q", forbidden)
+		}
+	}
+	gate := readDeploymentFile(t, "scripts/production-release-gate.sh")
+	for _, expected := range []string{
+		"SSH_ORIGINAL_COMMAND",
+		"fetch -q --no-tags https://github.com/dijia1/infinite-canvas.git refs/heads/main",
+		`rev-parse FETCH_HEAD) == "$target"`,
+		`require_release_floor "$work/release" "$target"`,
+		`checkout -q --detach "$target"`,
+	} {
+		if !strings.Contains(gate, expected) {
+			t.Fatalf("production gate missing %q", expected)
+		}
 	}
 }
 
