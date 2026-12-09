@@ -79,14 +79,25 @@ func (store *canvasShareHeadCountingStore) HeadVersion(ctx context.Context, key,
 }
 
 func TestMissingMediaVersionDoesNotFallBackToCurrent(t *testing.T) {
-	store, item := versionIdentityFixture(t, "gone")
-	_, err := mediaAccess(context.Background(), store, item)
-	if !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("missing version silently accepted: %v", err)
+	ctx := t.Context()
+	objects, item := versionIdentityFixture(t, "gone")
+	store := &canvasShareHeadCountingStore{versionedTaskInputStore: objects}
+	access, err := mediaAccess(ctx, store, item)
+	if err != nil || store.headCalls != 0 {
+		t.Fatalf("signing a bound version made %d HEAD requests: %v", store.headCalls, err)
+	}
+	for _, address := range []string{access.URL, access.PreviewURL} {
+		parsed, err := url.Parse(address)
+		if err != nil || parsed.Query().Get("versionId") != item.ObjectVersionID {
+			t.Fatalf("missing version silently replaced: %q / %v", address, err)
+		}
 	}
 	transfer := canvasShareTransfer{store: store, sources: map[string]model.Media{item.ID: item}}
-	if _, err = transfer.copyMedia(context.Background(), item.ID, newID("recipient")); !errors.Is(err, os.ErrNotExist) {
+	if _, err = transfer.copyMedia(ctx, item.ID, newID("recipient")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("share missing version: %v", err)
+	}
+	if _, err := videoDownloadAccess(ctx, store, item, "missing.mp4"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("download missing version: %v", err)
 	}
 }
 

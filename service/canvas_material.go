@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/basketikun/infinite-canvas/config"
 	"github.com/basketikun/infinite-canvas/model"
@@ -65,11 +66,33 @@ func canvasMediaIDLists(media, public map[string]bool) ([]string, []string) {
 	return ids, publicIDs
 }
 
+type canvasMediaAccessStats struct {
+	media, unbound, signingFailures int
+}
+
+func (stats *canvasMediaAccessStats) observe(item model.Media, versioned bool, err error) {
+	stats.media++
+	if versioned && !hasBoundMediaVersion(item) {
+		stats.unbound++
+	}
+	if err != nil {
+		stats.signingFailures++
+	}
+}
+
+func (stats *canvasMediaAccessStats) log(operation, projectID string, started time.Time) {
+	log.Printf("canvas_media_access operation=%s project_id=%q media_count=%d unbound_count=%d signing_failures=%d duration_ms=%d",
+		operation, projectID, stats.media, stats.unbound, stats.signingFailures, time.Since(started).Milliseconds())
+}
+
 func ListCanvasMaterials(ctx context.Context, scope repository.CanvasScope, favoritesOnly bool) ([]CanvasMaterialView, error) {
+	started := time.Now()
 	project, err := GetSharedCanvas(scope)
 	if err != nil {
 		return nil, err
 	}
+	var stats canvasMediaAccessStats
+	defer stats.log("materials", scope.ProjectID, started)
 	refs, public, mutedOrigins, err := repository.CanvasMaterialReferences(project.Document)
 	if err != nil {
 		return nil, err
@@ -143,6 +166,7 @@ func ListCanvasMaterials(ctx context.Context, scope repository.CanvasScope, favo
 	if err != nil {
 		return nil, err
 	}
+	_, versioned := store.(mediaVersionStore)
 	names := make(map[string]string)
 	add := func(item model.Media, image model.PublicImage) error {
 		view := CanvasMaterialView{ID: item.ID, MediaID: item.ID, Source: string(item.Source), Title: item.Title, Filename: item.Filename, CreatedAt: item.CreatedAt,
@@ -178,6 +202,7 @@ func ListCanvasMaterials(ctx context.Context, scope repository.CanvasScope, favo
 		}
 		// A missing preview must not hide other valid assets in this canvas.
 		access, err := scopedCanvasMediaAccess(ctx, scope, store, item, view.ID, false, "")
+		stats.observe(item, versioned, err)
 		if err == nil {
 			view.PreviewURL = access.PreviewURL
 		} else {
@@ -213,10 +238,13 @@ func ListCanvasMaterials(ctx context.Context, scope repository.CanvasScope, favo
 // CanvasGraphMediaAccess signs the current document's media with a single
 // scope check and document read. Sidebar-only uploads use their own access flow.
 func CanvasGraphMediaAccess(ctx context.Context, scope repository.CanvasScope) (map[string]MediaAccess, error) {
+	started := time.Now()
 	project, err := GetSharedCanvas(scope)
 	if err != nil {
 		return nil, err
 	}
+	var stats canvasMediaAccessStats
+	defer stats.log("graph", scope.ProjectID, started)
 	refs, public, err := repository.CanvasVisibleMaterialIDs(project.Document)
 	if err != nil {
 		return nil, err
@@ -234,8 +262,10 @@ func CanvasGraphMediaAccess(ctx context.Context, scope repository.CanvasScope) (
 	if err != nil {
 		return nil, err
 	}
+	_, versioned := store.(mediaVersionStore)
 	add := func(id string, item model.Media) {
 		access, err := scopedCanvasMediaAccess(ctx, scope, store, item, id, false, "")
+		stats.observe(item, versioned, err)
 		if err != nil {
 			log.Printf("canvas graph media unavailable project_id=%q media_id=%q error_type=%T", scope.ProjectID, item.ID, err)
 			return

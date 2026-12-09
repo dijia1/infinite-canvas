@@ -3,9 +3,10 @@ package service
 import (
 	"context"
 	"errors"
+	"time"
+
 	"github.com/basketikun/infinite-canvas/model"
 	"github.com/basketikun/infinite-canvas/repository"
-	"time"
 )
 
 // Local files have no object generations. OSS media operations require both
@@ -18,6 +19,10 @@ type mediaVersionStore interface {
 type mediaVersionIdentityError struct{ safeMessageError }
 
 func (err mediaVersionIdentityError) Unwrap() error { return err.safeMessageError }
+
+func hasBoundMediaVersion(item model.Media) bool {
+	return item.ObjectVersionID != "" && item.ObjectETag != ""
+}
 
 func bindMediaVersion(ctx context.Context, store versionedImageStore, item model.Media) (model.Media, error) {
 	var metadata imageObjectMetadata
@@ -33,7 +38,7 @@ func bindMediaVersion(ctx context.Context, store versionedImageStore, item model
 	if metadata.VersionID == "" || metadata.ETag == "" || (item.ObjectETag != "" && item.ObjectETag != metadata.ETag) {
 		return model.Media{}, mediaVersionIdentityError{safeMessageError{message: "媒体版本校验失败，请重新上传"}}
 	}
-	if item.ObjectVersionID != "" && item.ObjectETag != "" {
+	if hasBoundMediaVersion(item) {
 		return item, nil
 	}
 	bound, err := repository.BindMediaObjectIdentity(ctx, item.ID, item.ObjectKey, metadata.VersionID, metadata.ETag)

@@ -319,7 +319,7 @@ func TestImageTaskWorkerSignsThePreparedSnapshotVersion(t *testing.T) {
 	}
 }
 
-func (store *versionedTaskInputStore) SignedMediaURL(ctx context.Context, key, version, process, disposition string) (string, time.Time, error) {
-	address, expires, err := store.SignedURLVersion(ctx, key, version, time.Hour)
-	return address + "&x-oss-process=" + url.QueryEscape(process) + "&response-content-disposition=" + url.QueryEscape(disposition), expires, err
+func (*versionedTaskInputStore) SignedMediaURL(_ context.Context, key, version, process, disposition string) (string, time.Time, error) {
+	params := url.Values{"versionId": {version}, "x-oss-process": {process}, "response-content-disposition": {disposition}}
+	return "https://signed.example/" + key + "?" + params.Encode(), time.Now().Add(time.Hour), nil
 }

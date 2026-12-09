@@ -565,11 +565,15 @@ func mediaAccess(ctx context.Context, store imageStore, item model.Media) (Media
 func signMediaAccess(ctx context.Context, store imageStore, item model.Media) (MediaAccess, error) {
 	sign := func(process string) (string, time.Time, error) { return store.SignedURL(ctx, item.ObjectKey, process) }
 	if versioned, ok := store.(mediaVersionStore); ok {
-		bound, err := bindMediaVersion(ctx, versioned, item)
-		if err != nil {
-			return MediaAccess{}, err
+		// Signing can use the stored version identity directly. Operations that
+		// read or copy the object still verify its identity with bindMediaVersion.
+		if !hasBoundMediaVersion(item) {
+			bound, err := bindMediaVersion(ctx, versioned, item)
+			if err != nil {
+				return MediaAccess{}, err
+			}
+			item = bound
 		}
-		item = bound
 		sign = func(process string) (string, time.Time, error) {
 			return versioned.SignedMediaURL(ctx, item.ObjectKey, item.ObjectVersionID, process, "")
 		}
