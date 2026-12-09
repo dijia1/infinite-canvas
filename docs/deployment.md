@@ -115,7 +115,7 @@ docker logout ghcr.io
 ghcr.io/dijia1/infinite-canvas:sha-<GITHUB_SHA>
 ```
 
-随后部署 Job 通过严格 known-host 校验连接服务器，上传该 SHA 对应的 Compose 与部署脚本，临时登录 GHCR、拉取指定镜像并重建唯一的 `app` 服务。
+部署 Job 使用受限 SSH 密钥连接服务器，由固定发布入口从 GitHub 读取 `main` 的提交。入口核对请求 SHA、最低版本和可回退镜像，再临时登录 GHCR，拉取通过验证的镜像并重建唯一的 `app` 服务。旧工作流的任意 SSH 命令会在调动容器前被拒绝。
 
 手动触发的工作流也只有 `main` 分支可以执行生产部署。发布前检查当前记录的 Compose、唯一应用容器的镜像引用及镜像 ID，任何不一致都会停止发布。目标镜像标签中的 SHA 必须与发布 SHA 完全一致。
 
@@ -127,6 +127,12 @@ ghcr.io/dijia1/infinite-canvas:sha-<GITHUB_SHA>
 仍在运行但不健康、异常退出、OOM、暂停（`docker pause`）、重启中、容器缺失或存在多个匹配容器时均拒绝发布，不自动绕过校验。为故障止血而执行 `docker stop infinite-canvas` 后，可以保持停止状态推送修复；不要为通过部署前置检查而先启动故障旧版。
 
 部署后最多检查 90 次健康状态，间隔 2 秒，总等待窗口约 180 秒（单次 Docker 或 HTTP 命令可能跨过截止时间）。网关请求连接超时 3 秒、总超时 5 秒、响应上限 4 KiB。只有目标容器身份、Docker healthcheck 和完整网关健康检查均通过后才更新发布记录。部署或记录更新失败时，按上述起始状态恢复并返回失败；恢复失败会输出需要人工介入的错误。不会跳过当前版本而回退到更早的 previous。数据库在启动目标容器前通过独立迁移入口执行 GORM 扩展迁移；应用镜像回滚不会回退数据库 schema 或数据。
+
+### 共用素材的最低版本
+
+生产回退底线为已通过验证的 `0323eeb`。最低 SHA 保存在 `/program/data/infinite-canvas/infinite-canvas-release.minimum-sha`，固定入口位于同目录下的 `release-gate`。入口与发布目录分开。目标提交或当前健康版本低于底线时，部署停止。自动恢复继续使用发布前的健康镜像，并检查同一个底线。
+
+首次安装通过 Actions 的生产环境暂存 SSH 公钥 `CANVAS_RELEASE_GATE_INSTALL_PUBLIC_KEY` 和对应私钥 `CANVAS_RELEASE_GATE_STAGED_PRIVATE_KEY`。第一轮由原密钥执行版本化安装程序，再由暂存密钥发布。确认受限密钥可发布后，将它替换为生产环境的 `DEPLOY_SSH_PRIVATE_KEY`，删除两项暂存配置。以后生产 Actions 在发布前检查该密钥已无法运行普通 SSH 命令。调整共用发送开关时保留最低版本文件。
 
 ## 共享画布首次发布与回滚
 
@@ -185,7 +191,7 @@ Portal 验收应分别验证：未登录用户跳转登录页、无权限用户�
 
 应用启动只连接数据库，结构和旧媒体数据迁移必须显式运行 `go run ./cmd/migrate`，镜像中使用 `/app/migrate`。开发环境首次启动也先运行该命令。迁移可重复执行；普通流水线只执行兼容旧版本的扩展迁移。最早只有 `id` 主键的 canvas_projects 会被迁移入口拒绝，必须另排维护窗口升级主键，不能混入普通发布。
 
-Actions 以完整 commit SHA 构建镜像，通过 Git bundle 向独立 releases/SHA 目录传输同一提交并 detached checkout。发布脚本要求目标和基线目录 HEAD 精确一致且跟踪文件干净，先校验当前容器与公开 HTTPS 网关，再拉取目标镜像、运行独立迁移、启动并验证目标。网关响应由 Node JSON 解析器验证 HTTP 200 和严格布尔 `ok: true`，不携带会话且不跟随重定向。失败恢复基线配置与镜像并返回非零；未初始化或不健康的基线会拒绝普通发布。首次发布须在受控窗口完成健康验证后运行 initialize-release-state.sh，不会自动用当前未知镜像推断基线。
+Actions 以完整 commit SHA 构建镜像。服务器固定入口从 GitHub 读取同一提交，在独立的 releases/SHA 目录创建 detached checkout。发布脚本要求目标和基线目录 HEAD 精确一致且跟踪文件干净，先校验当前容器与公开 HTTPS 网关，再拉取目标镜像、运行独立迁移、启动并验证目标。网关响应由 Node JSON 解析器验证 HTTP 200 和严格布尔 `ok: true`，不携带会话且不跟随重定向。失败恢复基线配置与镜像并返回非零；未初始化或不健康的基线会拒绝普通发布。首次发布须在受控窗口完成健康验证后运行 initialize-release-state.sh，不会自动用当前未知镜像推断基线。
 
 运行 `node --test scripts/deployment.test.mjs scripts/check-gateway-health.test.mjs` 验证隔离发布模拟，不操作真实 Docker 服务。
 

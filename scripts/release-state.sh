@@ -4,12 +4,21 @@ APP_DIR=${INFINITE_CANVAS_APP_DIR:-/program/apps/infinite-canvas}
 STATE_DIR=${INFINITE_CANVAS_RELEASE_STATE_DIR:-/program/data/infinite-canvas}
 STATE_FILE="$STATE_DIR/infinite-canvas-release.last-known-good"
 LOCK_FILE="$STATE_DIR/infinite-canvas-release.lock"
+RELEASE_FLOOR_FILE="$STATE_DIR/infinite-canvas-release.minimum-sha"
 IMAGE_REPOSITORY=ghcr.io/dijia1/infinite-canvas
 
 valid_release() {
   [[ $1 =~ ^[0-9a-f]{40}$ && $2 == "$IMAGE_REPOSITORY:sha-$1" && $3 == "$APP_DIR/releases/$1" && -f "$3/docker-compose.yml" ]] || return 1
   [[ $(git -C "$3" rev-parse HEAD 2>/dev/null) == "$1" ]] || return 1
   git -C "$3" diff --quiet && git -C "$3" diff --cached --quiet
+}
+
+require_release_floor() {
+  local repository=$1 sha=$2 floor
+  [[ -f $RELEASE_FLOOR_FILE ]] || return 1
+  floor=$(cat "$RELEASE_FLOOR_FILE") || return 1
+  [[ $floor =~ ^[0-9a-f]{40}$ && $sha =~ ^[0-9a-f]{40}$ ]] || return 1
+  git -C "$repository" merge-base --is-ancestor "$floor" "$sha" 2>/dev/null
 }
 
 read_state() {

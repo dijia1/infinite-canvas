@@ -78,7 +78,12 @@ wait_for_healthy() {
   return 1
 }
 
+check_configured_release_floor() {
+  [[ ! -e $RELEASE_FLOOR_FILE ]] || require_release_floor "$1" "$2"
+}
+
 rollback() {
+  check_configured_release_floor "$LAST_GOOD_RELEASE" "$LAST_GOOD_SHA" || { echo "rollback release is below the release floor" >&2; return 1; }
   echo "target deployment failed; restoring $LAST_GOOD_SHA" >&2
   docker pull "$LAST_GOOD_IMAGE" &&
   compose "$LAST_GOOD_RELEASE" "$LAST_GOOD_IMAGE" config -q &&
@@ -94,6 +99,7 @@ initialize_release_state() {
   [[ $initialize_image =~ ^ghcr\.io/dijia1/infinite-canvas:sha-[0-9a-f]{40}$ ]] || { echo "invalid image reference" >&2; exit 64; }
   [[ $initialize_release == "$APP_DIR/releases/$initialize_sha" && -f "$initialize_release/docker-compose.yml" && -f "$ENV_FILE" ]] || { echo "invalid initial release" >&2; exit 64; }
   valid_release "$initialize_sha" "$initialize_image" "$initialize_release" || exit 64
+  check_configured_release_floor "$initialize_release" "$initialize_sha" || exit 65
   [[ ! -f $STATE_FILE ]] || { echo "last-known-good state already exists" >&2; exit 65; }
   compose "$initialize_release" "$initialize_image" config -q || exit 69
   wait_for_healthy "$initialize_release" "$initialize_image" || { echo "initial release is not healthy" >&2; exit 69; }
@@ -103,6 +109,8 @@ initialize_release_state() {
 main() {
   valid_release "$DEPLOY_SHA" "$TARGET_IMAGE" "$RELEASE_DIR" || { echo "target commit is unavailable or release checkout is dirty" >&2; exit 66; }
   read_state || { echo "no valid last-known-good release; initialize after a controlled first release" >&2; exit 69; }
+  check_configured_release_floor "$RELEASE_DIR" "$DEPLOY_SHA" || { echo "target release is below the release floor" >&2; exit 65; }
+  check_configured_release_floor "$LAST_GOOD_RELEASE" "$LAST_GOOD_SHA" || { echo "current release is below the release floor" >&2; exit 65; }
   compose "$LAST_GOOD_RELEASE" "$LAST_GOOD_IMAGE" config -q || exit 69
   services_healthy "$LAST_GOOD_RELEASE" "$LAST_GOOD_IMAGE" && gateway_healthy "$LAST_GOOD_RELEASE" "$LAST_GOOD_IMAGE" || {
     echo "current release or Gateway is unhealthy; refusing deployment" >&2; exit 69;

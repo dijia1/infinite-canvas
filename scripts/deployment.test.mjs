@@ -14,9 +14,11 @@ async function fixture(t, fault = '') {
  t.after(() => rm(root, { recursive: true, force: true }));
  const repo = join(root,'repo'), appDir=join(root,'app'), stateDir=join(root,'state'), bin=join(root,'bin');
  await Promise.all([repo,appDir,stateDir,bin].map(p=>mkdir(p,{recursive:true})));
- command('git',['init','-q',repo]);
+ command('git',['init','-q','-b','main',repo]);
  const git=args=>command('git',['-C',repo,...args]);
  git(['config','user.email','deploy-test@invalid.local']);git(['config','user.name','Deployment Test']);
+ await mkdir(join(repo,'scripts'));
+ await writeFile(join(repo,'scripts','deploy-production.sh'),`#!/usr/bin/env bash\nprintf 'forwarded deploy %s\\n' "$1"\n`,{mode:0o755});
  const shas=[];
  for(let i=0;i<3;i++){await writeFile(join(repo,'docker-compose.yml'), 'services: {}\n# '+i);git(['add','.']);git(['commit','-qm','release '+i]);shas.push(git(['rev-parse','HEAD']));}
  const [old,baseline,target]=shas;
@@ -42,6 +44,7 @@ if(a[0]==='compose'){
  if(cmd==='up'){if(m.fault==='up'&&image===m.target)fail();m.active=image;fs.writeFileSync(p,JSON.stringify(m));out('');}
  fail();
 }
+if(a[0]==='login')out('');
 if(a[0]==='pull'){if(m.fault==='pull'&&a[1]===m.target)fail();out('');}
 if(a[0]==='image'&&a[1]==='inspect')out(imageId(a.at(-1)));
 if(a[0]==='inspect'){
@@ -61,8 +64,14 @@ fail();
  await writeFile(join(bin,'docker'),mock.replace("if(a[0]==='image'&&a[1]==='inspect')out(imageId(a.at(-1)));", "if(a[0]==='image'&&a[1]==='inspect')out(a.at(-1).endsWith('f'.repeat(40))?'id-garbage':imageId(a.at(-1)));"),{mode:0o755});
  const env={...process.env,PATH:bin+':'+process.env.PATH,[prefix+'_APP_DIR']:appDir,[prefix+'_RELEASE_STATE_DIR']:stateDir,[prefix+'_MEDIA_DIR']:join(root,'media'),MOCK_MODEL:modelFile,MOCK_ACTIONS:actionsFile,DEPLOY_HEALTH_ATTEMPTS:'1',DEPLOY_HEALTH_INTERVAL:'0'};
  const deploy=()=>spawnSync('bash',[join(source,'deploy-production.sh'),target,image(target),join(appDir,'releases',target)],{env,encoding:'utf8'});
+ const gate=request=>spawnSync('bash',[join(source,'production-release-gate.sh')],{
+  env:{...env,SSH_ORIGINAL_COMMAND:request,GIT_CONFIG_COUNT:'1',
+   GIT_CONFIG_KEY_0:'url.'+repo+'.insteadOf',GIT_CONFIG_VALUE_0:'https://github.com/dijia1/infinite-canvas.git'},
+  input:'test-user\nlocal-fixture-token\n',encoding:'utf8',
+ });
+ const floorFile=join(stateDir,app+'-release.minimum-sha');
  const actions=async()=>{try{return(await readFile(actionsFile,'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);}catch{return[];}};
- return {root,repo,appDir,stateDir,stateFile,baselineState,old,baseline,target,image,deploy,actions,model:async()=>JSON.parse(await readFile(modelFile,'utf8'))};
+ return {root,repo,appDir,stateDir,stateFile,baselineState,old,baseline,target,image,deploy,actions,gate,floorFile,model:async()=>JSON.parse(await readFile(modelFile,'utf8'))};
 }
 test('successful release migrates before up and records current/previous atomically',async t=>{
  const f=await fixture(t),r=f.deploy();assert.equal(r.status,0,r.stderr);
@@ -93,4 +102,65 @@ test('cleanup protects baseline, target, stopped containers and other repositori
  const f=await fixture(t),r=f.deploy();assert.equal(r.status,0,r.stderr);
  const removed=(await f.actions()).filter(x=>x.args[0]==='image'&&x.args[1]==='rm').map(x=>x.args[2]);
  assert.deepEqual(removed,[f.image('f'.repeat(40))]);
+});
+
+test('release gate fails closed without a floor and blocks commands from old workflows',async t=>{
+ const f=await fixture(t);
+ assert.notEqual(f.gate('check '+f.baseline).status,0);
+ await writeFile(f.floorFile,f.baseline+'\n');
+ const rejected=f.gate('mkdir -p /program/apps/infinite-canvas/releases');
+ assert.equal(rejected.status,65);
+ assert.match(rejected.stderr,/unsupported release command/);
+ assert.equal(f.gate('check '+f.baseline).status,0);
+ assert.equal(f.gate('check '+f.old).status,65);
+ assert.deepEqual(await f.actions(),[]);
+});
+
+test('release gate rejects a request that differs from GitHub main before contacting Docker',async t=>{
+ const f=await fixture(t);
+ await writeFile(f.floorFile,f.baseline+'\n');
+ const rejected=f.gate('deploy '+f.old);
+ assert.equal(rejected.status,65,rejected.stderr);
+ assert.match(rejected.stderr,/not the current main/);
+ assert.deepEqual(await f.actions(),[]);
+});
+
+test('release gate refuses an official main that has fallen below the floor',async t=>{
+ const f=await fixture(t);
+ await writeFile(f.floorFile,f.baseline+'\n');
+ command('git',['-C',f.repo,'update-ref','refs/heads/main',f.old]);
+ const rejected=f.gate('deploy '+f.old);
+ assert.equal(rejected.status,65,rejected.stderr);
+ assert.match(rejected.stderr,/below the release floor/);
+ assert.deepEqual(await f.actions(),[]);
+});
+
+test('release gate accepts an eligible main and calls deployment for its verified SHA',async t=>{
+ const f=await fixture(t);
+ await writeFile(f.floorFile,f.baseline+'\n');
+ const result=f.gate('deploy '+f.target);
+ assert.equal(result.status,0,result.stderr);
+ assert.match(result.stdout,new RegExp('forwarded deploy '+f.target));
+ assert.deepEqual((await f.actions()).map(action=>action.args[0]),['login']);
+});
+
+test('deployment refuses to start when a failed publish would return to a below-floor baseline',async t=>{
+ const f=await fixture(t);
+ await writeFile(f.floorFile,f.target+'\n');
+ const gate=f.gate('deploy '+f.target);
+ assert.match(gate.stderr,/current release is below the release floor/);
+ const r=f.deploy();
+ assert.equal(r.status,65,r.stderr);
+ assert.match(r.stderr,/current release is below the release floor/);
+ assert.deepEqual(await f.actions(),[]);
+});
+
+
+test('failed deployment can restore the current image when it meets the release floor',async t=>{
+ const f=await fixture(t,'up');
+ await writeFile(f.floorFile,f.baseline+'\n');
+ const result=f.deploy();
+ assert.equal(result.status,1,result.stderr);
+ assert.equal((await f.model()).active,f.image(f.baseline));
+ assert.ok((await f.actions()).some(action=>action.args.includes('up')&&action.image===f.image(f.baseline)));
 });

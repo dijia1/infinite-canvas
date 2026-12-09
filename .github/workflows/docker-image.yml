@@ -42,7 +42,7 @@ jobs:
 
       - name: Validate release scripts and Compose
         run: |
-          bash -n scripts/deploy-production.sh scripts/initialize-release-state.sh scripts/release-state.sh scripts/cleanup-release-images.sh
+          bash -n scripts/deploy-production.sh scripts/initialize-release-state.sh scripts/release-state.sh scripts/cleanup-release-images.sh scripts/production-release-gate.sh scripts/install-production-release-gate.sh
           env_file=$(mktemp)
           trap 'rm -f "$env_file"' EXIT
           OSS_REGION=cn-hongkong INFINITE_CANVAS_IMAGE=ghcr.io/dijia1/infinite-canvas:sha-${{ github.sha }} INFINITE_CANVAS_ENV_FILE="$env_file" docker compose --env-file "$env_file" config -q
@@ -127,16 +127,17 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Upload release configuration and deploy immutable image
+      - name: Deploy immutable image through the production release gate
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          GATE_INSTALL_PUBLIC_KEY: ${{ vars.CANVAS_RELEASE_GATE_INSTALL_PUBLIC_KEY }}
+          GATE_STAGED_PRIVATE_KEY: ${{ secrets.CANVAS_RELEASE_GATE_STAGED_PRIVATE_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
           GHCR_READ_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USERNAME: ${{ github.actor }}
           DEPLOY_SHA: ${{ github.sha }}
-          INFINITE_CANVAS_IMAGE: ghcr.io/${{ github.repository }}:sha-${{ github.sha }}
         run: |
           set -Eeuo pipefail
           for name in DEPLOY_HOST DEPLOY_USER DEPLOY_SSH_PRIVATE_KEY DEPLOY_KNOWN_HOSTS GHCR_READ_TOKEN; do
@@ -155,24 +156,25 @@ jobs:
             -o StrictHostKeyChecking=yes
             -o UserKnownHostsFile="$known_hosts_file"
           )
-          release_dir="/program/apps/infinite-canvas/releases/$DEPLOY_SHA"
-          bundle=$(mktemp)
-          trap 'rm -f "$key_file" "$known_hosts_file" "$bundle"' EXIT
-          git bundle create "$bundle" HEAD
-          ssh "${ssh_options[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '/program/apps/infinite-canvas/releases'; cat > '$release_dir.bundle'" < "$bundle"
-          ssh "${ssh_options[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "
-            set -Eeuo pipefail
-            mkdir -p '$release_dir'
-            git -C '$release_dir' init -q
-            git -C '$release_dir' diff --quiet && git -C '$release_dir' diff --cached --quiet
-            git -C '$release_dir' fetch --no-tags '$release_dir.bundle' HEAD
-            git -C '$release_dir' checkout --detach '$DEPLOY_SHA'
-            git -C '$release_dir' rev-parse HEAD | grep -Fx '$DEPLOY_SHA' >/dev/null
-            rm '$release_dir.bundle'
-          "
-          printf '%s' "$GHCR_READ_TOKEN" | ssh "${ssh_options[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "
-            set -Eeuo pipefail
-            trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
-            docker login ghcr.io --username '$GHCR_USERNAME' --password-stdin
-            '$release_dir/scripts/deploy-production.sh' '$DEPLOY_SHA' '$INFINITE_CANVAS_IMAGE' '$release_dir'
-          "
+          if [[ -n $GATE_INSTALL_PUBLIC_KEY ]]; then
+            [[ $GATE_INSTALL_PUBLIC_KEY =~ ^ssh-ed25519\ [A-Za-z0-9+/]+={0,2}$ && -n $GATE_STAGED_PRIVATE_KEY ]]
+            tar -C scripts -cf - install-production-release-gate.sh production-release-gate.sh release-state.sh | \
+              ssh "${ssh_options[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "
+                set -e
+                umask 077
+                installer=\$(mktemp -d)
+                trap 'rm -rf "\$installer"' EXIT
+                tar -xf - -C "\$installer"
+                bash "\$installer/install-production-release-gate.sh" '$GATE_INSTALL_PUBLIC_KEY'
+              "
+            printf '%s\n' "$GATE_STAGED_PRIVATE_KEY" > "$key_file"
+          fi
+
+          if rejection=$(ssh "${ssh_options[@]}" "$DEPLOY_USER@$DEPLOY_HOST" true 2>&1); then
+            echo "production key still permits arbitrary SSH commands" >&2
+            exit 65
+          fi
+          [[ $rejection == *"unsupported release command"* ]] || { printf '%s\n' "$rejection" >&2; exit 65; }
+
+          printf '%s\n' "$GHCR_USERNAME" "$GHCR_READ_TOKEN" | \
+            ssh "${ssh_options[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "deploy $DEPLOY_SHA"
