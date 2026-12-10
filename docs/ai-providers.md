@@ -12,6 +12,18 @@ Maizi 视频创建仅对能确认 POST 尚未发出的临时连接故障重试�
 
 `ImageRequestField.fixedOptions` 表示后台只能从模型声明的选项中启用子集。公开 Schema 保留后台配置顺序，并优先使用仍可用的模型默认值；否则使用首个启用选项。没有该标记的旧模型继续使用后台自定义选项及首项默认值。请求校验使用任务保存的 Schema 快照。
 
+## Gemini Nano Banana 3
+
+在系统配置的「图片供应商」页添加类型 `maizi-nano-banana-3`。填写有此模型调用权限的 MaiziAI API Key、开放比例和人民币每张记录单价。上游型号固定为 `gemini-nano-banana-3`。管理员启用该实例后，画布和自动化流程都可以选择它。
+
+- 首批支持 1K、2K、4K，默认 1K。宽高比默认 1:1，可配置自动、1:1、3:2、2:3、4:3、3:4、5:4、4:5、16:9、9:16、21:9。
+- 思考档位默认中。低、中、高分别对应 `minimal`、`medium`、`high`。
+- 文生图和最多 9 张参考图的改图共用 `https://www.maizitech.ai/v1/images/generations`。参考图传任务快照的短期签名地址。上游每次请求一张，批量使用现有多任务调度。收到任务 ID 后通过 `/v1/tasks/{id}` 获取结果，保存为应用素材。
+- 第一阶段使用普通背景和上游默认输出格式。遮罩不受支持。透明背景和图层拆分单独规划。
+- 8K 在真实 MaiziAI 和 OSS 验收通过后补入可选分辨率。验收时检查返回图片的实际像素、大小、预览和下载。当前单张图片入库上限为 50 MiB。
+
+后台金额继续按人民币配置，账单按 MaiziAI 实际扣费核对。[MaiziAI 模型文档](https://www.maizitech.xyz/docs/image-nano-banana-3)
+
 ## Seedream 5.5
 
 新增后台类型：`maizi-seedream-5-5`，建议模型名称 `seedream-5-5`。

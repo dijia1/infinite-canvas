@@ -56,7 +56,7 @@ func TestMaiziImageOutputPreservesBackgroundChoices(t *testing.T) {
 }
 
 func TestMaiziProviderNormalizesPublicRequestOptions(t *testing.T) {
-	provider, err := newMaiziProvider(json.RawMessage(`{"apiKey":"test-key","model":"gpt-image-2"}`))
+	provider, err := newMaiziProvider(json.RawMessage(`{"apiKey":"test-key","model":"gpt-image-2"}`), maiziGenericModel)
 	if err != nil {
 		t.Fatalf("newMaiziProvider() error = %v", err)
 	}
@@ -118,7 +118,7 @@ func TestMaiziProviderCreatesAsyncTaskWithoutPolling(t *testing.T) {
 }
 
 func TestMaiziProviderUsesCallerDeadlineForAsyncTaskCreation(t *testing.T) {
-	instance, err := newMaiziProvider(json.RawMessage(`{"apiKey":"test-key","model":"gpt-image-2"}`))
+	instance, err := newMaiziProvider(json.RawMessage(`{"apiKey":"test-key","model":"gpt-image-2"}`), maiziGenericModel)
 	if err != nil {
 		t.Fatalf("newMaiziProvider() error = %v", err)
 	}
@@ -396,7 +396,7 @@ func jsonStatusResponse(status int, body string) *http.Response {
 }
 
 func TestMaiziAdministratorAspectRatioSchema(t *testing.T) {
-	raw, err := newMaiziProvider(json.RawMessage(`{"apiKey":"test","model":"model"}`))
+	raw, err := newMaiziProvider(json.RawMessage(`{"apiKey":"test","model":"model"}`), maiziGenericModel)
 	if err != nil {
 		t.Fatal(err)
 	}

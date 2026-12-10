@@ -46,7 +46,13 @@ export function CanvasImageSettingsPopover({ config, onConfigChange, onProviderO
 }
 
 function imageSettingsSummary(config: AiConfig, schema: import("@/lib/image-request-schema").ImageRequestSchema | undefined, options: ImageRequestOptions, quality: string, size: string, count: number, compact = false) {
-    if (compact) return [imageResolutionLabel(schemaOptionString(options, "resolution") || config.resolution), imageOutputFormatLabel(schemaOptionString(options, "outputFormat") || config.outputFormat)].filter(Boolean).join(" · ");
+    if (compact) {
+        const resolution = imageResolutionLabel(schemaOptionString(options, "resolution") || config.resolution);
+        const format = schema && !schema.fields.some((field) => field.key === "outputFormat")
+            ? ""
+            : imageOutputFormatLabel(schemaOptionString(options, "outputFormat") || config.outputFormat);
+        return [resolution, format].filter(Boolean).join(" · ");
+    }
 	if (!schema) return [imageQualityLabel(quality), imageSizeLabel(size), imageResolutionLabel(config.resolution), imageOutputFormatLabel(config.outputFormat), imageBackgroundLabel(config.background), `${count} 张`].filter(Boolean).join(" · ");
 	const fields = schema.fields
 		.map((field) => {

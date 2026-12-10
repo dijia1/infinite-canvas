@@ -155,7 +155,7 @@ func TestMaiziSeedreamNSFWPollsSameEndpointAndNormalizesFailure(t *testing.T) {
 }
 
 func TestMaiziSeedreamNSFWDoesNotChangeOrdinaryRequestPolicy(t *testing.T) {
-	ordinary, err := newMaiziProvider(json.RawMessage(`{"apiKey":"key","model":"ordinary-model"}`))
+	ordinary, err := newMaiziProvider(json.RawMessage(`{"apiKey":"key","model":"ordinary-model"}`), maiziGenericModel)
 	if err != nil {
 		t.Fatal(err)
 	}

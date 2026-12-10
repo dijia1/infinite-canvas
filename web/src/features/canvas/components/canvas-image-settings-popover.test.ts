@@ -24,6 +24,18 @@ test("compact summary follows normalized model options over stale common fields"
     assert.equal(summary(config, schema, normalizeImageRequestOptions(schema, { resolution: "1K", outputFormat: "jpeg" }), "auto", "1:1", 3, true), "1K · JPEG");
 });
 
+test("compact summary omits format when the selected model lets the provider choose it", () => {
+    const schema: ImageRequestSchema = {
+        version: "v1",
+        maxReferenceImages: 9,
+        supportsMask: false,
+        fields: [
+            { key: "resolution", label: "尺寸", type: "select", required: true, default: "4K", options: [{ value: "4K", label: "4K" }] },
+        ],
+    };
+    assert.equal(summary(config, schema, normalizeImageRequestOptions(schema, {}), "auto", "1:1", 3, true), "4K");
+});
+
 test("full image settings retain quality, ratio, size, format, background and count", () => {
     assert.equal(summary(config, undefined, {}, "auto", "1:1", 3), "自动 · 1:1 · 1K · JPEG · 不透明 · 3 张");
 });

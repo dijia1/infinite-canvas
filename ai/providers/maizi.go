@@ -102,17 +102,25 @@ func setImageRequestOption(options ai.ImageRequestOptions, key, value string) {
 	options[key] = encoded
 }
 
-func newMaiziProvider(raw json.RawMessage) (ai.Provider, error) {
+func newMaiziProvider(raw json.RawMessage, model *maiziImageModel) (ai.Provider, error) {
 	var config maiziConfig
 	if err := json.Unmarshal(raw, &config); err != nil {
 		return nil, maiziError{message: "MaiziAI 配置无效"}
 	}
 	config.APIKey = strings.TrimSpace(config.APIKey)
 	config.Model = strings.TrimSpace(config.Model)
-	if config.APIKey == "" || config.Model == "" {
+	if model.FixedModel != "" {
+		if config.Model != "" && config.Model != model.FixedModel {
+			return nil, maiziError{message: "模型名称必须为 " + model.FixedModel}
+		}
+		config.Model = model.FixedModel
+		if config.APIKey == "" {
+			return nil, maiziError{message: "请填写 MaiziAI API Key"}
+		}
+	} else if config.APIKey == "" || config.Model == "" {
 		return nil, maiziError{message: "请填写 MaiziAI API Key 和模型名称"}
 	}
-	return &maiziProvider{config: config, client: &http.Client{}, model: maiziGenericModel}, nil
+	return &maiziProvider{config: config, client: &http.Client{}, model: model}, nil
 }
 
 func (provider *maiziProvider) CreateImageTask(ctx context.Context, request ai.ImageTaskRequest) (ai.ImageTask, error) {
@@ -218,6 +226,11 @@ func (provider *maiziProvider) v1ImageTaskBody(request ai.ImageRequest, referenc
 	}
 	for key, value := range definition.ExtraBody {
 		body[key] = value
+	}
+	for key, option := range definition.BodyOptions {
+		if value := imageRequestOptionString(request.Options, option); value != "" {
+			body[key] = value
+		}
 	}
 	return body
 }
