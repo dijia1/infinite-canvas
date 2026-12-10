@@ -21,7 +21,7 @@ import { WorkflowConfigPanel } from "./workflow-config-panel";
 import { WorkflowMediaPreview } from "./workflow-media-preview";
 import type { LocalImageOperation } from "./workflow-local-images";
 
-export type WorkflowPreviewInput = { key: string; sourceNodeId: string; type: "image" | "video" | "text"; text?: string; mediaId?: string; imageUrl?: string; imageStorageKey?: string; imageError?: string };
+export type WorkflowPreviewInput = { key: string; sourceNodeId: string; type: "image" | "video" | "text"; text?: string; mediaId?: string; videoDuration?: number; imageUrl?: string; imageStorageKey?: string; imageError?: string };
 type ResizeStart = (event: ReactPointerEvent, node: WorkflowNode, corner: CanvasResizeCorner, slot?: WorkflowOutputSlot) => void;
 
 export function WorkflowNodeCard({

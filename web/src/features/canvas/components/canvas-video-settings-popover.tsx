@@ -5,20 +5,25 @@ import { CanvasSettingsSelect, type CanvasSettingsTriggerProps } from "@/compone
 
 import { VideoSettingsPanel, videoResolutionLabel, videoSecondsLabel, videoSizeLabel } from "@/components/video-settings-panel";
 import { canvasThemes } from "@/lib/canvas-theme";
+import { resolveSelectedModel } from "@/lib/model-selection";
 import { useThemeStore } from "@/stores/use-theme-store";
-import type { AiConfig } from "@/stores/use-config-store";
+import { useConfigStore, type AiConfig } from "@/stores/use-config-store";
+import { CanvasVideoCostEstimate, type VideoCostReference } from "./canvas-video-cost-estimate";
 
 type CanvasVideoSettingsPopoverProps = {
     config: AiConfig;
     outputCount?: number;
+    referenceVideos?: VideoCostReference[];
     onOutputCountChange?: (count: number) => void;
     onConfigChange: (key: keyof AiConfig, value: string) => void;
     buttonClassName?: string;
     placement?: CanvasSettingsPlacement;
 } & CanvasSettingsTriggerProps;
 
-export function CanvasVideoSettingsPopover({ config, onConfigChange, outputCount, onOutputCountChange, buttonClassName, placement = "topLeft", buttonIcon, formatSummary = (summary) => summary }: CanvasVideoSettingsPopoverProps) {
+export function CanvasVideoSettingsPopover({ config, onConfigChange, outputCount, referenceVideos = [], onOutputCountChange, buttonClassName, placement = "topLeft", buttonIcon, formatSummary = (summary) => summary }: CanvasVideoSettingsPopoverProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const schema = useConfigStore(({ status }) => resolveSelectedModel(status?.videoModels, config.videoProviderId, status?.defaultVideoModelId)?.videoRequestSchema);
+    const price = schema?.resolutions.find((option) => option.value === config.vquality)?.price;
 
     return (
         <CanvasSettingsPopover
@@ -30,6 +35,9 @@ export function CanvasVideoSettingsPopover({ config, onConfigChange, outputCount
             placement={placement}
         >
             <VideoSettingsPanel config={config} onConfigChange={(key, value) => onConfigChange(key, value)} theme={theme} className="space-y-4" />
+            {schema?.billReferenceVideoDuration && price !== undefined ? (
+                <CanvasVideoCostEstimate price={price} outputSeconds={Number(config.videoSeconds || schema.defaultDuration)} references={referenceVideos} />
+            ) : null}
             {outputCount !== undefined && onOutputCountChange ? (
                 <div className="mt-4 space-y-2">
                     <div className="text-xs" style={{ color: theme.node.muted }}>

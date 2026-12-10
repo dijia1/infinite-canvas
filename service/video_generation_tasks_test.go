@@ -125,7 +125,7 @@ func TestVideoRequestBoundariesAndPriceSnapshot(t *testing.T) {
 	if err := validate(request); err == nil {
 		t.Fatal("four videos accepted")
 	}
-	amount, err := videoTaskAmount(provider, request)
+	amount, err := videoTaskAmount(provider, request, 0)
 	if err != nil || !amount.Equal(decimal.RequireFromString("0.617")) {
 		t.Fatal(amount, err)
 	}
@@ -134,7 +134,7 @@ func TestVideoRequestBoundariesAndPriceSnapshot(t *testing.T) {
 		t.Fatal("snapshot changed")
 	}
 	request.Size = "3:1"
-	if _, err := videoTaskAmount(provider, request); err == nil {
+	if _, err := videoTaskAmount(provider, request, 0); err == nil {
 		t.Fatal("unconfigured ratio accepted")
 	}
 }

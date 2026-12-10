@@ -19,6 +19,7 @@ const apimartVideoBaseURL = "https://api.apimart.ai/v1"
 const apimartSeedance20MiniModel = "seedance-2.0-mini"
 const apimartSeedance25Model = "seedance-2.5"
 const apimartMagi2Model = "magi-2"
+const apimartHappyWanModel = "happywan"
 
 var apimartSeedance20MiniSchema = ai.VideoRequestSchema{
 	Resolutions:       []ai.ImageRequestFieldOption{{Value: "480p", Label: "480p"}, {Value: "720p", Label: "720p"}},
@@ -48,6 +49,17 @@ var apimartMagi2Schema = ai.VideoRequestSchema{
 	SupportsAudio: true, DefaultGenerateAudio: true,
 }
 
+var apimartHappyWanSchema = ai.VideoRequestSchema{
+	Resolutions:       []ai.ImageRequestFieldOption{{Value: "480p", Label: "480p"}, {Value: "720p", Label: "720p"}, {Value: "1080p", Label: "1080p"}},
+	AspectRatios:      []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive"},
+	DefaultResolution: "720p", DefaultAspectRatio: "16:9",
+	// Longer outputs need a live check against the app's video storage limit.
+	MinDuration: 2, MaxDuration: 30, DefaultDuration: 5,
+	MaxReferenceImages: 40, MaxReferenceVideos: 10, MaxReferenceMedia: 40,
+	MinReferenceVideoDuration: 2, MaxReferenceVideoDuration: 45,
+	BillReferenceVideoDuration: true, SupportsAudio: true, DefaultGenerateAudio: true,
+}
+
 type apimartVideoProvider struct {
 	apiKey string
 	client *http.Client
@@ -59,6 +71,7 @@ func init() {
 	registerAPIMartVideo("apimart-video-seedance-2-0-mini", "Seedance 2.0 Mini（APIMart）", apimartSeedance20MiniModel, &apimartSeedance20MiniSchema)
 	registerAPIMartVideo("apimart-video-seedance-2-5", "Seedance 2.5（APIMart）", apimartSeedance25Model, &apimartSeedance25Schema)
 	registerAPIMartVideo("apimart-video-magi-2", "MAGI-2（APIMart）", apimartMagi2Model, &apimartMagi2Schema)
+	registerAPIMartVideo("apimart-video-happywan", "HappyWan（APIMart）", apimartHappyWanModel, &apimartHappyWanSchema)
 }
 
 func registerAPIMartVideo(id, name, model string, schema *ai.VideoRequestSchema) {
@@ -125,6 +138,9 @@ func (p *apimartVideoProvider) CreateVideo(ctx context.Context, request ai.Video
 	if len(request.ImageURLs) > schema.MaxReferenceImages || len(request.VideoURLs) > schema.MaxReferenceVideos || len(request.References) > 0 {
 		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: fmt.Sprintf("最多支持 %d 张参考图和 %d 段参考视频，素材须通过远端地址传入", schema.MaxReferenceImages, schema.MaxReferenceVideos)}
 	}
+	if schema.MaxReferenceMedia > 0 && len(request.ImageURLs)+len(request.VideoURLs) > schema.MaxReferenceMedia {
+		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: fmt.Sprintf("参考图片和视频合计最多 %d 个", schema.MaxReferenceMedia)}
+	}
 	for _, group := range [][]string{request.ImageURLs, request.VideoURLs} {
 		for _, address := range group {
 			u, err := url.Parse(address)
@@ -134,21 +150,23 @@ func (p *apimartVideoProvider) CreateVideo(ctx context.Context, request ai.Video
 		}
 	}
 	payload := struct {
-		Model         string   `json:"model"`
-		Prompt        string   `json:"prompt"`
-		Duration      int      `json:"duration"`
-		Size          string   `json:"size,omitempty"`
-		AspectRatio   string   `json:"aspect_ratio,omitempty"`
-		Resolution    string   `json:"resolution"`
-		GenerateAudio bool     `json:"generate_audio"`
-		ImageURLs     []string `json:"image_urls,omitempty"`
-		VideoURLs     []string `json:"video_urls,omitempty"`
-		ReferenceType string   `json:"omni_reference_task_type,omitempty"`
-		OutputFormat  string   `json:"output_format,omitempty"`
-		Draft         bool     `json:"draft,omitempty"`
+		Model          string   `json:"model"`
+		Prompt         string   `json:"prompt"`
+		Duration       int      `json:"duration"`
+		Size           string   `json:"size,omitempty"`
+		AspectRatio    string   `json:"aspect_ratio,omitempty"`
+		Resolution     string   `json:"resolution"`
+		GenerateAudio  *bool    `json:"generate_audio,omitempty"`
+		Audio          *bool    `json:"audio,omitempty"`
+		ImageURLs      []string `json:"image_urls,omitempty"`
+		VideoURLs      []string `json:"video_urls,omitempty"`
+		GenerationType string   `json:"generation_type,omitempty"`
+		ReferenceType  string   `json:"omni_reference_task_type,omitempty"`
+		OutputFormat   string   `json:"output_format,omitempty"`
+		Draft          bool     `json:"draft,omitempty"`
 	}{
 		Model: p.model, Prompt: request.Prompt, Duration: duration, Size: request.Size,
-		Resolution: request.Resolution, GenerateAudio: request.GenerateAudio, ImageURLs: request.ImageURLs,
+		Resolution: request.Resolution, GenerateAudio: &request.GenerateAudio, ImageURLs: request.ImageURLs,
 		VideoURLs: request.VideoURLs, Draft: request.Mode == "draft",
 	}
 	if p.model == apimartMagi2Model {
@@ -159,6 +177,15 @@ func (p *apimartVideoProvider) CreateVideo(ctx context.Context, request ai.Video
 	}
 	if p.model != apimartSeedance20MiniModel && len(request.ImageURLs)+len(request.VideoURLs) > 0 {
 		payload.ReferenceType = "reference"
+	}
+	if p.model == apimartHappyWanModel {
+		payload.Size, payload.AspectRatio = "", request.Size
+		payload.Resolution = strings.ToUpper(request.Resolution)
+		payload.Audio, payload.GenerateAudio = &request.GenerateAudio, nil
+		// With only image_urls, APIMart otherwise interprets images as frames.
+		if len(request.ImageURLs) > 0 {
+			payload.GenerationType = "reference"
+		}
 	}
 	body, _ := json.Marshal(payload)
 	return p.submitVideo(ctx, body, request.Prompt)

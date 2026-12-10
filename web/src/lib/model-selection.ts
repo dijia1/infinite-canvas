@@ -27,6 +27,7 @@ export type VideoRequestSchema = {
     minReferenceVideoDuration?: number;
     maxReferenceVideoDuration: number;
     referenceVideoTotalDuration?: { minExclusive: number; maxExclusive: number };
+    billReferenceVideoDuration?: boolean;
     supportsAudio?: boolean;
     defaultGenerateAudio?: boolean;
 };

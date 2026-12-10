@@ -17,7 +17,7 @@ import { reconcileVideoConfig } from "@/lib/video-config";
 import { aiConfigForWorkflowNode, workflowConfigFromAiConfig, workflowModelInputError } from "./workflow-config";
 import type { WorkflowGenerationConfig, WorkflowMediaType, WorkflowNode } from "./types";
 
-type PreviewInput = { key: string; sourceNodeId: string; type: WorkflowMediaType; text?: string; mediaId?: string; imageUrl?: string; imageStorageKey?: string; imageError?: string };
+type PreviewInput = { key: string; sourceNodeId: string; type: WorkflowMediaType; text?: string; mediaId?: string; videoDuration?: number; imageUrl?: string; imageStorageKey?: string; imageError?: string };
 
 export function WorkflowConfigPanel({
     node,
@@ -127,6 +127,7 @@ export function WorkflowConfigPanel({
             ) : (
                 <CanvasVideoSettingsPopover
                     config={config}
+                    referenceVideos={inputs.flatMap(({ type, mediaId, videoDuration }) => type === "video" ? [{ mediaId, duration: videoDuration }] : [])}
                     outputCount={node.outputs?.length || 1}
                     onOutputCountChange={onOutputCountChange}
                     placement="topRight"

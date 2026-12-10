@@ -1795,6 +1795,7 @@ function InfiniteCanvasPage() {
             if (isGeneratedImageResult(panelNode)) return <CanvasNodeResultPanel key={panelNode.id} details={generatedImageDetails(panelNode.metadata, aiStatus?.imageModels)} theme={theme} />;
             const promptPanel = <CanvasNodePromptPanel
                 node={panelNode}
+                referenceVideos={panelNode.type === CanvasNodeType.Video ? buildNodeGenerationInputs(panelNode.id, nodesRef.current, connectionsRef.current).flatMap((input) => input.video ? [input.video] : []) : undefined}
                 isRunning={runningNodeId === panelNode.id}
                 onPromptChange={handleNodePromptChange}
                 onConfigChange={handleConfigNodeChange}

@@ -38,12 +38,12 @@ func TestFlashSettingsAndAdmissionEnforceDefinitionAndOnlyRecordGeneratedSeconds
 	if err := validateVideoRequestCapabilities(request, p, info); err != nil {
 		t.Fatal(err)
 	}
-	amount, err := videoTaskAmount(p, request)
+	amount, err := videoTaskAmount(p, request, 0)
 	if err != nil || !amount.Equal(decimal.NewFromInt(2)) {
 		t.Fatal(amount, err)
 	}
 	request.Resolution = "720p"
-	amount, err = videoTaskAmount(p, request)
+	amount, err = videoTaskAmount(p, request, 0)
 	if err != nil || !amount.Equal(decimal.RequireFromString("4.5")) {
 		t.Fatal(amount, err)
 	}

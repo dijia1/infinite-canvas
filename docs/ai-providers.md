@@ -112,3 +112,13 @@ Flash 本地记录单价为 480p **0.40 元/秒**、720p **0.90 元/秒**，仍�
 - 画布金额按后台配置的单价乘输出时长记录，APIMart 返回的美元金额单独保存。有参考视频时，APIMart 按参考和输出总秒数乘参考视频费率扣费。
 
 [APIMart Seedance 2.0 文档](https://docs.apimart.ai/cn/api-reference/videos/seedance-2-0/generation)
+
+## APIMart HappyWan 普通版
+
+在系统设置的「视频供应商」添加 `apimart-video-happywan`，配置有权调用 `happywan` 的 APIMart API Key、开放比例和人民币每秒记录单价。支持 480p、720p、1080p 和有声或无声 MP4，默认 720p、16:9、5 秒、有声。比例支持 16:9、9:16、1:1、4:3、3:4、21:9、自适应。
+
+- 画布和自动化流程使用提示词生成，可同时提供参考图和 MP4 参考视频。最多 40 份参考素材，其中视频最多 10 段，每段至少 2 秒，累计最多 45 秒。素材按输入顺序使用 OSS 签名地址。传参考图时显式指定 `generation_type: reference`，有参考素材时指定 `omni_reference_task_type: reference`。
+- 单条人民币预估按「请求的成片时长 + 参考视频总时长」乘配置单价。入队时保存预估金额，后续查询继续保存 APIMart 返回的美元扣费供对账。同一视频被用作多份参考时按实际输入次数计算。
+- 首批固定输出时长为 2–30 秒。放开到 45 秒前，用 1080p 的真实成片检查转存、播放和下载，以及 100 MiB 文件上限。首尾帧、Prime、参考音频、编辑和延长留到后续。
+
+[APIMart HappyWan 文档](https://docs.apimart.ai/cn/api-reference/videos/happywan/generation) · [普通版价格](https://apimart.ai/zh/model/happywan)

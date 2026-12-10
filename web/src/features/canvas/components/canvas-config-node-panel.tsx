@@ -170,6 +170,7 @@ export function CanvasConfigNodePanel({ node, inputSummary, inputs, onConfigChan
                 {...triggerProps}
                 formatSummary={compact ? shortSettingsSummary : undefined}
                 config={config}
+                referenceVideos={inputs.flatMap((input) => input.video ? [input.video] : [])}
                 placement="topRight"
                 buttonClassName={buttonClassName}
                 onConfigChange={(key, value) => onConfigChange(node.id, key === "videoSeconds" ? { seconds: value } : key === "videoMode" ? {videoMode:value === "draft" ? "draft" : undefined, ...(value === "draft" ? {vquality:"480p"} : {})} : { [key]: value })}

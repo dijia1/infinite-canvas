@@ -127,7 +127,7 @@ func processVideoTaskStep(ctx context.Context, item model.VideoGenerationTask, c
 			return err
 		}
 		started := time.Now()
-		task, err := provider.CreateVideo(ctx, upstream)
+		task, err := provider.CreateVideo(ctx, upstream.VideoRequest)
 		finished := time.Now()
 		var submission *ai.VideoSubmissionError
 		stage, response := "accepted", task.SubmissionResponse

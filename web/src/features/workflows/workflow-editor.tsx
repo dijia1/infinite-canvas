@@ -679,6 +679,7 @@ function WorkflowEditorContent() {
                             sourceNodeId: resourceNodeId,
                             type,
                             ...(type === "text" ? { text: source.text } : mediaId ? { mediaId } : {}),
+                            ...(source.type === "video_generation" ? { videoDuration: source.config?.seconds } : {}),
                             ...(type === "image" && resource ? { imageUrl: resource.url, imageStorageKey: resource.storageKey } : {}),
                             ...(type === "image" && imageResources.errors.get(resourceNodeId) ? { imageError: imageResources.errors.get(resourceNodeId) } : {}),
                         },

@@ -28,6 +28,18 @@ export function videoReferenceTotalError(schema: VideoRequestSchema | undefined,
     return limit && imageCount + videoCount > limit ? `参考图片和视频合计最多 ${limit} 个` : "";
 }
 
+export function estimateVideoAmount(pricePerSecond: string, outputSeconds: number, referenceDurations: (number | undefined)[]) {
+    const rate = Number(pricePerSecond);
+    if (!pricePerSecond.trim() || !Number.isFinite(rate) || rate < 0 || !Number.isInteger(outputSeconds) || outputSeconds <= 0) return;
+
+    let referenceSeconds = 0;
+    for (const duration of referenceDurations) {
+        if (duration === undefined || !Number.isFinite(duration) || duration <= 0) return;
+        referenceSeconds += duration;
+    }
+    return { amount: rate * (outputSeconds + referenceSeconds), referenceSeconds };
+}
+
 export function reconcileVideoConfig(config: AiConfig, status: VideoModelStatus | null | undefined, reset = false): AiConfig {
     // Unknown/loading settings must not erase a saved selection.
     if (!status) return config;

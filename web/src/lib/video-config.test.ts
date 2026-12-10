@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { defaultAiConfig, normalizePersistedAiConfig } from "./ai-config";
-import { reconcileVideoConfig, videoDurationOptions, videoResolutionOptions, videoSupportsAudio } from "./video-config";
+import { estimateVideoAmount, reconcileVideoConfig, videoDurationOptions, videoResolutionOptions, videoSupportsAudio } from "./video-config";
 import type { VideoModelStatus } from "./video-config";
 import { flashVideoModel } from "@/test-utils/flash-video";
 
@@ -47,6 +47,13 @@ const status: VideoModelStatus = {
         },
     ],
 };
+
+test("HappyWan estimate adds each reference clip, including repeated and fractional clips", () => {
+    assert.deepEqual(estimateVideoAmount("0.5", 10, []), { amount: 5, referenceSeconds: 0 });
+    assert.deepEqual(estimateVideoAmount("0.5", 10, [2.5, 3, 2.5]), { amount: 9, referenceSeconds: 8 });
+    assert.equal(estimateVideoAmount("0.5", 10, [3, undefined]), undefined);
+    assert.equal(estimateVideoAmount("", 10, []), undefined);
+});
 
 test("video resolution initializes from administrator order and removes invalid legacy values", () => {
     for (const vquality of [null, "", "720", "removed"]) {

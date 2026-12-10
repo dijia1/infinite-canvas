@@ -12,6 +12,10 @@ type FinalVideoAction = (nodeId: string, source: VideoGenerationSource, mediaId:
 type Playback = { time: number; volume: number; muted: boolean; rate: number };
 type Resources = { manager: VideoResourceManager; playback: Map<string, Playback>; onGenerateFinal?: FinalVideoAction; finalActionLabel?: string };
 const Context = createContext<Resources | null>(null);
+export function useVideoResourceManager() {
+    return useContext(Context)?.manager;
+}
+
 export function VideoResourceProvider({ projectId, nodeIds, children, onGenerateFinal }: { projectId: string; nodeIds: string[]; children: ReactNode; onGenerateFinal?: FinalVideoAction }) {
     const scope = useCanvasStore((s) => s.syncScope);
     return (
@@ -102,7 +106,7 @@ function VideoFinalActionButton({ nodeId, mediaId, source, onGenerate, label = "
 
 // Result panels share the player's cached metadata without remounting it.
 export function useVideoGenerationSource(mediaId?: string) {
-    const manager = useContext(Context)?.manager;
+    const manager = useVideoResourceManager();
     const [result, setResult] = useState<{ mediaId?: string; generation?: VideoGenerationSource; error?: string }>({});
     const [retry, setRetry] = useState(0);
     useEffect(() => {

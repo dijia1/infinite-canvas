@@ -235,6 +235,7 @@ type VideoRequestSchema struct {
 	MinReferenceVideoDuration   int                          `json:"minReferenceVideoDuration,omitempty"`
 	MaxReferenceVideoDuration   int                          `json:"maxReferenceVideoDuration"`
 	ReferenceVideoTotalDuration *VideoReferenceDurationRange `json:"referenceVideoTotalDuration,omitempty"`
+	BillReferenceVideoDuration  bool                         `json:"billReferenceVideoDuration,omitempty"`
 	SupportsAudio               bool                         `json:"supportsAudio"`
 	DefaultGenerateAudio        bool                         `json:"defaultGenerateAudio,omitempty"`
 }
