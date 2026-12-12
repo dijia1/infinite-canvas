@@ -26,7 +26,12 @@ export default function AdminSettingsPage() {
     const [drawerOpen, setDrawerOpen] = useState(false);
     const [form] = Form.useForm<ProviderFormValues>();
     const selectedType = Form.useWatch("type", form);
-    const videoPrices = Form.useWatch("videoPrices", form) || [];
+    const priceKey = activeTab === "video" ? "videoPrices" : "imagePrices";
+    const resolutionKey = activeTab === "video" ? "defaultVideoResolution" : "defaultImageResolution";
+    const ratioKey = activeTab === "video" ? "defaultVideoAspectRatio" : "defaultImageAspectRatio";
+    const imagePrices = Form.useWatch("imagePrices", form);
+    const videoPrices = Form.useWatch("videoPrices", form);
+    const prices = (activeTab === "video" ? videoPrices : imagePrices) || [];
     const aspectRatios = Form.useWatch("aspectRatios", form) || [];
     const selectedProviderType = types.find((item) => item.id === selectedType);
     const fixedOptions = (key: string) => {
@@ -72,8 +77,8 @@ export default function AdminSettingsPage() {
         setDrawerOpen(true);
     };
     const saveProvider = async () => {
-        const values = await form.validateFields();
-        let config: Record<string, unknown> = Object.fromEntries(configFields.map((field) => [field.key, values.fields?.[field.key] || ""]));
+        const { fields, ...values } = await form.validateFields();
+        let config: Record<string, unknown> = Object.fromEntries(configFields.map((field) => [field.key, fields?.[field.key] || ""]));
         if (configFields.length === 0) {
             try {
                 config = JSON.parse(values.config) as Record<string, unknown>;
@@ -82,9 +87,9 @@ export default function AdminSettingsPage() {
                 return;
             }
         }
-        const imagePrices = (values.imagePrices || []).map((item) => ({ resolution: item.resolution.trim(), amount: item.amount.trim() }));
+        const configuredPrices = (values[priceKey] || []).map((item) => ({ resolution: item.resolution.trim(), amount: item.amount.trim() }));
         const resolutionKeys = new Set<string>();
-        for (const item of imagePrices) {
+        for (const item of configuredPrices) {
             const key = item.resolution.toLocaleLowerCase();
             if (!isImageResolutionInput(item.resolution) || resolutionKeys.has(key)) {
                 message.error("请填写不重复且不含控制字符的上游尺寸参数（最多 64 个字符）");
@@ -95,8 +100,8 @@ export default function AdminSettingsPage() {
         const provider: AdminAIProvider = {
             ...values,
             name: values.name.trim(),
-            imagePrices,
-            videoPrices: (values.videoPrices || []).map((item) => ({ resolution: item.resolution.trim(), amount: item.amount.trim() })),
+            imagePrices: activeTab === "image" ? configuredPrices : [],
+            videoPrices: activeTab === "video" ? configuredPrices : [],
             aspectRatios: supportsAspectRatios(types, values.type) ? [...new Set((values.aspectRatios || []).map((value) => value.trim()))] : [],
             config,
         };
@@ -114,12 +119,12 @@ export default function AdminSettingsPage() {
             },
         }));
     };
-    const clearRemovedVideoDefaults = (changed: Partial<ProviderFormValues>, values: ProviderFormValues) => {
-        if (changed.videoPrices && values.defaultVideoResolution && !values.videoPrices?.some((item) => item?.resolution?.trim() === values.defaultVideoResolution)) {
-            form.setFieldValue("defaultVideoResolution", undefined);
+    const clearRemovedDefaults = (changed: Partial<ProviderFormValues>, values: ProviderFormValues) => {
+        if (changed[priceKey] && values[resolutionKey] && !values[priceKey]?.some((item) => item?.resolution?.trim() === values[resolutionKey])) {
+            form.setFieldValue(resolutionKey, undefined);
         }
-        if (changed.aspectRatios && values.defaultVideoAspectRatio && !values.aspectRatios?.some((ratio) => ratio?.trim() === values.defaultVideoAspectRatio)) {
-            form.setFieldValue("defaultVideoAspectRatio", undefined);
+        if (changed.aspectRatios && values[ratioKey] && !values.aspectRatios?.some((ratio) => ratio?.trim() === values[ratioKey])) {
+            form.setFieldValue(ratioKey, undefined);
         }
     };
     const save = async () => {
@@ -216,7 +221,7 @@ export default function AdminSettingsPage() {
                     </Button>
                 }
             >
-                <Form form={form} layout="vertical" onValuesChange={clearRemovedVideoDefaults}>
+                <Form form={form} layout="vertical" onValuesChange={clearRemovedDefaults}>
                     <Form.Item name="id" hidden>
                         <Input />
                     </Form.Item>
@@ -224,65 +229,27 @@ export default function AdminSettingsPage() {
                         <Input placeholder="例如：豆包生产环境" />
                     </Form.Item>
                     <Form.Item label="供应商类型" name="type" rules={[{ required: true, message: "请选择供应商类型" }]}>
-                        <Select options={scopedTypes.map((item) => ({ value: item.id, label: item.name }))} onChange={() => form.setFieldsValue({ imagePrices: [], videoPrices: [], aspectRatios: [], defaultVideoResolution: undefined, defaultVideoAspectRatio: undefined, fields: {}, config: "{}" })} />
+                        <Select options={scopedTypes.map((item) => ({ value: item.id, label: item.name }))} onChange={() => form.setFieldsValue({ imagePrices: [], videoPrices: [], aspectRatios: [], defaultImageResolution: undefined, defaultImageAspectRatio: undefined, defaultVideoResolution: undefined, defaultVideoAspectRatio: undefined, fields: {}, config: "{}" })} />
                     </Form.Item>
                     <Form.Item label="启用" name="enabled" valuePropName="checked">
                         <Switch />
                     </Form.Item>
-                    {supportsImagePricing(types, selectedType) ? (
-                        <Form.List name="imagePrices">
-                            {(fields, { add, remove }) => (
-                                <Form.Item label="图片分辨率与单价（元/张）" required extra="已添加的分辨率会在画布中开放；删除即停用该分辨率。">
-                                    <Space direction="vertical" className="w-full" size="middle">
-                                        {fields.map((field) => (
-                                            <Space key={field.key} className="flex w-full" align="baseline">
-                                                <Form.Item
-                                                    name={[field.name, "resolution"]}
-                                                    rules={[
-                                                        { required: true, message: "请输入上游尺寸参数" },
-                                                        { validator: (_, value: string) => (isImageResolutionInput(value || "") ? Promise.resolve() : Promise.reject(new Error("请输入不含控制字符的上游尺寸参数，最多 64 个字符"))) },
-                                                    ]}
-                                                    className="mb-0 flex-1"
-                                                >
-                                                    {fixedOptions("resolution") ? <Select options={fixedOptions("resolution")} placeholder="选择分辨率" /> : <Input placeholder="例如：2K 或 2048x1152" />}
-                                                </Form.Item>
-                                                <Form.Item
-                                                    name={[field.name, "amount"]}
-                                                    rules={[
-                                                        { required: true, message: "请输入单价" },
-                                                        { validator: (_, value: string) => (isCNYAmountInput(value || "") ? Promise.resolve() : Promise.reject(new Error("请输入 0 至 99999999.9999，最多四位小数"))) },
-                                                    ]}
-                                                    className="mb-0 flex-1"
-                                                >
-                                                    <Input inputMode="decimal" placeholder="例如：0.1234" />
-                                                </Form.Item>
-                                                <Button danger type="text" icon={<DeleteOutlined />} onClick={() => remove(field.name)} aria-label="停用该分辨率" />
-                                            </Space>
-                                        ))}
-                                        <Button type="dashed" onClick={() => add({ resolution: "", amount: "" })}>
-                                            添加分辨率
-                                        </Button>
-                                    </Space>
-                                </Form.Item>
-                            )}
-                        </Form.List>
-                    ) : null}
-                    {acceptsOpaqueAspectRatios ? (
-                        <Form.List name="videoPrices">
+                    {selectedProviderType ? (
+                        <Form.List key={priceKey} name={priceKey}>
                             {(fields, { add, remove, move }) => (
-                                <Form.Item label="视频分辨率与单价（元/秒）" required extra="已添加的分辨率会在画布中开放；删除即停用该分辨率。">
+                                <Form.Item label={activeTab === "video" ? "视频分辨率与单价（元/秒）" : "图片分辨率与单价（元/张）"} required extra="画布和自动化流程按此顺序显示分辨率，删除即停用。">
                                     <Space direction="vertical" className="w-full" size="middle">
                                         {fields.map((field) => (
-                                            <Space key={field.key} className="flex w-full" align="baseline">
+                                            <div key={field.key} className="grid w-full grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] items-start gap-2">
                                                 <Form.Item
                                                     name={[field.name, "resolution"]}
                                                     rules={[
                                                         { required: true, message: "请输入上游尺寸参数" },
                                                         { validator: (_, value: string) => (isImageResolutionInput(value || "") ? Promise.resolve() : Promise.reject(new Error("请输入不含控制字符的上游尺寸参数，最多 64 个字符"))) },
                                                     ]}
-                                                    className="mb-0 flex-1"
+                                                    className="!mb-0 min-w-0"
                                                 >
-                                                    {fixedOptions("resolution") ? <Select options={fixedOptions("resolution")} placeholder="选择分辨率" /> : <Input placeholder="例如：720p" />}
+                                                    {fixedOptions("resolution") ? <Select options={fixedOptions("resolution")} placeholder="选择分辨率" /> : <Input placeholder={activeTab === "video" ? "例如：720p" : "例如：2K"} />}
                                                 </Form.Item>
                                                 <Form.Item
                                                     name={[field.name, "amount"]}
@@ -290,13 +257,13 @@ export default function AdminSettingsPage() {
                                                         { required: true, message: "请输入单价" },
                                                         { validator: (_, value: string) => (isCNYAmountInput(value || "") ? Promise.resolve() : Promise.reject(new Error("请输入 0 至 99999999.9999，最多四位小数"))) },
                                                     ]}
-                                                    className="mb-0 flex-1"
+                                                    className="!mb-0 min-w-0"
                                                 >
                                                     <Input inputMode="decimal" placeholder="例如：0.1234" />
                                                 </Form.Item>
                                                 <MoveOptionButtons label="分辨率" position={field.name} count={fields.length} move={move} />
                                                 <Button danger type="text" icon={<DeleteOutlined />} onClick={() => remove(field.name)} aria-label="停用该分辨率" />
-                                            </Space>
+                                            </div>
                                         ))}
                                         <Button type="dashed" onClick={() => add({ resolution: "", amount: "" })}>
                                             添加分辨率
@@ -312,10 +279,10 @@ export default function AdminSettingsPage() {
                                 <Form.Item label="画布比例选项" extra="按上游支持的比例逐行配置。留空可保存，但模型会标记为待配置。">
                                     <Space direction="vertical" className="w-full">
                                         {fields.map((field) => (
-                                            <Space key={field.key} className="flex w-full" align="baseline">
+                                            <div key={field.key} className="grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-2">
                                                 <Form.Item
                                                     name={field.name}
-                                                    className="mb-0 flex-1"
+                                                    className="!mb-0 min-w-0"
                                                     rules={[
                                                         { required: true, message: "请输入比例" },
                                                         {
@@ -332,9 +299,9 @@ export default function AdminSettingsPage() {
                                                 >
                                                     {fixedOptions("size") ? <Select options={fixedOptions("size")} placeholder="选择比例" /> : <Input placeholder={acceptsOpaqueAspectRatios ? "例如：portrait 或 16:9" : "例如：16:9"} />}
                                                 </Form.Item>
-                                                {acceptsOpaqueAspectRatios && <MoveOptionButtons label="比例" position={field.name} count={fields.length} move={move} />}
+                                                <MoveOptionButtons label="比例" position={field.name} count={fields.length} move={move} />
                                                 <Button danger type="text" icon={<DeleteOutlined />} onClick={() => remove(field.name)} aria-label="删除该比例" />
-                                            </Space>
+                                            </div>
                                         ))}
                                         <Button type="dashed" onClick={() => add("")}>
                                             添加比例
@@ -346,14 +313,16 @@ export default function AdminSettingsPage() {
                     ) : (
                         <p className="mb-6 text-sm text-gray-500">此模型不支持比例参数，请在提示词中描述画面比例。</p>
                     )}
-                    {acceptsOpaqueAspectRatios && (
+                    {selectedProviderType && (
                         <div className="grid grid-cols-2 gap-3">
-                            <Form.Item label="默认分辨率" name="defaultVideoResolution">
-                                <Select allowClear options={configuredOptions(videoPrices.map((item) => item?.resolution).filter(value => value !== selectedProviderType?.videoRequestSchema?.finalOnlyResolution))} placeholder="自动选择" />
+                            <Form.Item label="默认分辨率" name={resolutionKey}>
+                                <Select allowClear options={configuredOptions(prices.map((item) => item?.resolution).filter(value => value !== selectedProviderType?.videoRequestSchema?.finalOnlyResolution))} placeholder="自动选择" />
                             </Form.Item>
-                            <Form.Item label="默认比例" name="defaultVideoAspectRatio">
-                                <Select allowClear options={configuredOptions(aspectRatios)} placeholder="自动选择" />
-                            </Form.Item>
+                            {supportsAspectRatios(types, selectedType) && (
+                                <Form.Item label="默认比例" name={ratioKey}>
+                                    <Select allowClear options={configuredOptions(aspectRatios)} placeholder="自动选择" />
+                                </Form.Item>
+                            )}
                         </div>
                     )}
                     {configFields.length > 0 ? (

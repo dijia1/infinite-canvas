@@ -60,7 +60,7 @@ func TestVideoDraftProvenanceAndFinalInheritance(t *testing.T) {
 		t.Fatal(access, err)
 	}
 	provider := model.AIProvider{AspectRatios: []string{"9:16"}, VideoPrices: []model.ImageResolutionPrice{{Resolution: "480p", Amount: decimal.RequireFromString("0.77")}, {Resolution: "1080p", Amount: decimal.RequireFromString("4.2")}}}
-	amount, err := videoTaskAmount(provider, final, 0)
+	amount, err := videoTaskAmount(provider, final, nil, decimal.Zero)
 	if err != nil || amount.String() != "42" {
 		t.Fatal(amount, err)
 	}

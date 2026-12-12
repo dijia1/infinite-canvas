@@ -15,6 +15,7 @@ import { VideoQueryTransientError, VideoRequestRejectedError, validateVideoGener
 import { ImageQueryTransientError, ImageRequestRejectedError, type ImageGenerationTask } from "@/services/api/image";
 import { imageMetadata, type StoredCanvasImage } from "@/services/canvas-image-hydration";
 import type { UploadedFile } from "@/services/file-storage";
+import { videoDurationError } from "@/lib/model-references";
 import { imageEditReferenceError } from "@/lib/image-edit-validation";
 import {
     buildAngleLabel,
@@ -563,6 +564,21 @@ export function createCanvasGenerationController(initialOptions: CanvasGeneratio
         }
     };
 
+    const validateVideoInputs = (config: AiConfig, images: ReferenceImage[], videos: NodeGenerationContext["referenceVideos"] = []) => {
+        const schema = options.getVideoModelStatus?.()?.videoModels?.find((model) => model.id === config.videoProviderId)?.videoRequestSchema;
+        try {
+            const ids = videos.map(({ mediaId }) => mediaId || "");
+            validateVideoGeneration(config, images, ids, schema);
+            if (ids.includes("")) throw new Error("参考视频尚未上传完成");
+            const error = videoDurationError(schema, videos.map(({ duration }) => duration));
+            if (error) throw new Error(error);
+            return ids;
+        } catch (error) {
+            options.message.error(error instanceof Error ? error.message : "视频参数无效");
+            return;
+        }
+    };
+
     const generateNode = async (nodeId: string, mode: CanvasGenerationMode, prompt: string) => {
         const generationScope = options.getSessionScope?.() ?? options.sessionScope;
         const scopeValid = () => sessionScope() === generationScope;
@@ -586,6 +602,10 @@ export function createCanvasGenerationController(initialOptions: CanvasGeneratio
         const sourceReference = sourceNode?.type === CanvasNodeType.Image && (sourceNode.metadata?.content || sourceNode.metadata?.mediaId) ? sourceNodeReferenceImages(sourceNode, options.maskResources) : [];
         const referenceImages = sourceReference.length ? sourceReference : generationContext.referenceImages;
         if (mode === "image") {
+            if (sourceNode?.type === CanvasNodeType.Config && generationContext.referenceVideos?.length) {
+                options.message.error("生图模型不支持视频输入");
+                return;
+            }
             if (!checkCapability(referenceImages.length ? "imageEdit" : "image", generationConfig)) return;
             const referenceError = referenceImages.length ? imageEditReferenceError(referenceImages, options.getImageModelSchema?.(generationConfig.imageProviderId)) : undefined;
             if (referenceError) {
@@ -593,34 +613,8 @@ export function createCanvasGenerationController(initialOptions: CanvasGeneratio
                 return;
             }
         }
-        if (mode === "video") {
-            const videos = generationContext.referenceVideos || [];
-            const schema = options.getVideoModelStatus?.()?.videoModels?.find((model) => model.id === generationConfig.videoProviderId)?.videoRequestSchema;
-            try {
-                validateVideoGeneration(
-                    generationConfig,
-                    referenceImages,
-                    videos.map((video) => video.mediaId || ""),
-                    schema,
-                );
-                if (videos.some(video => !video.mediaId)) throw new Error("参考视频尚未上传完成");
-                const minDuration = schema?.minReferenceVideoDuration ?? 0;
-                if (minDuration > 0 && videos.some(({ duration }) => typeof duration === "number" && duration > 0 && duration < minDuration)) throw new Error(`每段参考视频至少需要 ${minDuration} 秒`);
-                const maxDuration = schema?.maxReferenceVideoDuration ?? 15;
-                const total = videos.reduce((seconds, video) => seconds + (video.duration || 0), 0);
-                if (maxDuration > 0 && total > maxDuration) throw new Error(`参考视频累计不超过 ${maxDuration} 秒`);
-                const range = schema?.referenceVideoTotalDuration;
-                if (range && videos.length > 0 && videos.every(({ duration }) => typeof duration === "number" && duration > 0)) {
-                    const roundingTolerance = 1e-9;
-                    if (total <= range.minExclusive + roundingTolerance || total >= range.maxExclusive - roundingTolerance) {
-                        throw new Error(`参考视频总时长须大于 ${range.minExclusive} 秒且小于 ${range.maxExclusive} 秒`);
-                    }
-                }
-            } catch (error) {
-                options.message.error(error instanceof Error ? error.message : "视频参数无效");
-                return;
-            }
-        }
+        const videoIds = mode === "video" ? validateVideoInputs(generationConfig, referenceImages, generationContext.referenceVideos) : [];
+        if (!videoIds) return;
         setRunningNodeId(nodeId);
         let pendingChildIds: string[] = [];
         let submissionStarted = false;
@@ -743,16 +737,8 @@ export function createCanvasGenerationController(initialOptions: CanvasGeneratio
                         : [...prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_SUCCESS } } : node)), videoNode],
                 );
                 if (!isEmptyVideoNode) options.setConnections((prev) => [...prev, createConnection(nodeId, videoId)]);
-                const videoInputs = generationContext.referenceVideos || [];
-                if (videoInputs.some((video) => !video.mediaId)) throw new Error("参考视频尚未上传完成");
                 submissionStarted = true;
-                await startVideoTask(
-                    videoId,
-                    generationConfig,
-                    effectivePrompt,
-                    referenceImages,
-                    videoInputs.map((video) => video.mediaId!),
-                );
+                await startVideoTask(videoId, generationConfig, effectivePrompt, referenceImages, videoIds);
                 return;
             }
 
@@ -855,6 +841,8 @@ export function createCanvasGenerationController(initialOptions: CanvasGeneratio
                     return;
                 }
             }
+            const videoIds = node.type === CanvasNodeType.Video ? validateVideoInputs(generationConfig, retryReferenceImages || [], context?.referenceVideos) : [];
+            if (!videoIds) return;
             setRunningNodeId(node.id);
             options.setNodes((prev) => !current(prev) ? prev : prev.map((item) => (item.id === node.id ? { ...item, metadata: { ...withoutLegacyModel(item.metadata), status: NODE_STATUS_LOADING, errorDetails: undefined } } : item)));
             let submissionStarted = false;
@@ -866,10 +854,7 @@ export function createCanvasGenerationController(initialOptions: CanvasGeneratio
                         generationConfig,
                         prompt,
                         retryReferenceImages || [],
-                        (context?.referenceVideos || []).map((video) => {
-                            if (!video.mediaId) throw new Error("请先上传参考视频");
-                            return video.mediaId;
-                        }),
+                        videoIds,
                         replacement,
                     );
                     return;

@@ -445,7 +445,7 @@ function WorkflowEditorContent() {
         (type: WorkflowNodeType, position: WorkflowPosition) => {
             const node = createWorkflowNode(type, position);
             if (type === "image_generation" && aiStatus) node.config = workflowConfigFromAiConfig(type, reconcileProviderConfig(globalConfig, aiStatus));
-            if (type === "video_generation" && aiStatus) node.config = workflowConfigFromAiConfig(type, reconcileVideoConfig(globalConfig, aiStatus));
+            if (type === "video_generation" && aiStatus) node.config = workflowConfigFromAiConfig(type, reconcileVideoConfig({ ...globalConfig, providerOptions: {} }, aiStatus));
             return node;
         },
         [aiStatus, globalConfig],
@@ -905,7 +905,7 @@ function WorkflowEditorContent() {
             message.warning("请先断开视频输入，再切换生图模式");
             return;
         }
-        const config = aiStatus ? (mode === "image" ? reconcileProviderConfig(globalConfig, aiStatus) : reconcileVideoConfig(globalConfig, aiStatus)) : globalConfig;
+        const config = aiStatus ? (mode === "image" ? reconcileProviderConfig(globalConfig, aiStatus) : reconcileVideoConfig({ ...globalConfig, providerOptions: {} }, aiStatus)) : globalConfig;
         updateNode(node.id, (current) => ({
             ...current,
             type: mode === "image" ? "image_generation" : "video_generation",

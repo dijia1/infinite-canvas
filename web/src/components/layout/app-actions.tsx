@@ -1,9 +1,8 @@
 "use client";
 
 import type { CSSProperties } from "react";
-import { Dropdown } from "antd";
 import { useEditorNavigation } from "./editor-navigation";
-import { Clock3, Keyboard, Settings2 } from "lucide-react";
+import { Keyboard, Settings2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -27,14 +26,9 @@ export function AppActions({ variant = "default", onOpenShortcuts, onOpenSetting
 
     return (
         <div className="inline-flex shrink-0 items-center gap-1.5">
-            <Dropdown trigger={["click"]} menu={{ items: [
-                { key: "runs", label: "运行记录", icon: <Clock3 className="size-4" />, onClick: () => navigate(appPath("/workflow-runs")) },
-                { key: "settings", label: "系统设置", icon: <Settings2 className="size-4" />, onClick: () => onOpenSettings ? onOpenSettings() : navigate(appPath("/admin/settings")) },
-            ] }}>
-                <button type="button" className={className} style={style} aria-label="配置" title="配置">
-                    <Settings2 className="size-4" />
-                </button>
-            </Dropdown>
+            <button type="button" className={className} style={style} aria-label="系统设置" title="系统设置" onClick={onOpenSettings ?? (() => navigate(appPath("/admin/settings")))}>
+                <Settings2 className="size-4" />
+            </button>
             {onOpenShortcuts ? (
                 <button type="button" className={className} style={style} onClick={onOpenShortcuts} aria-label="快捷键" title="快捷键">
                     <Keyboard className="size-4" />

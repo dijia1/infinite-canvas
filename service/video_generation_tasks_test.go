@@ -74,7 +74,7 @@ func TestVideoReferencesUseSavedDurationWithoutDownloading(t *testing.T) {
 				t.Fatalf("resolve references: %+v %v", result, err)
 			}
 			if test.schema != nil {
-				err := validateWorkflowVideoReferenceDuration(graph, "generation", test.schema)
+				_, err := workflowVideoReferenceSeconds(graph, "generation", test.schema)
 				if (test.wantError == "" && err != nil) || (test.wantError != "" && (err == nil || !strings.Contains(err.Error(), test.wantError))) {
 					t.Fatalf("workflow expected %q, got %v", test.wantError, err)
 				}
@@ -125,7 +125,7 @@ func TestVideoRequestBoundariesAndPriceSnapshot(t *testing.T) {
 	if err := validate(request); err == nil {
 		t.Fatal("four videos accepted")
 	}
-	amount, err := videoTaskAmount(provider, request, 0)
+	amount, err := videoTaskAmount(provider, request, nil, decimal.Zero)
 	if err != nil || !amount.Equal(decimal.RequireFromString("0.617")) {
 		t.Fatal(amount, err)
 	}
@@ -134,7 +134,7 @@ func TestVideoRequestBoundariesAndPriceSnapshot(t *testing.T) {
 		t.Fatal("snapshot changed")
 	}
 	request.Size = "3:1"
-	if _, err := videoTaskAmount(provider, request, 0); err == nil {
+	if _, err := videoTaskAmount(provider, request, nil, decimal.Zero); err == nil {
 		t.Fatal("unconfigured ratio accepted")
 	}
 }

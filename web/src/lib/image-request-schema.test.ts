@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { imageRequestOptionLabel, normalizeImageRequestOptions, schemaOptionString } from "./image-request-schema";
+import { defaultAiConfig } from "./ai-config";
+import { imageOptionsForConfig, imageRequestOptionLabel, normalizeImageRequestOptions, schemaOptionString } from "./image-request-schema";
 import { imageResolutionLabel } from "@/components/image-settings-panel";
 
 const schema = {
@@ -51,4 +52,12 @@ test("preserves unsupported explicit ratios instead of silently choosing a defau
     assert.deepEqual(normalizeImageRequestOptions(ratioSchema, { size: "" }), { size: "" });
     assert.deepEqual(normalizeImageRequestOptions(ratioSchema, { size: "16:9" }), { size: "16:9" });
     assert.deepEqual(normalizeImageRequestOptions({ ...ratioSchema, fields: [] }, { size: "1:1" }), {});
+});
+
+test("legacy editor values are priced by the saved resolution and never by a different default", () => {
+    const saved = { ...defaultAiConfig, resolution: "1.5K" };
+    assert.equal(imageOptionsForConfig(schema, saved).resolution, "1.5k");
+    assert.equal(imageOptionsForConfig(schema, { ...saved, providerOptions: { resolution: "1k" } }).resolution, "1k");
+    assert.equal(imageOptionsForConfig(schema, { ...saved, resolution: "4k" }).resolution, "4k");
+    assert.equal(imageOptionsForConfig(schema, defaultAiConfig).resolution, "1k");
 });

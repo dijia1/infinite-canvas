@@ -7,7 +7,7 @@ import { CanvasSettingsSelect } from "@/components/canvas/canvas-settings-select
 import { type CanvasTheme } from "@/lib/canvas-theme";
 import { imageAspectOptions } from "@/lib/image-generation-config";
 import { normalizeImageBackground, normalizeImageOutputFormat } from "@/lib/image-output-config";
-import { imageRequestOptionLabel, normalizeImageRequestOptions, schemaOptionString, type ImageRequestOptions, type ImageRequestSchema } from "@/lib/image-request-schema";
+import { imageOptionsForConfig, imageRequestOptionLabel, schemaOptionString, type ImageRequestOptions, type ImageRequestSchema } from "@/lib/image-request-schema";
 import type { AiConfig } from "@/stores/use-config-store";
 
 const qualityOptions = [
@@ -29,7 +29,7 @@ type ImageSettingsPanelProps = {
 };
 
 export function ImageSettingsPanel({ config, onConfigChange, onProviderOptionsChange, schema, theme, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5", maxCount = 15 }: ImageSettingsPanelProps) {
-    const providerOptions = normalizeImageRequestOptions(schema, config.providerOptions);
+    const providerOptions = imageOptionsForConfig(schema, config);
     const field = (key: string) => schema?.fields.find((item) => item.key === key);
     const fieldOptions = (key: string, fallback: readonly { value: string; label: string }[]) => field(key)?.options || fallback;
     const updateProviderOption = (key: string, value: unknown) => {
@@ -38,7 +38,7 @@ export function ImageSettingsPanel({ config, onConfigChange, onProviderOptionsCh
         if (key !== "size" && field("size")) next.size = activeSize;
         if (key === "background" && value === "transparent" && next.outputFormat === "jpeg") next.outputFormat = "png";
         if (key === "outputFormat" && value === "jpeg" && next.background === "transparent") next.background = field("background")?.options?.some((item) => item.value === "auto") ? "auto" : "opaque";
-        const normalized = normalizeImageRequestOptions(schema, next);
+        const normalized = imageOptionsForConfig(schema, { ...config, providerOptions: next });
         if (field("size")) normalized.size = next.size;
         onProviderOptionsChange?.(normalized);
         if (key === "quality" || key === "size" || key === "resolution" || key === "outputFormat" || key === "background") {
@@ -51,6 +51,7 @@ export function ImageSettingsPanel({ config, onConfigChange, onProviderOptionsCh
     const sizeOptions = field("size")?.options || [];
     const invalidSize = Boolean(field("size") && !sizeOptions.some((item) => item.value === activeSize));
     const resolution = schemaOptionString(providerOptions, "resolution") || config.resolution;
+    const invalidResolution = Boolean(field("resolution") && !field("resolution")?.options?.some(item => item.value === resolution));
     const outputFormat = schemaOptionString(providerOptions, "outputFormat") || normalizeImageOutputFormat(config.outputFormat);
     const background = schemaOptionString(providerOptions, "background") || normalizeImageBackground(config.background);
 
@@ -75,10 +76,12 @@ export function ImageSettingsPanel({ config, onConfigChange, onProviderOptionsCh
                         <SettingTitle color={theme.node.muted}>尺寸</SettingTitle>
                         <CanvasSettingsSelect
                             aria-label="尺寸"
-                            value={resolution || undefined}
+                            value={invalidResolution ? undefined : resolution || undefined}
+                            placeholder="请选择尺寸"
                             options={fieldOptions("resolution", []).map((item) => ({ value: item.value, label: imageRequestOptionLabel(item) }))}
                             onChange={(value) => (schema ? updateProviderOption("resolution", value) : onConfigChange("resolution", value))}
                         />
+                        {invalidResolution && <p role="alert" className="text-xs">请选择当前模型支持的尺寸</p>}
                     </div>
                 ) : null}
                 {field("size") ? (

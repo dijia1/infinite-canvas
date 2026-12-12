@@ -3,6 +3,7 @@ import test from "node:test";
 import ts from "typescript";
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { sourceBehavior } from "@/test-utils/source-behavior";
+import { modelInputError } from "@/lib/model-references";
 import { CanvasConfigModelSelect } from "@/components/canvas/canvas-config-model-select";
 import { CanvasSettingsSelect } from "@/components/canvas/canvas-settings-select";
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -123,7 +124,7 @@ test("changing generation mode updates the node used by generation configuration
     assert.equal(node.metadata?.generationMode, "video");
     const config = { ...defaultConfig, imageProviderId: "old" };
     sourceBehavior(sourceURL, {
-        node, config, reconcileProviderConfig,
+        node, config, reconcileProviderConfig, modelInputError, counts: { image: 0, video: 0 },
         aiStatus: { imageModels: [{ id: "new", name: "New", type: "test-provider", imageRequestSchema: { version: "v2", fields: [], maxReferenceImages: 10, supportsMask: false } }] },
         onConfigChange: (_id: string, patch: object) => { node.metadata = { ...node.metadata, ...patch }; },
     }).named("selectImageModel")("new");

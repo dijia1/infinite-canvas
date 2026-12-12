@@ -1,0 +1,6 @@
+[
+    { "model": "maizi-nano-banana-3", "resolution": "2K", "price": "0.12", "count": 3, "amount": "0.12", "total": "0.36" },
+    { "model": "apimart-video-happywan", "resolution": "720p", "price": "0.5", "count": 2, "seconds": 5, "references": [3, 3, 2.5], "amount": "6.75", "total": "13.5" },
+    { "model": "apimart-video-happywan", "resolution": "720p", "price": "0.1234", "count": 3, "seconds": 5, "references": [2.25], "amount": "0.8947", "total": "2.6841" },
+    { "model": "maizi-video-seedance-2-5-flash", "resolution": "480p", "price": "0.4", "count": 2, "seconds": 5, "references": [3, 3], "amount": "2", "total": "4" }
+]

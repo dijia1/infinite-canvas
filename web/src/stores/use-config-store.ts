@@ -57,8 +57,8 @@ export const useConfigStore = create<ConfigStore>()(
                     const status = await apiGet<AIStatus>("/api/settings");
                     set((state) => ({
                         status,
-                        // Video defaults come from the current model settings. Node choices are stored separately.
-                        config: reconcileProviderConfig({ ...state.config, vquality: null, videoSize: "" }, status),
+                        // Editor nodes keep their own snapshots. New nodes use the current model defaults.
+                        config: reconcileProviderConfig({ ...state.config, vquality: null, videoSize: "" }, status, true),
                     }));
                 } catch {
                     set({ status: null });
@@ -94,15 +94,16 @@ export function isCapabilityReady(status: AIStatus | null | undefined, capabilit
     return capability === "image" ? status.imageAvailable : status.videoAvailable;
 }
 
-export function reconcileProviderConfig(config: AiConfig, status: AIStatus | null, resetVideoResolution = false): AiConfig {
+export function reconcileProviderConfig(config: AiConfig, status: AIStatus | null, resetImageOptions = false): AiConfig {
     if (!status) return config;
     const imageModel = resolveSelectedModel(status.imageModels, config.imageProviderId, status.defaultImageModelId);
     const schema = imageModel?.imageRequestSchema || status.imageRequestSchema;
     const providerType = imageModel?.type || status.imageProviderType;
-    const baseConfig = reconcileVideoConfig({ ...config, imageProviderId: imageModel?.id || config.imageProviderId }, status, resetVideoResolution);
+    const baseConfig = reconcileVideoConfig({ ...config, imageProviderId: imageModel?.id || config.imageProviderId }, status);
     if (!schema || !providerType) return baseConfig;
     const legacyOptions = { quality: config.quality, size: config.size, resolution: config.resolution, outputFormat: config.outputFormat, background: config.background };
-    const options = normalizeImageRequestOptions(schema, config.imageProviderType === providerType ? { ...legacyOptions, ...config.providerOptions } : legacyOptions);
+    const input = config.imageProviderType === providerType ? { ...legacyOptions, ...config.providerOptions } : legacyOptions;
+    const options = normalizeImageRequestOptions(schema, resetImageOptions ? undefined : input);
     return {
         ...baseConfig,
         imageProviderId: imageModel?.id,

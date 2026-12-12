@@ -1,3 +1,4 @@
+import { estimateTaskCost } from "./generation-cost";
 import type { AiConfig } from "./ai-config";
 import { resolveSelectedModel, type AIModelChoice, type VideoRequestSchema } from "./model-selection";
 
@@ -19,25 +20,22 @@ export function videoDurationOptions(schema: VideoRequestSchema | undefined) {
     });
 }
 
+export function videoModePatch(value: string): Pick<AiConfig, "videoMode"> & Partial<Pick<AiConfig, "vquality">> {
+    return value === "draft" ? { videoMode: "draft", vquality: "480p" } : { videoMode: undefined };
+}
+
 export function videoSupportsAudio(schema: VideoRequestSchema | undefined) {
     return schema?.supportsAudio !== false;
 }
 
-export function videoReferenceTotalError(schema: VideoRequestSchema | undefined, imageCount: number, videoCount: number): string {
-    const limit = schema?.maxReferenceMedia;
-    return limit && imageCount + videoCount > limit ? `参考图片和视频合计最多 ${limit} 个` : "";
+export function billableVideoReferences<T>(schema: VideoRequestSchema, references: T[]) {
+    return schema.billReferenceVideoDuration ? references : [];
 }
 
-export function estimateVideoAmount(pricePerSecond: string, outputSeconds: number, referenceDurations: (number | undefined)[]) {
-    const rate = Number(pricePerSecond);
-    if (!pricePerSecond.trim() || !Number.isFinite(rate) || rate < 0 || !Number.isInteger(outputSeconds) || outputSeconds <= 0) return;
-
-    let referenceSeconds = 0;
-    for (const duration of referenceDurations) {
-        if (duration === undefined || !Number.isFinite(duration) || duration <= 0) return;
-        referenceSeconds += duration;
-    }
-    return { amount: rate * (outputSeconds + referenceSeconds), referenceSeconds };
+export function estimateVideoAmount(pricePerSecond: string | undefined, outputSeconds: number, referenceDurations: (number | undefined)[], count = 1) {
+    const estimate = estimateTaskCost(pricePerSecond, count, outputSeconds, referenceDurations);
+    if (!estimate) return;
+    return { ...estimate, referenceSeconds: referenceDurations.reduce<number>((total, duration) => total + duration!, 0) };
 }
 
 export function reconcileVideoConfig(config: AiConfig, status: VideoModelStatus | null | undefined, reset = false): AiConfig {
@@ -58,7 +56,7 @@ export function reconcileVideoConfig(config: AiConfig, status: VideoModelStatus 
     const validSeconds = Number.isInteger(seconds) && Boolean(schema) && seconds >= schema!.minDuration && seconds <= schema!.maxDuration;
     const videoSeconds = !reset && !changedModel && validSeconds ? config.videoSeconds : String(schema?.defaultDuration || 5);
     const applyAudioDefault = reset || changedModel || !config.videoProviderId || config.generateAudio === undefined;
-    const generateAudio = schema?.supportsAudio === false ? "false" : applyAudioDefault && schema?.defaultGenerateAudio ? "true" : config.generateAudio;
+    const generateAudio = schema?.supportsAudio === false ? "false" : applyAudioDefault && schema ? String(schema.defaultGenerateAudio ?? false) : config.generateAudio;
     const videoProviderId = model?.id || config.videoProviderId;
     return videoMode === config.videoMode && sourceDraftTaskId === config.sourceDraftTaskId && vquality === config.vquality && videoProviderId === config.videoProviderId && videoSize === (config.videoSize || "") && videoSeconds === config.videoSeconds && generateAudio === config.generateAudio
         ? config

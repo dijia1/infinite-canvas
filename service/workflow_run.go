@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/basketikun/infinite-canvas/ai"
 	"github.com/basketikun/infinite-canvas/model"
 	"github.com/basketikun/infinite-canvas/repository"
+	"github.com/shopspring/decimal"
 )
 
 type CreateWorkflowRunInput struct {
@@ -609,7 +609,8 @@ func validateWorkflowImageNode(settings model.AISettings, node model.WorkflowNod
 	if err != nil {
 		return workflowRunValidationError(err, "图片模型不可用")
 	}
-	if _, err := normalizeImageTaskRequestForProvider(provider, request); err != nil {
+	request, err = normalizeImageTaskRequestForProvider(provider, request)
+	if err != nil {
 		return workflowRunValidationError(err, "图片生成节点参数无效")
 	}
 	if _, err := imageTaskAmount(provider, request.Request.Resolution); err != nil {
@@ -657,7 +658,16 @@ func validateWorkflowVideoNode(ctx context.Context, settings model.AISettings, g
 	if err := validateVideoRequestCapabilities(request, provider, typeInfo); err != nil {
 		return workflowRunValidationError(err, "视频生成节点参数无效")
 	}
-	return validateWorkflowVideoReferenceDuration(graph, node.ID, configuredVideoRequestSchema(provider, typeInfo))
+	schema := configuredVideoRequestSchema(provider, typeInfo)
+	seconds, err := workflowVideoReferenceSeconds(graph, node.ID, schema)
+	if err != nil {
+		return err
+	}
+	if schema.BillReferenceVideoDuration {
+		_, err = videoTaskAmount(provider, request, schema, seconds)
+		return workflowRunValidationError(err, "视频生成节点费用无效")
+	}
+	return nil
 }
 
 func workflowRunValidationError(err error, fallback string) error {
@@ -670,17 +680,12 @@ func workflowRunValidationError(err error, fallback string) error {
 	return workflowValidationError{message: fallback}
 }
 
-func validateWorkflowVideoReferenceDuration(graph model.WorkflowGraph, targetNodeID string, schema *ai.VideoRequestSchema) error {
-	minDuration, maxDuration := schema.MinReferenceVideoDuration, schema.MaxReferenceVideoDuration
-	if minDuration == 0 && maxDuration == 0 && schema.ReferenceVideoTotalDuration == nil {
-		return nil
-	}
+func workflowVideoReferenceSeconds(graph model.WorkflowGraph, targetNodeID string, schema *ai.VideoRequestSchema) (decimal.Decimal, error) {
 	nodes := map[string]model.WorkflowNode{}
 	for _, node := range graph.Nodes {
 		nodes[node.ID] = node
 	}
-	total := 0.0
-	hasReferences := false
+	var durations []float64
 	for _, connection := range graph.Connections {
 		if connection.TargetNodeID != targetNodeID {
 			continue
@@ -691,36 +696,24 @@ func validateWorkflowVideoReferenceDuration(graph model.WorkflowGraph, targetNod
 		case model.WorkflowNodeVideoInput:
 			media, found, err := repository.GetMedia(source.MediaID)
 			if err != nil {
-				return err
+				return decimal.Zero, err
 			}
 			if !found {
-				return workflowValidationError{message: "视频输入素材不存在"}
+				return decimal.Zero, workflowValidationError{message: "视频输入素材不存在"}
 			}
 			duration = media.Duration
 		case model.WorkflowNodeVideoGeneration:
 			if source.Config == nil || source.Config.Seconds == nil {
-				return workflowValidationError{message: "上游视频节点参数无效"}
+				return decimal.Zero, workflowValidationError{message: "上游视频节点参数无效"}
 			}
 			duration = float64(*source.Config.Seconds)
 		default:
 			continue
 		}
-		hasReferences = true
-		if schema.ReferenceVideoTotalDuration != nil && duration <= 0 {
-			return workflowValidationError{message: "参考视频缺少时长信息，请重新上传"}
-		}
-		if duration < float64(minDuration) {
-			return workflowValidationError{message: fmt.Sprintf("每段参考视频至少需要 %d 秒", minDuration)}
-		}
-		total += duration
+		durations = append(durations, duration)
 	}
-	if maxDuration > 0 && total > float64(maxDuration)+0.000001 {
-		return workflowValidationError{message: fmt.Sprintf("视频参考总时长不能超过 %d 秒", maxDuration)}
-	}
-	if err := validateVideoReferenceTotalDuration(schema, total, hasReferences); err != nil {
-		return workflowValidationError{message: err.Error()}
-	}
-	return nil
+	seconds, err := videoReferenceSeconds(schema, durations)
+	return seconds, workflowRunValidationError(err, "参考视频时长无效")
 }
 
 func workflowGraphMediaIDs(graph model.WorkflowGraph) []string {

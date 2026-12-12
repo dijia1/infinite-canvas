@@ -6,7 +6,8 @@ import { useEffect, useState } from "react";
 import { ArrowUp, LoaderCircle } from "lucide-react";
 import { Button } from "antd";
 
-import { defaultConfig, useEffectiveConfig } from "@/stores/use-config-store";
+import { reconcileVideoConfig, videoModePatch } from "@/lib/video-config";
+import { defaultConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { CanvasImageSettingsPopover } from "./canvas-image-settings-popover";
@@ -31,7 +32,8 @@ export function CanvasNodePromptPanel({ node, referenceVideos, isRunning, onProm
     const globalConfig = useEffectiveConfig();
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const mode = defaultMode(node.type);
-    const config = buildGenerationConfig(globalConfig, node, defaultConfig);
+    const status = useConfigStore((state) => state.status);
+    const config = reconcileVideoConfig(buildGenerationConfig(globalConfig, node, defaultConfig), status);
     const hasTextContent = node.type === CanvasNodeType.Text && Boolean(node.metadata?.content?.trim());
     const hasImageContent = hasCanvasImage(node);
     const isEditingExistingContent = hasTextContent || hasImageContent;
@@ -96,7 +98,7 @@ export function CanvasNodePromptPanel({ node, referenceVideos, isRunning, onProm
                                 config={config}
                                 referenceVideos={referenceVideos}
                                 buttonClassName="!h-10 !max-w-[170px] !justify-start !rounded-full !px-3"
-                                onConfigChange={(key, value) => onConfigChange(node.id, key === "videoSeconds" ? { seconds: value } : { [key]: value })}
+                                onConfigChange={(key, value) => onConfigChange(node.id, key === "videoSeconds" ? { seconds: value } : key === "videoMode" ? videoModePatch(value) : { [key]: value })}
                             />
                         </>
                     ) : null}

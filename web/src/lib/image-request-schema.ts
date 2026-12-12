@@ -1,3 +1,4 @@
+import type { AiConfig } from "./ai-config";
 import { formatCNYAmount } from "./money";
 
 export type ImageRequestFieldType = "select" | "boolean" | "text" | "number";
@@ -41,6 +42,20 @@ export function normalizeImageRequestOptions(schema: ImageRequestSchema | undefi
         } else if (isValidOption(field, field.default)) {
             options[field.key] = field.default;
         }
+    }
+    return options;
+}
+
+// Older nodes stored common fields outside providerOptions. Display and price the
+// saved resolution, even when it now needs to be reselected.
+export function imageOptionsForConfig(schema: ImageRequestSchema | undefined, config: AiConfig) {
+    const { quality, size, resolution, outputFormat, background, providerOptions } = config;
+    const input = { quality, size, resolution, outputFormat, background, ...providerOptions };
+    const options = normalizeImageRequestOptions(schema, input);
+    const field = schema?.fields.find(field => field.key === "resolution");
+    const saved = schemaOptionString(input, "resolution").trim();
+    if (field && saved) {
+        options.resolution = field.options?.find(option => option.value.toLowerCase() === saved.toLowerCase())?.value ?? saved;
     }
     return options;
 }

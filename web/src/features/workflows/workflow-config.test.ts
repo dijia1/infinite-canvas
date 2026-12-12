@@ -85,3 +85,21 @@ test("schema-backed workflow settings update options and common fields once", ()
     onConfigChange("count", "3");
     assert.deepEqual(outputCounts, [3]);
 });
+
+test("workflow selection checks planned clips against individual and aggregate limits", () => {
+    const model = { ...flashVideoModel, videoRequestSchema: {
+        ...flashVideoModel.videoRequestSchema!, minReferenceVideoDuration: 2,
+        referenceVideoTotalDuration: { minExclusive: 3, maxExclusive: 12 },
+    } };
+    const check = (...durations: (number | undefined)[]) =>
+        workflowModelInputError("video_generation", { image: 0, video: durations.length, text: 0 }, model, durations);
+    assert.match(check(1.5, 3), /每段/);
+    assert.match(check(3), /大于 3/);
+    assert.equal(check(3, undefined), "");
+    assert.equal(check(2, 2), "");
+    assert.match(check(6, 6), /小于 12/);
+    assert.match(check(8, 8), /不能超过 15/);
+    assert.match(check(NaN), /缺少时长/);
+    assert.match(workflowModelInputError("image_generation", { image: 0, video: 1, text: 1 }, model), /不支持视频/);
+    assert.match(workflowModelInputError("image_generation", { image: 1, video: 0, text: 1 }, { ...model, capabilities: ["image_generate"] }), /不支持参考图/);
+});

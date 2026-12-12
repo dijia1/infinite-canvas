@@ -138,19 +138,26 @@ test("Flash admin options are constrained by the video definition without changi
     assert.equal(legacy("size"), undefined);
 });
 
-test("video default choices preserve row order and are cleared only when removed", () => {
+test("image and video default choices preserve row order and are cleared only when removed", () => {
     const options = sourceBehavior(pageURL).named("configuredOptions");
     assert.deepEqual(options([" 9:16 ", "", "16:9", "9:16"]), [{ value: "9:16", label: "9:16" }, { value: "16:9", label: "16:9" }]);
-    const cleared: string[] = [];
-    const onValuesChange = sourceBehavior(pageURL, { form: { setFieldValue: (name: string) => cleared.push(name) } }).named("clearRemovedVideoDefaults");
-    const videoPrices = [{ resolution: "480p", amount: "0.4" }, { resolution: "720p", amount: "0.9" }];
-    const aspectRatios = ["9:16", "16:9"];
-    const values = { videoPrices, aspectRatios, defaultVideoResolution: "720p", defaultVideoAspectRatio: "16:9" };
-    onValuesChange({ videoPrices, aspectRatios }, values);
-    assert.deepEqual(cleared, []);
-    onValuesChange({ videoPrices: [] }, { ...values, videoPrices: [] });
-    onValuesChange({ aspectRatios: ["9:16"] }, { ...values, aspectRatios: ["9:16"] });
-    assert.deepEqual(cleared, ["defaultVideoResolution", "defaultVideoAspectRatio"]);
+    for (const activeTab of ["image", "video"]) {
+        const page = sourceBehavior(pageURL, { activeTab });
+        const priceKey = page.named("priceKey");
+        const resolutionKey = page.named("resolutionKey");
+        const ratioKey = page.named("ratioKey");
+        const cleared: string[] = [];
+        const onValuesChange = sourceBehavior(pageURL, { priceKey, resolutionKey, ratioKey, form: { setFieldValue: (name: string) => cleared.push(name) } }).named("clearRemovedDefaults");
+        const prices = (activeTab === "image" ? ["1K", "2K"] : ["480p", "720p"]).map(resolution => ({ resolution, amount: "0.4" }));
+        const aspectRatios = ["9:16", "16:9"];
+        const values = { [priceKey]: prices, aspectRatios, [resolutionKey]: prices[1].resolution, [ratioKey]: "16:9" };
+        onValuesChange({ [priceKey]: prices, aspectRatios }, values);
+        onValuesChange({ [priceKey]: prices }, { ...values, [priceKey]: [...prices].reverse() });
+        assert.deepEqual(cleared, []);
+        onValuesChange({ [priceKey]: [] }, { ...values, [priceKey]: [] });
+        onValuesChange({ aspectRatios: ["9:16"] }, { ...values, aspectRatios: ["9:16"] });
+        assert.deepEqual(cleared, activeTab === "image" ? ["defaultImageResolution", "defaultImageAspectRatio"] : ["defaultVideoResolution", "defaultVideoAspectRatio"]);
+    }
 });
 
 function settingsPage() {

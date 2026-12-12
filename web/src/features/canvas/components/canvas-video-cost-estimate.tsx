@@ -2,17 +2,18 @@
 
 import { useEffect, useState } from "react";
 
+import { CanvasCostEstimate } from "@/components/canvas/canvas-cost-estimate";
 import { estimateVideoAmount } from "@/lib/video-config";
 import { useVideoResourceManager } from "./canvas-video-content";
 
 export type VideoCostReference = { mediaId?: string; duration?: number };
 
-const formatCost = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 const formatSeconds = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 });
 const hasDuration = (duration: number | undefined): duration is number => typeof duration === "number" && Number.isFinite(duration) && duration > 0;
 
-export function CanvasVideoCostEstimate({ price, outputSeconds, references }: {
-    price: string;
+export function CanvasVideoCostEstimate({ price, outputSeconds, references, count = 1 }: {
+    price?: string;
+    count?: number;
     outputSeconds: number;
     references: VideoCostReference[];
 }) {
@@ -44,15 +45,14 @@ export function CanvasVideoCostEstimate({ price, outputSeconds, references }: {
     const durations = references.map(({ mediaId, duration }) => hasDuration(duration)
         ? duration
         : mediaId && lookup?.key === key ? lookup.durations.get(mediaId) : undefined);
-    const estimate = estimateVideoAmount(price, outputSeconds, durations);
+    const estimate = estimateVideoAmount(price, outputSeconds, durations, count);
     return (
-        <div className="mt-4 border-t border-current/15 pt-3 text-xs" role="status">
-            {estimate ? (
-                <div className="flex flex-wrap items-center justify-between gap-1">
-                    <span>单条预估 ¥{formatCost.format(estimate.amount)}</span>
-                    {estimate.referenceSeconds > 0 && <span className="opacity-70">{outputSeconds} 秒成片 + {formatSeconds.format(estimate.referenceSeconds)} 秒参考</span>}
-                </div>
-            ) : manager && unresolvedIDs.length > 0 && lookup?.key !== key ? "正在读取参考视频时长…" : "暂无法预估费用"}
-        </div>
+        <CanvasCostEstimate
+            kind="video"
+            count={count}
+            estimate={estimate}
+            detail={estimate && estimate.referenceSeconds > 0 ? `${outputSeconds} 秒成片 + ${formatSeconds.format(estimate.referenceSeconds)} 秒参考` : undefined}
+            pending={manager && unresolvedIDs.length > 0 && lookup?.key !== key ? "正在读取参考视频时长…" : undefined}
+        />
     );
 }

@@ -1,23 +1,13 @@
 import type { AiConfig } from "@/lib/ai-config";
 import type { AIModelChoice } from "@/lib/model-selection";
-import { videoReferenceTotalError } from "@/lib/video-config";
+import { modelInputError, videoDurationError } from "@/lib/model-references";
 import type { WorkflowGenerationConfig, WorkflowNode, WorkflowNodeType } from "./types";
 
 type WorkflowInputCounts = { image: number; video: number; text: number };
 
-export function workflowModelInputError(type: Extract<WorkflowNodeType, "image_generation" | "video_generation">, counts: WorkflowInputCounts, model: AIModelChoice | undefined) {
-    if (!model) return "";
-    if (type === "image_generation") {
-        if (counts.video) return "生图模型不支持视频输入";
-        const limit = model.imageRequestSchema?.maxReferenceImages;
-        if (typeof limit === "number" && counts.image > limit) return `当前模型最多支持 ${limit} 个图片输入，已连接 ${counts.image} 个`;
-        return "";
-    }
-    const imageLimit = model.videoRequestSchema?.maxReferenceImages;
-    if (typeof imageLimit === "number" && counts.image > imageLimit) return `当前模型最多支持 ${imageLimit} 个图片输入，已连接 ${counts.image} 个`;
-    const videoLimit = model.videoRequestSchema?.maxReferenceVideos;
-    if (typeof videoLimit === "number" && counts.video > videoLimit) return `当前模型最多支持 ${videoLimit} 个视频输入，已连接 ${counts.video} 个`;
-    return videoReferenceTotalError(model.videoRequestSchema, counts.image, counts.video);
+export function workflowModelInputError(type: Extract<WorkflowNodeType, "image_generation" | "video_generation">, counts: WorkflowInputCounts, model: AIModelChoice | undefined, durations: (number | undefined)[] = []) {
+    const mode = type === "image_generation" ? "image" : "video";
+    return modelInputError(mode, counts, model) || (mode === "video" && model ? videoDurationError(model.videoRequestSchema, durations) : "");
 }
 
 export function aiConfigForWorkflowNode(node: WorkflowNode, fallback: AiConfig): AiConfig {

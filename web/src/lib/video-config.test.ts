@@ -49,8 +49,8 @@ const status: VideoModelStatus = {
 };
 
 test("HappyWan estimate adds each reference clip, including repeated and fractional clips", () => {
-    assert.deepEqual(estimateVideoAmount("0.5", 10, []), { amount: 5, referenceSeconds: 0 });
-    assert.deepEqual(estimateVideoAmount("0.5", 10, [2.5, 3, 2.5]), { amount: 9, referenceSeconds: 8 });
+    assert.deepEqual(estimateVideoAmount("0.5", 10, []), { amount: 5, total: 5, referenceSeconds: 0 });
+    assert.deepEqual(estimateVideoAmount("0.5", 10, [2.5, 3, 2.5]), { amount: 9, total: 9, referenceSeconds: 8 });
     assert.equal(estimateVideoAmount("0.5", 10, [3, undefined]), undefined);
     assert.equal(estimateVideoAmount("", 10, []), undefined);
 });
@@ -147,6 +147,8 @@ test("MAGI-2 defaults to 1080p with output audio and preserves a saved mute choi
     assert.equal(selected.generateAudio, "true");
     assert.equal(reconcileVideoConfig(defaultAiConfig, models).generateAudio, "true");
     assert.equal(reconcileVideoConfig({ ...selected, generateAudio: "false" }, models).generateAudio, "false");
+    const switched = reconcileVideoConfig({ ...selected, videoProviderId: "flash" }, { videoModels: [flashVideoModel] }, true);
+    assert.equal(switched.generateAudio, "false");
     assert.deepEqual(videoDurationOptions(schema).map(({ value }) => value), Array.from({ length: 27 }, (_, index) => String(index + 4)));
 });
 

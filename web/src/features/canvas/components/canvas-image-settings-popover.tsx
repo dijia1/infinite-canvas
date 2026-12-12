@@ -1,10 +1,12 @@
 "use client";
 
+import { CanvasCostEstimate } from "@/components/canvas/canvas-cost-estimate";
+import { estimateTaskCost } from "@/lib/generation-cost";
 import { CanvasSettingsPopover, type CanvasSettingsPlacement } from "@/components/canvas/canvas-settings-popover";
 import type { CanvasSettingsTriggerProps } from "@/components/canvas/canvas-settings-select";
 
 import { ImageSettingsPanel, imageBackgroundLabel, imageOutputFormatLabel, imageQualityLabel, imageResolutionLabel, imageSizeLabel } from "@/components/image-settings-panel";
-import { normalizeImageRequestOptions, schemaOptionString, type ImageRequestOptions } from "@/lib/image-request-schema";
+import { imageOptionsForConfig, schemaOptionString, type ImageRequestOptions } from "@/lib/image-request-schema";
 import { resolveSelectedModel } from "@/lib/model-selection";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
@@ -14,7 +16,7 @@ import { useConfigStore } from "@/stores/use-config-store";
 type CanvasImageSettingsPopoverProps = {
     config: AiConfig;
     onConfigChange: (key: keyof AiConfig, value: string) => void;
-	onProviderOptionsChange?: (options: ImageRequestOptions) => void;
+    onProviderOptionsChange?: (options: ImageRequestOptions) => void;
     onOpenChange?: (open: boolean) => void;
     buttonClassName?: string;
     placement?: CanvasSettingsPlacement;
@@ -27,9 +29,11 @@ export function CanvasImageSettingsPopover({ config, onConfigChange, onProviderO
     const aiStatus = useConfigStore((state) => state.status);
     const selectedImageModel = resolveSelectedModel(aiStatus?.imageModels, config.imageProviderId, aiStatus?.defaultImageModelId);
     const schema = selectedImageModel?.imageRequestSchema || (config.imageProviderType === aiStatus?.imageProviderType ? aiStatus?.imageRequestSchema : undefined);
-    const options = normalizeImageRequestOptions(schema, config.providerOptions);
+    const options = imageOptionsForConfig(schema, config);
     const quality = schemaOptionString(options, "quality") || config.quality || "auto";
     const count = Math.max(1, Math.min(maxCount, Math.floor(Math.abs(Number(config.count)) || 1)));
+    const resolution = schemaOptionString(options, "resolution") || config.resolution;
+    const price = schema?.fields.find(field => field.key === "resolution")?.options?.find(option => option.value === resolution)?.price;
     const activeSize = schemaOptionString(options, "size") || config.size || "auto";
 
     return (
@@ -41,6 +45,7 @@ export function CanvasImageSettingsPopover({ config, onConfigChange, onProviderO
             onOpenChange={onOpenChange}
         >
             <ImageSettingsPanel config={config} schema={schema} maxCount={maxCount} onConfigChange={(key, value) => onConfigChange(key, value)} onProviderOptionsChange={onProviderOptionsChange} theme={theme} className="space-y-4" />
+            {schema && <CanvasCostEstimate kind="image" count={count} estimate={estimateTaskCost(price, count)} />}
         </CanvasSettingsPopover>
     );
 }

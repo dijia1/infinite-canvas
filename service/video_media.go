@@ -5,25 +5,46 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss"
 	"github.com/basketikun/infinite-canvas/ai"
+	"github.com/shopspring/decimal"
 )
 
-func validateVideoReferenceTotalDuration(schema *ai.VideoRequestSchema, total float64, hasReferences bool) error {
-	if !hasReferences || schema == nil || schema.ReferenceVideoTotalDuration == nil {
-		return nil
+// Preflight supplies planned durations for upstream nodes. Submission supplies the
+// actual media durations, including repeated inputs, in the same order.
+func videoReferenceSeconds(schema *ai.VideoRequestSchema, durations []float64) (decimal.Decimal, error) {
+	if len(durations) == 0 {
+		return decimal.Zero, nil
 	}
-	limits := schema.ReferenceVideoTotalDuration
-	// Treat sums that differ from a boundary only by floating-point rounding as equal.
-	const roundingTolerance = 1e-9
-	if total <= limits.MinExclusive+roundingTolerance || total >= limits.MaxExclusive-roundingTolerance {
-		return safeMessageError{message: fmt.Sprintf("参考视频总时长须大于 %g 秒且小于 %g 秒", limits.MinExclusive, limits.MaxExclusive)}
+	if schema == nil {
+		schema = &ai.VideoRequestSchema{MaxReferenceVideoDuration: 15}
 	}
-	return nil
+	total := decimal.Zero
+	for _, duration := range durations {
+		if duration <= 0 || math.IsNaN(duration) || math.IsInf(duration, 0) {
+			return decimal.Zero, safeMessageError{message: "参考视频缺少时长信息，请重新上传"}
+		}
+		if duration < float64(schema.MinReferenceVideoDuration) {
+			return decimal.Zero, safeMessageError{message: fmt.Sprintf("每段参考视频至少需要 %d 秒", schema.MinReferenceVideoDuration)}
+		}
+		total = total.Add(decimal.NewFromFloat(duration))
+	}
+	seconds := total.InexactFloat64()
+	if max := schema.MaxReferenceVideoDuration; max > 0 && seconds > float64(max)+0.000001 {
+		return decimal.Zero, safeMessageError{message: fmt.Sprintf("参考视频总时长不能超过 %d 秒", max)}
+	}
+	if limits := schema.ReferenceVideoTotalDuration; limits != nil {
+		const roundingTolerance = 1e-9
+		if seconds <= limits.MinExclusive+roundingTolerance || seconds >= limits.MaxExclusive-roundingTolerance {
+			return decimal.Zero, safeMessageError{message: fmt.Sprintf("参考视频总时长须大于 %g 秒且小于 %g 秒", limits.MinExclusive, limits.MaxExclusive)}
+		}
+	}
+	return total, nil
 }
 
 func putGeneratedVideo(ctx context.Context, store imageStore, key string, reader io.Reader, size int64) (imageObjectMetadata, error) {

@@ -1410,3 +1410,16 @@ test("APIMart Mini checks exclusive bounds on combined reference duration before
         }
     }
 });
+
+test("retrying a video checks reference duration before marking the node as loading", async () => {
+    const source = node("retry-video-ref", CanvasNodeType.Video, { videoProviderId: flashVideoModel.id, prompt: "视频", status: "error" });
+    const { controller, calls, nodesRef } = setup([source], [], {
+        effectiveConfig: { ...config, videoProviderId: flashVideoModel.id, vquality: "720p", videoSeconds: "5" },
+        getVideoModelStatus: () => ({ videoModels: [flashVideoModel] }),
+        hydrateGenerationContext: async () => ({ prompt: "视频", referenceImages: [], referenceVideos: [{ mediaId: "ref", duration: 16 }], textCount: 1, imageCount: 0 }),
+    });
+    await controller.retryNode(source);
+    assert.equal(calls.video, 0);
+    assert.deepEqual(calls.errors, ["参考视频总时长不能超过 15 秒"]);
+    assert.equal(nodesRef.current[0].metadata?.status, "error");
+});

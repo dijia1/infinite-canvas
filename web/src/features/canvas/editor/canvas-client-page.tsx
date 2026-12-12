@@ -32,6 +32,7 @@ import { canApplyPublicImageMigration, hasPublicImageMigrationCandidates, normal
 import { fetchPublicImageAccess, importPublicImage } from "@/services/api/public-images";
 import { downloadVideo } from "@/services/video-download";
 import { requestVideoGeneration } from "@/services/api/video";
+import { modelInputError } from "@/lib/model-references";
 import { resolveSelectedModel } from "@/lib/model-selection";
 import { defaultConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import {
@@ -826,9 +827,15 @@ function InfiniteCanvasPage() {
                 const config = buildGenerationConfig(effectiveConfig, target, defaultConfig);
                 const video = target.metadata?.generationMode === "video";
                 const model = resolveSelectedModel(video ? aiStatus?.videoModels : aiStatus?.imageModels, video ? config.videoProviderId : config.imageProviderId, video ? aiStatus?.defaultVideoModelId : aiStatus?.defaultImageModelId);
-                const count = nextConnections.filter((c) => c.toNodeId === targetId && nextNodes.find((n) => n.id === c.fromNodeId)?.type === CanvasNodeType.Image).length;
-                const limit = video ? model?.videoRequestSchema?.maxReferenceImages : model?.imageRequestSchema?.maxReferenceImages;
-                if (typeof limit === "number" && count > limit) throw new Error(`当前模型最多支持 ${limit} 张参考图，所选图片未连接`);
+                const counts = { image: 0, video: 0 };
+                for (const edge of nextConnections) {
+                    if (edge.toNodeId !== targetId) continue;
+                    const type = nextNodes.find((n) => n.id === edge.fromNodeId)?.type;
+                    if (type === CanvasNodeType.Image) counts.image++;
+                    if (type === CanvasNodeType.Video) counts.video++;
+                }
+                const error = modelInputError(video ? "video" : "image", counts, model);
+                if (error) throw new Error(error);
                 for (const edge of added.filter((c) => c.toNodeId === targetId)) {
                     const seen = new Set<string>();
                     const stack = [targetId];

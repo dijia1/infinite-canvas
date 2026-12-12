@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -126,6 +127,8 @@ func normalizeSettings(settings model.Settings) model.Settings {
 		provider.ID = strings.TrimSpace(provider.ID)
 		provider.Name = strings.TrimSpace(provider.Name)
 		provider.Type = strings.TrimSpace(provider.Type)
+		provider.DefaultImageResolution = strings.TrimSpace(provider.DefaultImageResolution)
+		provider.DefaultImageAspectRatio = strings.TrimSpace(provider.DefaultImageAspectRatio)
 		provider.DefaultVideoResolution = strings.TrimSpace(provider.DefaultVideoResolution)
 		provider.DefaultVideoAspectRatio = strings.TrimSpace(provider.DefaultVideoAspectRatio)
 		if len(provider.Config) == 0 {
@@ -183,10 +186,10 @@ func validateSettings(settings model.AISettings) error {
 	return nil
 }
 
-var maximumImageCallAmount = decimal.RequireFromString("99999999.9999")
+var maximumGenerationAmount = decimal.RequireFromString("99999999.9999")
 
 func validateImageCallAmount(amount decimal.Decimal) error {
-	if amount.IsNegative() || amount.GreaterThan(maximumImageCallAmount) || amount.Exponent() < -4 {
+	if amount.IsNegative() || amount.GreaterThan(maximumGenerationAmount) || amount.Exponent() < -4 {
 		return errors.New("图片调用单价必须是 0 至 99999999.9999 之间、最多四位小数的金额")
 	}
 	return nil
@@ -231,6 +234,17 @@ func validateImageResolutionParameter(resolution string) error {
 
 // Fixed option lists are model constraints; legacy lists remain administrator-defined.
 func validateConfiguredImageOptions(provider model.AIProvider, info ai.ProviderType) error {
+	if (provider.DefaultImageResolution != "" || provider.DefaultImageAspectRatio != "") && info.ImageRequestSchema == nil {
+		return errors.New("当前供应商不支持图片默认设置")
+	}
+	if provider.DefaultImageResolution != "" && !slices.ContainsFunc(provider.ImagePrices, func(price model.ImageResolutionPrice) bool {
+		return price.Resolution == provider.DefaultImageResolution
+	}) {
+		return errors.New("默认图片分辨率必须从已配置价格的分辨率中选择")
+	}
+	if provider.DefaultImageAspectRatio != "" && !slices.Contains(provider.AspectRatios, provider.DefaultImageAspectRatio) {
+		return errors.New("默认图片比例必须从已配置的比例中选择")
+	}
 	if info.ImageRequestSchema == nil {
 		return nil
 	}
@@ -286,8 +300,11 @@ func configuredImageRequestSchema(provider model.AIProvider, schema ai.ImageRequ
 		field.Required = true
 		field.Options = nil
 		field.Default = nil
-		var preferred string
-		if declared.FixedOptions {
+		preferred := provider.DefaultImageResolution
+		if field.Key == "size" {
+			preferred = provider.DefaultImageAspectRatio
+		}
+		if preferred == "" && declared.FixedOptions {
 			_ = json.Unmarshal(declared.Default, &preferred)
 		}
 		for _, option := range options {
@@ -305,7 +322,7 @@ func configuredImageRequestSchema(provider model.AIProvider, schema ai.ImageRequ
 			}
 			field.Options = append(field.Options, option)
 			if option.Value == preferred {
-				field.Default = declared.Default
+				field.Default, _ = json.Marshal(preferred)
 			}
 		}
 		if len(field.Default) == 0 && len(field.Options) > 0 {
@@ -368,7 +385,7 @@ func configuredVideoRequestSchema(provider model.AIProvider, info ai.ProviderTyp
 	if provider.DefaultVideoAspectRatio != "" && len(schema.AspectRatios) > 0 && schema.AllowsAspectRatio(provider.DefaultVideoAspectRatio) {
 		schema.DefaultAspectRatio = provider.DefaultVideoAspectRatio
 	}
-	if schema.DefaultResolution != "" && (len(schema.Resolutions) == 0 || !schema.AllowsResolution(schema.DefaultResolution) || schema.IsFinalOnlyResolution(schema.DefaultResolution)) {
+	if schema.DefaultResolution == "" || len(schema.Resolutions) == 0 || !schema.AllowsResolution(schema.DefaultResolution) || schema.IsFinalOnlyResolution(schema.DefaultResolution) {
 		schema.DefaultResolution = ""
 		for _, resolution := range schema.Resolutions {
 			if !schema.IsFinalOnlyResolution(resolution.Value) {
@@ -377,7 +394,7 @@ func configuredVideoRequestSchema(provider model.AIProvider, info ai.ProviderTyp
 			}
 		}
 	}
-	if schema.DefaultAspectRatio != "" && (len(schema.AspectRatios) == 0 || !schema.AllowsAspectRatio(schema.DefaultAspectRatio)) {
+	if schema.DefaultAspectRatio == "" || len(schema.AspectRatios) == 0 || !schema.AllowsAspectRatio(schema.DefaultAspectRatio) {
 		schema.DefaultAspectRatio = ""
 		if len(schema.AspectRatios) > 0 {
 			schema.DefaultAspectRatio = schema.AspectRatios[0]

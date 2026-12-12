@@ -108,3 +108,17 @@ test("Seedream 5.5 shares schema reconciliation and removes unsupported quality"
     assert.equal("quality" in next.providerOptions!, false);
     assert.equal(previous.quality, "high");
 });
+
+test("image defaults replace cached options on selection but preserve explicit saved choices on edit", () => {
+    const imageRequestSchema = { version: "v1", supportsMask: false, maxReferenceImages: 9, fields: [
+        { key: "resolution", label: "尺寸", type: "select" as const, required: true, default: "2K", options: ["1K", "2K"].map(value => ({ value, label: value })) },
+        { key: "size", label: "比例", type: "select" as const, required: true, default: "9:16", options: ["1:1", "9:16"].map(value => ({ value, label: value })) },
+    ] };
+    const status = { imageAvailable: true, imageEditable: true, videoAvailable: false, imageModels: [{ id: "a", name: "A", type: "image", imageRequestSchema }] };
+    const saved = { ...defaultConfig, imageProviderId: "a", imageProviderType: "image", resolution: "1K", size: "1:1", providerOptions: { resolution: "1K", size: "1:1" } };
+    const fresh = reconcileProviderConfig(saved, status, true);
+    assert.deepEqual(fresh.providerOptions, { resolution: "2K", size: "9:16" });
+    assert.equal(fresh.resolution, "2K");
+    assert.equal(fresh.size, "9:16");
+    assert.deepEqual(reconcileProviderConfig(saved, status).providerOptions, saved.providerOptions);
+});

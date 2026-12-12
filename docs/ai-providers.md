@@ -14,7 +14,12 @@
 
 Maizi 视频创建仅对能确认 POST 尚未发出的临时连接故障重试。后台在同一个任务上按 2、5、10 秒排期，最多尝试四次。提交次数在拿到上游任务 ID 后清零，随后使用该 ID 查询。提交回执不明确或执行中断时仍待核对。提交日志保留任务 ID、次数、阶段、耗时、HTTP 状态及响应头中的请求追踪 ID。
 
-`ImageRequestField.fixedOptions` 表示后台只能从模型声明的选项中启用子集。公开 Schema 保留后台配置顺序，并优先使用仍可用的模型默认值；否则使用首个启用选项。没有该标记的旧模型继续使用后台自定义选项及首项默认值。请求校验使用任务保存的 Schema 快照。
+## 参数、参考素材与计费
+
+- 在供应商实例上配置分辨率、价格和比例。图片用 `defaultImageResolution`、`defaultImageAspectRatio`，视频用 `defaultVideoResolution`、`defaultVideoAspectRatio`。默认项必须已启用。调整顺序保留显式默认值，移除该项时表单清空默认值。不支持独立比例的模型只配置分辨率，正式片专用分辨率不能作为普通视频的默认值。
+- `ImageRequestField.fixedOptions` 表示后台只能从模型声明的选项中启用子集。公开参数定义保留后台顺序。新建节点和切换模型时，优先使用管理员指定的默认值，其次使用仍启用的模型默认值，最后取首个可用选项。允许自定义尺寸的旧图片模型未指定默认值时仍使用首项。已有节点保留有效选择。
+- 两个编辑器使用 `web/src/lib/model-references.ts` 检查输入。工作流预检读取上传视频时长或上游计划秒数。正式提交读取实际素材时长。两条路径在 `service/video_media.go` 共用单段、合计和严格区间校验，重复引用按出现次数计入。
+- 图片按张预估，视频按成片秒数预估。仅 `billReferenceVideoDuration` 开启时加上参考时长。缺少单价或计费所需时长时不显示估算数字。单次任务金额四舍五入到人民币小数点后四位，再按任务累加。历史统计取任务记录的金额。前后端共用 `web/src/test-utils/generation-cost-cases.json` 核对金额。
 
 ## Gemini Nano Banana 3
 

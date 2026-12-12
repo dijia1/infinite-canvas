@@ -11,7 +11,8 @@ import { defaultConfig, reconcileProviderConfig, useConfigStore, useEffectiveCon
 import { CanvasConfigModelSelect } from "@/components/canvas/canvas-config-model-select";
 import { CanvasInputChip as InputChip } from "@/components/canvas/canvas-node-primitives";
 import { shortSettingsSummary, type CanvasSettingsTriggerProps } from "@/components/canvas/canvas-settings-select";
-import { reconcileVideoConfig } from "@/lib/video-config";
+import { modelInputError, videoDurationError } from "@/lib/model-references";
+import { reconcileVideoConfig, videoModePatch } from "@/lib/video-config";
 import { resolveSelectedModel } from "@/lib/model-selection";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
@@ -64,9 +65,16 @@ export function CanvasConfigNodePanel({ node, inputSummary, inputs, onConfigChan
     }, [node.id, previewOpen, previewImageIds, onPreviewImagesChange]);
     const selectedImageModel = resolveSelectedModel(aiStatus?.imageModels, config.imageProviderId, aiStatus?.defaultImageModelId);
     const selectedVideoModel = resolveSelectedModel(aiStatus?.videoModels, config.videoProviderId, aiStatus?.defaultVideoModelId);
+    const referenceVideos = inputs.flatMap((input) => input.video ? [input.video] : []);
+    const counts = { image: imageInputs.length, video: referenceVideos.length };
     const selectImageModel = (imageProviderId: string) => {
         if (!aiStatus) return;
-        const next = reconcileProviderConfig({ ...config, imageProviderId }, aiStatus);
+        const error = modelInputError("image", counts, aiStatus.imageModels?.find((model) => model.id === imageProviderId));
+        if (error) {
+            message.error(error);
+            return;
+        }
+        const next = reconcileProviderConfig({ ...config, imageProviderId }, aiStatus, true);
         onConfigChange(node.id, {
             imageProviderId: next.imageProviderId,
             imageProviderType: next.imageProviderType,
@@ -77,6 +85,26 @@ export function CanvasConfigNodePanel({ node, inputSummary, inputs, onConfigChan
             resolution: next.resolution,
             outputFormat: next.outputFormat,
             background: next.background,
+        });
+    };
+
+    const selectVideoModel = (videoProviderId: string) => {
+        if (!aiStatus) return;
+        const model = aiStatus.videoModels?.find((item) => item.id === videoProviderId);
+        const error = modelInputError("video", counts, model) || videoDurationError(model?.videoRequestSchema, referenceVideos.map(({ duration }) => duration));
+        if (error) {
+            message.error(error);
+            return;
+        }
+        const next = reconcileVideoConfig({ ...config, videoProviderId }, aiStatus, true);
+        onConfigChange(node.id, {
+            videoProviderId: next.videoProviderId,
+            vquality: next.vquality,
+            videoSize: next.videoSize,
+            seconds: next.videoSeconds,
+            generateAudio: next.generateAudio,
+            videoMode: next.videoMode,
+            sourceDraftTaskId: next.sourceDraftTaskId,
         });
     };
 
@@ -134,7 +162,13 @@ export function CanvasConfigNodePanel({ node, inputSummary, inputs, onConfigChan
                 size="small"
                 className="canvas-config-mode !rounded-md !p-0.5"
                 value={mode}
-                onChange={(value) => onConfigChange(node.id, { generationMode: value as CanvasGenerationMode })}
+                onChange={(value) => {
+                    if (value === "image" && counts.video) {
+                        message.warning("请先断开视频输入，再切换生图模式");
+                        return;
+                    }
+                    onConfigChange(node.id, { generationMode: value as CanvasGenerationMode });
+                }}
                 options={[
                     {
                         value: "image",
@@ -161,7 +195,7 @@ export function CanvasConfigNodePanel({ node, inputSummary, inputs, onConfigChan
     const modelSelect = (
         <>
             {mode === "image" ? <CanvasConfigModelSelect value={selectedImageModel?.id} options={aiStatus?.imageModels} onChange={selectImageModel} /> : null}
-            {mode === "video" ? <CanvasConfigModelSelect value={selectedVideoModel?.id} options={aiStatus?.videoModels} onChange={(videoProviderId) => { const next = reconcileVideoConfig({ ...config, videoProviderId }, aiStatus, true); onConfigChange(node.id, { videoProviderId: next.videoProviderId, vquality: next.vquality, videoSize: next.videoSize, seconds: next.videoSeconds, generateAudio: next.generateAudio, videoMode:next.videoMode, sourceDraftTaskId: next.sourceDraftTaskId }); }} /> : null}
+            {mode === "video" ? <CanvasConfigModelSelect value={selectedVideoModel?.id} options={aiStatus?.videoModels} onChange={selectVideoModel} disabled={config.videoMode === "final"} /> : null}
         </>
     );
     const renderSettings = (buttonClassName: string, triggerProps?: CanvasSettingsTriggerProps) =>
@@ -170,10 +204,10 @@ export function CanvasConfigNodePanel({ node, inputSummary, inputs, onConfigChan
                 {...triggerProps}
                 formatSummary={compact ? shortSettingsSummary : undefined}
                 config={config}
-                referenceVideos={inputs.flatMap((input) => input.video ? [input.video] : [])}
+                referenceVideos={referenceVideos}
                 placement="topRight"
                 buttonClassName={buttonClassName}
-                onConfigChange={(key, value) => onConfigChange(node.id, key === "videoSeconds" ? { seconds: value } : key === "videoMode" ? {videoMode:value === "draft" ? "draft" : undefined, ...(value === "draft" ? {vquality:"480p"} : {})} : { [key]: value })}
+                onConfigChange={(key, value) => onConfigChange(node.id, key === "videoSeconds" ? { seconds: value } : key === "videoMode" ? videoModePatch(value) : { [key]: value })}
             />
         ) : mode === "image" ? (
             <CanvasImageSettingsPopover

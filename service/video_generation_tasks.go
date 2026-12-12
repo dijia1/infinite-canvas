@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -84,7 +83,8 @@ func normalizeVideoTaskRequest(request CreateVideoTaskRequest) (CreateVideoTaskR
 	}
 	return request, nil
 }
-func videoTaskAmount(provider model.AIProvider, request CreateVideoTaskRequest, referenceSeconds float64) (decimal.Decimal, error) {
+
+func videoTaskAmount(provider model.AIProvider, request CreateVideoTaskRequest, schema *ai.VideoRequestSchema, referenceSeconds decimal.Decimal) (decimal.Decimal, error) {
 	validRatio := false
 	for _, ratio := range provider.AspectRatios {
 		if ratio == request.Size {
@@ -96,12 +96,21 @@ func videoTaskAmount(provider model.AIProvider, request CreateVideoTaskRequest, 
 	}
 	for _, price := range provider.VideoPrices {
 		if price.Resolution == request.Resolution {
-			seconds := decimal.NewFromInt(int64(request.Seconds)).Add(decimal.NewFromFloat(referenceSeconds))
-			return price.Amount.Mul(seconds), nil
+			seconds := decimal.NewFromInt(int64(request.Seconds))
+			if schema != nil && schema.BillReferenceVideoDuration {
+				seconds = seconds.Add(referenceSeconds)
+			}
+			// Each task stores one amount in decimal(12,4), before aggregation.
+			amount := price.Amount.Mul(seconds).Round(4)
+			if amount.GreaterThan(maximumGenerationAmount) {
+				return decimal.Zero, safeMessageError{message: "视频预估金额超过单次记录上限"}
+			}
+			return amount, nil
 		}
 	}
 	return decimal.Zero, safeMessageError{message: "请选择已配置价格的视频分辨率"}
 }
+
 func CreateVideoGenerationTask(ctx context.Context, request CreateVideoTaskRequest) (VideoTaskView, error) {
 	user, err := requirePortalUser(ctx)
 	if err != nil {
@@ -169,11 +178,7 @@ func CreateVideoGenerationTask(ctx context.Context, request CreateVideoTaskReque
 	if err != nil {
 		return VideoTaskView{}, err
 	}
-	var billableReferenceSeconds float64
-	if schema != nil && schema.BillReferenceVideoDuration {
-		billableReferenceSeconds = resolved.referenceSeconds
-	}
-	amount, err := videoTaskAmount(provider, request, billableReferenceSeconds)
+	amount, err := videoTaskAmount(provider, request, schema, resolved.referenceSeconds)
 	if err != nil {
 		return VideoTaskView{}, err
 	}
@@ -234,7 +239,7 @@ func validateVideoRequestCapabilities(request CreateVideoTaskRequest, provider m
 	if request.GenerateAudio && !schema.SupportsAudio {
 		return safeMessageError{message: "当前模型不支持生成音频"}
 	}
-	_, err := videoTaskAmount(provider, request, 0)
+	_, err := videoTaskAmount(provider, request, schema, decimal.Zero)
 	return err
 }
 func GetVideoGenerationTask(ctx context.Context, id string) (VideoTaskView, error) {
@@ -296,7 +301,7 @@ func videoGenerationTaskView(ctx context.Context, user PortalUser, item model.Vi
 
 type resolvedVideoTaskInputs struct {
 	ai.VideoRequest
-	referenceSeconds float64
+	referenceSeconds decimal.Decimal
 }
 
 func resolveVideoTaskInputs(ctx context.Context, user PortalUser, request CreateVideoTaskRequest, schema *ai.VideoRequestSchema) (resolvedVideoTaskInputs, error) {
@@ -318,12 +323,7 @@ func resolveVideoTaskInputs(ctx context.Context, user PortalUser, request Create
 	if _, ok := store.(*ossImageStore); !ok {
 		return result, safeMessageError{message: "视频生成需要 OSS 存储"}
 	}
-	maxVideoDuration := 15
-	minVideoDuration := 0
-	if schema != nil {
-		maxVideoDuration = schema.MaxReferenceVideoDuration
-		minVideoDuration = schema.MinReferenceVideoDuration
-	}
+	var durations []float64
 	for group, ids := range [][]string{request.ImageMediaIDs, request.VideoMediaIDs} {
 		for _, id := range ids {
 			item, found, err := repository.GetMedia(id)
@@ -346,16 +346,7 @@ func resolveVideoTaskInputs(ctx context.Context, user PortalUser, request Create
 				return result, safeMessageError{message: "参考素材类型不匹配"}
 			}
 			if group == 1 {
-				if item.Duration <= 0 || math.IsNaN(item.Duration) || math.IsInf(item.Duration, 0) {
-					return result, safeMessageError{message: "参考视频缺少时长信息，请重新上传"}
-				}
-				if item.Duration < float64(minVideoDuration) {
-					return result, safeMessageError{message: fmt.Sprintf("每段参考视频至少需要 %d 秒", minVideoDuration)}
-				}
-				result.referenceSeconds += item.Duration
-				if maxVideoDuration > 0 && result.referenceSeconds > float64(maxVideoDuration)+0.000001 {
-					return result, safeMessageError{message: fmt.Sprintf("参考视频总时长不能超过 %d 秒", maxVideoDuration)}
-				}
+				durations = append(durations, item.Duration)
 			}
 			url, err := videoReferenceURL(ctx, store, item.ObjectKey)
 			if err != nil {
@@ -368,7 +359,8 @@ func resolveVideoTaskInputs(ctx context.Context, user PortalUser, request Create
 			}
 		}
 	}
-	return result, validateVideoReferenceTotalDuration(schema, result.referenceSeconds, len(request.VideoMediaIDs) > 0)
+	result.referenceSeconds, err = videoReferenceSeconds(schema, durations)
+	return result, err
 }
 
 func GetVideoGenerationTaskByClient(ctx context.Context, client string) (VideoTaskView, error) {

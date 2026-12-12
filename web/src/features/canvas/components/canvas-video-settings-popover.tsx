@@ -5,6 +5,7 @@ import { CanvasSettingsSelect, type CanvasSettingsTriggerProps } from "@/compone
 
 import { VideoSettingsPanel, videoResolutionLabel, videoSecondsLabel, videoSizeLabel } from "@/components/video-settings-panel";
 import { canvasThemes } from "@/lib/canvas-theme";
+import { billableVideoReferences } from "@/lib/video-config";
 import { resolveSelectedModel } from "@/lib/model-selection";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useConfigStore, type AiConfig } from "@/stores/use-config-store";
@@ -35,9 +36,6 @@ export function CanvasVideoSettingsPopover({ config, onConfigChange, outputCount
             placement={placement}
         >
             <VideoSettingsPanel config={config} onConfigChange={(key, value) => onConfigChange(key, value)} theme={theme} className="space-y-4" />
-            {schema?.billReferenceVideoDuration && price !== undefined ? (
-                <CanvasVideoCostEstimate price={price} outputSeconds={Number(config.videoSeconds || schema.defaultDuration)} references={referenceVideos} />
-            ) : null}
             {outputCount !== undefined && onOutputCountChange ? (
                 <div className="mt-4 space-y-2">
                     <div className="text-xs" style={{ color: theme.node.muted }}>
@@ -51,6 +49,14 @@ export function CanvasVideoSettingsPopover({ config, onConfigChange, outputCount
                     />
                 </div>
             ) : null}
+            {schema && (
+                <CanvasVideoCostEstimate
+                    price={price}
+                    outputSeconds={Number(config.videoSeconds || schema.defaultDuration)}
+                    references={billableVideoReferences(schema, referenceVideos)}
+                    count={outputCount}
+                />
+            )}
         </CanvasSettingsPopover>
     );
 }

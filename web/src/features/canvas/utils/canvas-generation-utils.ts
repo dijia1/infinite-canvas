@@ -105,7 +105,7 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
                   imageProviderType,
                   imageProviderId,
                   imageRequestSchemaVersion: useNodeProviderOptions ? node?.metadata?.imageRequestSchemaVersion || currentConfig.imageRequestSchemaVersion : currentConfig.imageRequestSchemaVersion,
-                  providerOptions: useNodeProviderOptions ? node?.metadata?.providerOptions || currentConfig.providerOptions : currentConfig.providerOptions,
+                  providerOptions: useNodeProviderOptions ? node?.metadata?.providerOptions ?? {} : currentConfig.providerOptions,
               }
             : {}),
         ...(node?.metadata?.videoProviderId || currentConfig.videoProviderId ? { videoProviderId: node?.metadata?.videoProviderId || currentConfig.videoProviderId } : {}),

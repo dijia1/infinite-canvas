@@ -13,7 +13,7 @@ import { useThemeStore } from "@/stores/use-theme-store";
 import { CanvasImageSettingsPopover } from "@/features/canvas/components/canvas-image-settings-popover";
 import { CanvasVideoSettingsPopover } from "@/features/canvas/components/canvas-video-settings-popover";
 import { defaultConfig, reconcileProviderConfig, useConfigStore } from "@/stores/use-config-store";
-import { reconcileVideoConfig } from "@/lib/video-config";
+import { reconcileVideoConfig, videoModePatch } from "@/lib/video-config";
 import { aiConfigForWorkflowNode, workflowConfigFromAiConfig, workflowModelInputError } from "./workflow-config";
 import type { WorkflowGenerationConfig, WorkflowMediaType, WorkflowNode } from "./types";
 
@@ -47,17 +47,19 @@ export function WorkflowConfigPanel({
     const models = isImage ? aiStatus?.imageModels : aiStatus?.videoModels;
     const selected = models?.find((model) => model.id === node.config?.providerId);
     const inputCounts = inputs.reduce<Record<WorkflowMediaType, number>>((counts, input) => ({ ...counts, [input.type]: counts[input.type] + 1 }), { image: 0, video: 0, text: 0 });
-    const modelInputError = workflowModelInputError(node.type as "image_generation" | "video_generation", inputCounts, selected);
+    const referenceVideos = inputs.flatMap(({ type, mediaId, videoDuration }) => type === "video" ? [{ mediaId, duration: videoDuration }] : []);
+    const inputError = (model: typeof selected) => workflowModelInputError(isImage ? "image_generation" : "video_generation", inputCounts, model, referenceVideos.map(({ duration }) => duration));
+    const modelInputError = inputError(selected);
     const updateAiConfig = (next: typeof config) => onConfigChange(workflowConfigFromAiConfig(node.type as "image_generation" | "video_generation", next));
     const selectModel = (providerId: string) => {
         if (!aiStatus) return;
         const model = models?.find((item) => item.id === providerId);
-        const error = workflowModelInputError(node.type as "image_generation" | "video_generation", inputCounts, model);
+        const error = inputError(model);
         if (error) {
             message.error(error);
             return;
         }
-        if (isImage) updateAiConfig(reconcileProviderConfig({ ...config, imageProviderId: providerId }, aiStatus));
+        if (isImage) updateAiConfig(reconcileProviderConfig({ ...config, imageProviderId: providerId }, aiStatus, true));
         else updateAiConfig(reconcileVideoConfig({ ...config, videoProviderId: providerId }, aiStatus, true));
     };
     const modeSwitch = (
@@ -127,7 +129,7 @@ export function WorkflowConfigPanel({
             ) : (
                 <CanvasVideoSettingsPopover
                     config={config}
-                    referenceVideos={inputs.flatMap(({ type, mediaId, videoDuration }) => type === "video" ? [{ mediaId, duration: videoDuration }] : [])}
+                    referenceVideos={referenceVideos}
                     outputCount={node.outputs?.length || 1}
                     onOutputCountChange={onOutputCountChange}
                     placement="topRight"
@@ -140,7 +142,7 @@ export function WorkflowConfigPanel({
                               ),
                           }
                         : {})}
-                    onConfigChange={(key, value) => updateAiConfig(key === "videoMode" ? { ...config, videoMode: value === "draft" ? "draft" : undefined, ...(value === "draft" ? { vquality: "480p" } : {}) } : { ...config, [key]: value })}
+                    onConfigChange={(key, value) => updateAiConfig(key === "videoMode" ? { ...config, ...videoModePatch(value) } : { ...config, [key]: value })}
                 />
             )}
         </span>
