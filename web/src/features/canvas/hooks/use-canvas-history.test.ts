@@ -123,3 +123,30 @@ test("resuming records the final drag snapshot even without another observe", ()
     assert.deepEqual(applied, ["before", "after"]);
     controller.dispose();
 });
+
+test("first edit is immediately undoable, pending edits hide redo and reverting to baseline cancels them", () => {
+    const scheduler = createScheduler();
+    const states: { canUndo: boolean; canRedo: boolean }[] = [];
+    let application = 0;
+    const applied: string[] = [];
+    const controller = createCanvasHistoryController<string>({
+        applySnapshot: (snapshot, id) => { application = id; applied.push(snapshot); },
+        schedule: scheduler.schedule, clear: scheduler.clear, onStateChange: state => states.push(state),
+    });
+    controller.replaceBaseline("original");
+    controller.observe("deleted");
+    assert.deepEqual(states.at(-1), { canUndo: true, canRedo: false });
+    assert.equal(controller.canUndo, true);
+    controller.undo();
+    controller.completeApplication(application);
+    assert.deepEqual(applied, ["original"]);
+    assert.equal(controller.canRedo, true);
+    controller.observe("changed");
+    assert.equal(controller.canRedo, false);
+    assert.deepEqual(states.at(-1), { canUndo: true, canRedo: false });
+    controller.observe("original");
+    scheduler.flush();
+    assert.deepEqual(states.at(-1), { canUndo: false, canRedo: true });
+    controller.redo();
+    assert.deepEqual(applied, ["original", "deleted"]);
+});

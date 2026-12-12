@@ -72,7 +72,9 @@ import { NODE_DEFAULT_SIZE } from "../constants";
 import { ActiveConnectionPath, ConnectionPath } from "../components/canvas-connections";
 import { CONFIG_COMPACT_MAX_SCALE, getConfigCardView } from "@/lib/canvas-config-card";
 import { CanvasConfigNodePanel } from "../components/canvas-config-node-panel";
-import { CanvasNodeContextMenu } from "../components/canvas-context-menu";
+import { CanvasActionMenu } from "@/components/canvas/canvas-action-menu";
+import { useCanvasActions } from "@/components/canvas/canvas-actions";
+import { canvasNodeActions } from "../components/canvas-node-actions";
 import { CanvasNodeAngleDialog } from "../components/canvas-node-angle-dialog";
 import { CanvasNodeCropDialog } from "../components/canvas-node-crop-dialog";
 import { CanvasNodeVideoTrimDialog } from "../components/canvas-node-video-trim-dialog";
@@ -96,7 +98,7 @@ import { PRIVATE_IMAGE_DRAG_TYPE, PRIVATE_VIDEO_DRAG_TYPE, PUBLIC_IMAGE_DRAG_TYP
 import { useCanvasStore, selectCanvasProjectSummaries } from "../stores/use-canvas-store";
 import { useCanvasProjectOpen } from "../sync/use-canvas-project-open";
 import { useCanvasDocumentSync, type CanvasEditorDocument } from "../hooks/use-canvas-document-sync";
-import { useCanvasKeyboard } from "../hooks/use-canvas-keyboard";
+import { useEditorActions } from "@/components/canvas/editor-actions";
 import { useCanvasHistory } from "../hooks/use-canvas-history";
 import { restoreCanvasVideoMuteMarkers, sameCanvasHistoryNodes, useCanvasVideoMute } from "../hooks/use-canvas-video-mute";
 import { useCanvasInteractions } from "../hooks/use-canvas-interactions";
@@ -1109,15 +1111,6 @@ function InfiniteCanvasPage() {
     const angleImageSource = angleNode ? canvasImageSource(angleNode) : "";
     const previewImageSource = previewNode ? canvasImageSource(previewNode) : "";
     const hasMultipleSelectedNodes = selectedNodeIds.size > 1;
-    const contextMenuNodeIds = useMemo(() => {
-        if (!contextMenu) return null;
-        return selectedNodeIds.has(contextMenu.nodeId) ? selectedNodeIds : new Set([contextMenu.nodeId]);
-    }, [contextMenu, selectedNodeIds]);
-    const contextMenuImageNodes = useMemo(() => contextMenuNodeIds ? selectedDownloadableImageNodes(nodes, contextMenuNodeIds) : [], [nodes, contextMenuNodeIds]);
-    const contextMenuVideoSelection = useMemo(() => contextMenuNodeIds ? canvasVideoDownloadSelection(nodes, contextMenuNodeIds,
-        (id) => videoMute.switching.has(id) || localVideoUploadController.isPending(id)) : null,
-        [contextMenuNodeIds, localVideoUploadController, nodes, videoMute.switching]);
-    const contextNode = contextMenu && !isProjectReadonly ? nodeById.get(contextMenu.nodeId) : undefined;
     const materialIDs = useMemo(() => new Set(nodes.flatMap((node) => nodeMaterialID(node) || [])), [nodes]);
     const favoriteFor = useCanvasCardFavorites(
         canvasScope,
@@ -1126,7 +1119,6 @@ function InfiniteCanvasPage() {
         canvasSharing.data?.materialFavorites,
         Boolean(projectSync?.serverRevision == null || pendingDocument || projectSync.dirty || projectSync.pending || projectSync.saving || projectSync.conflict || projectSync.unknownRequest),
     );
-    const contextFavorite = favoriteFor(contextNode ? nodeMaterialID(contextNode) : undefined);
     const activeNodeId = hasMultipleSelectedNodes ? null : hoveredNodeId || (selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null);
     const debugSelectedNode = activeNodeId ? nodeById.get(activeNodeId) || null : null;
     const { batchChildCountById, batchMotionById } = useCanvasBatchLayout(nodes, nodeById);
@@ -1476,38 +1468,6 @@ function InfiniteCanvasPage() {
         message,
     }), [commitClipboardPaste, createImageFileNode, getCanvasCenter, insertNode, isNodeDragging, localVideoUploadController, message, syncScope]);
 
-    useCanvasKeyboard({
-        readOnly: !documentReady || isProjectReadonly,
-        undo, redo,
-        copy: clipboardEditing.copy,
-        paste: clipboardEditing.paste,
-        selectAll: () => {
-            setSelectedNodeIds(new Set(nodesRef.current.map((node) => node.id)));
-            setSelectedConnectionId(null);
-            setContextMenu(null);
-            resetInteractionState();
-        },
-        deleteSelection: () => {
-            if (selectedNodeIdsRef.current.size) deleteNodes(new Set(selectedNodeIdsRef.current));
-            else if (selectedConnectionId) {
-                setConnections((prev) => prev.filter((connection) => connection.id !== selectedConnectionId));
-                setSelectedConnectionId(null);
-            }
-        },
-        escape: () => {
-            resetInteractionState();
-            setSelectedNodeIds(new Set());
-            setSelectedConnectionId(null);
-            setContextMenu(null);
-            setHoveredNodeId(null);
-            setToolbarNodeId(null);
-            setDialogNodeId(null);
-            setEditingNodeId(null);
-            setMaskNodeId(null);
-            setCropNodeId(null);
-        },
-    });
-
     const handleVideoDimensions = useCallback((nodeId: string, mediaId: string | undefined, dimensions: { width: number; height: number }) => {
         setNodes((current) => current.map((node) => {
             if (node.id !== nodeId || node.type !== CanvasNodeType.Video || node.metadata?.mediaId !== mediaId) return node;
@@ -1617,6 +1577,7 @@ function InfiniteCanvasPage() {
     }, []);
 
     const videoDownloads = useRef(new Set<string>());
+    const [videoDownloadIds, setVideoDownloadIds] = useState<ReadonlySet<string>>(new Set());
     const downloadNodeImage = useCallback(
         async (node: CanvasNodeData) => {
             if (node.type === CanvasNodeType.Video) {
@@ -1625,11 +1586,13 @@ function InfiniteCanvasPage() {
                 if (current.metadata?.videoMuteRequestId || videoMute.isSwitching(node.id)) throw new Error("请等待视频声音处理完成后再下载");
                 if (videoDownloads.current.has(node.id)) return;
                 videoDownloads.current.add(node.id);
+                setVideoDownloadIds(new Set(videoDownloads.current));
                 try {
                     await downloadVideo(current.metadata?.mediaId, current.metadata?.content, `canvas-video-${node.id}.mp4`);
                     message.success("已发起下载");
                 } finally {
                     videoDownloads.current.delete(node.id);
+                    setVideoDownloadIds(new Set(videoDownloads.current));
                 }
                 return;
             }
@@ -1897,17 +1860,51 @@ function InfiniteCanvasPage() {
         [handleRetryNode, retryLocalImageUpload, modal],
     );
 
-    const handleCanvasNodeGenerateImage = useCallback(
-        (node: CanvasNodeData) => {
-            generateImageFromTextNode(node);
-        },
-        [generateImageFromTextNode],
-    );
+    const { items: nodeItems, execute: executeNode } = useCanvasActions<{ id: string; recovery?: GenerationRecoveryAction }>(({ id, recovery }, place) => {
+        const node = nodeById.get(id);
+        if (!node || !documentReady || isProjectReadonly || (place === "menu" && id !== contextMenu?.nodeId)) return [];
+        // Only batch downloads use the selection. All other menu actions target the clicked node.
+        const batch = place === "menu" && selectedNodeIds.size > 1 && selectedNodeIds.has(id);
+        const images = batch ? selectedDownloadableImageNodes(nodes, selectedNodeIds) : [];
+        const videos = batch ? canvasVideoDownloadSelection(nodes, selectedNodeIds,
+            key => videoMute.isSwitching(key) || localVideoUploadController.isPending(key)) : null;
+        return canvasNodeActions({
+            node,
+            recovery: !!recovery,
+            favorite: favoriteFor(nodeMaterialID(node)),
+            imageReady: Boolean(canvasImageSource(node) && (!node.metadata?.mediaId || canvasImageResources.get(id)?.variant === "original")),
+            imageError: canvasImageErrors.get(id),
+            videoMuteBusy: videoMute.isSwitching(id),
+            videoUploading: localVideoUploadController.isPending(id),
+            downloadBusy: node.type === CanvasNodeType.Video ? videoDownloadIds.has(id) : imageDownloads.busy,
+            batch: videos ? {
+                images: images.length, imageBusy: imageDownloads.busy,
+                videos: videos.targets.length, skipped: videos.skipped, videoBusy: videoBatchDownloads.busy,
+                downloadImages: () => void downloadSelectedImages(images),
+                downloadVideos: () => void downloadSelectedVideos(selectedNodeIds),
+            } : undefined,
+            onEditText: openTextEditor,
+            onDecreaseFont: () => handleFontSizeChange(id, Math.max(10, (node.metadata?.fontSize || 14) - 2)),
+            onIncreaseFont: () => handleFontSizeChange(id, Math.min(32, (node.metadata?.fontSize || 14) + 2)),
+            onGenerateImage: generateImageFromTextNode,
+            onUpload: () => handleUploadRequest(id),
+            onDownload: () => void downloadNodeImage(node).catch(error => message.error(error instanceof Error ? error.message : "下载失败")),
+            onCrop: () => setCropNodeId(id),
+            onTrimVideo: () => setVideoTrimNodeId(id),
+            onToggleVideoSound: () => void videoMute.toggle(node),
+            onViewImage: () => setPreviewNodeId(id),
+            onMask: () => setMaskNodeId(id),
+            onRetry: () => handleCanvasNodeRetry(node, recovery),
+            onDuplicate: () => duplicateNode(id),
+            onDelete: () => deleteNodes(new Set([id])),
+        });
+    });
 
     const handleCanvasNodeContextMenu = useCallback((event: ReactMouseEvent, id: string) => {
         event.preventDefault();
         event.stopPropagation();
         setSelectedNodeIds((previous) => (previous.has(id) ? previous : new Set([id])));
+        setSelectedConnectionId(null);
         setContextMenu({ type: "node", x: event.clientX, y: event.clientY, nodeId: id });
     }, []);
 
@@ -2042,6 +2039,41 @@ function InfiniteCanvasPage() {
         setContextMenu(null);
     }, [getLiveViewport, nodes, size, viewport]);
 
+    const editorItems = useEditorActions({
+        clipboard: "native",
+        selectedCount: selectedNodeIds.size + (selectedConnectionId ? 1 : 0),
+        homeLabel: home.label, home: returnHome, deselect: deselectCanvas,
+        canUndo, canRedo,
+        addText: () => { createNode(CanvasNodeType.Text); },
+        addImage: () => { createNode(CanvasNodeType.Image); },
+        addVideo: () => { createNode(CanvasNodeType.Video); },
+        addConfig: () => { createNode(CanvasNodeType.Config); },
+        upload: () => handleUploadRequest(), headerUpload: true,
+        clear: () => setClearConfirmOpen(true),
+        readOnly: !documentReady || isProjectReadonly,
+        undo, redo,
+        copy: clipboardEditing.copy,
+        paste: clipboardEditing.paste,
+        selectAll: () => {
+            setSelectedNodeIds(new Set(nodesRef.current.map((node) => node.id)));
+            setSelectedConnectionId(null);
+            setContextMenu(null);
+            resetInteractionState();
+        },
+        deleteSelection: () => {
+            if (selectedNodeIdsRef.current.size) deleteNodes(new Set(selectedNodeIdsRef.current));
+            else if (selectedConnectionId) {
+                setConnections((prev) => prev.filter((connection) => connection.id !== selectedConnectionId));
+                setSelectedConnectionId(null);
+            }
+        },
+        escape: () => {
+            deselectCanvas();
+            setMaskNodeId(null);
+            setCropNodeId(null);
+        },
+    });
+
     if (projectOpen.status === "error" || (projectOccupied && !projectOpen.preview)) return (
         <main className="flex h-full flex-col items-center justify-center gap-3 bg-background text-foreground">
             <p role={projectOccupied ? "status" : "alert"} className="text-sm text-muted-foreground">
@@ -2070,14 +2102,10 @@ function InfiniteCanvasPage() {
                     onStartTitleEditing={isProjectReadonly ? () => undefined : startTitleEditing}
                     onFinishTitleEditing={finishTitleEditing}
                     onCancelTitleEditing={() => setTitleEditing(false)}
-                    canUndo={canUndo}
-                    canRedo={canRedo}
+                    headerItems={editorItems("header")}
                     onProjects={returnHome}
                     onCreateProject={isProjectReadonly ? () => undefined : createAndOpenProject}
                     onDeleteProject={isProjectReadonly ? () => undefined : () => setDeleteProjectIds([projectId])}
-                    onImportImage={isProjectReadonly ? () => undefined : () => handleUploadRequest()}
-                    onUndo={isProjectReadonly ? () => undefined : undo}
-                    onRedo={isProjectReadonly ? () => undefined : redo}
                     actions={ownerUid ? <>
                         {canvasSharing.data?.shared && !isProjectReadonly ? <>
                             <CanvasInvitedAvatars scope={canvasScope} />
@@ -2207,8 +2235,8 @@ function InfiniteCanvasPage() {
                                 onContentChange={handleNodeContentChange}
                                 onToggleBatch={toggleBatchExpanded}
                                 onSetBatchPrimary={setBatchPrimary}
-                                onRetry={handleCanvasNodeRetry}
-                                onGenerateImage={handleCanvasNodeGenerateImage}
+                                onRetry={(target, recovery) => executeNode({ id: target.id, recovery }, "card", "retry")}
+                                onGenerateImage={target => executeNode({ id: target.id }, "card", "generate")}
                                 onImageLoaded={acknowledgeCanvasImageRendered}
                                 onContextMenu={handleCanvasNodeContextMenu}
                             />
@@ -2251,49 +2279,16 @@ function InfiniteCanvasPage() {
                     <CanvasNodeHoverToolbar
                         node={isNodeDragging || nodeImageSettingsOpen ? null : toolbarNode}
                         viewport={viewport}
-                        imageReady={Boolean(toolbarNode && canvasImageSource(toolbarNode) && (!toolbarNode.metadata?.mediaId || canvasImageResources.get(toolbarNode.id)?.variant === "original"))}
-                        imageError={toolbarNode ? canvasImageErrors.get(toolbarNode.id) : undefined}
+                        items={toolbarNode ? nodeItems({ id: toolbarNode.id }, "toolbar") : []}
                         onKeep={keepNodeToolbar}
                         onLeave={hideNodeToolbar}
-                        onEditText={openTextEditor}
-                        onDecreaseFont={(node) => handleFontSizeChange(node.id, Math.max(10, (node.metadata?.fontSize || 14) - 2))}
-                        onIncreaseFont={(node) => handleFontSizeChange(node.id, Math.min(32, (node.metadata?.fontSize || 14) + 2))}
-                        onGenerateImage={generateImageFromTextNode}
-                        onUpload={(node) => handleUploadRequest(node.id)}
-                        downloadBusy={imageDownloads.busy}
-                        onDownload={(node) => void downloadNodeImage(node).catch((error) => message.error(error instanceof Error ? error.message : "下载失败"))}
-                        onCrop={(node) => setCropNodeId(node.id)}
-                        onTrimVideo={(node) => setVideoTrimNodeId(node.id)}
-                        onToggleVideoSound={(node) => {
-                            if (!localVideoUploadController.isPending(node.id)) void videoMute.toggle(node);
-                        }}
-                        videoMuteBusy={Boolean(toolbarNode && videoMute.switching.has(toolbarNode.id))}
-                        onViewImage={(node) => setPreviewNodeId(node.id)}
-                        onMask={(node) => setMaskNodeId(node.id)}
-                        onRetry={handleCanvasNodeRetry}
-                        onDelete={(node) => deleteNodes(new Set([node.id]))}
                     />
                 ) : null}
 
                 <CanvasToolbar
-                    readOnly={isProjectReadonly}
-                    homeLabel={home.label}
-                    onHome={returnHome}
-                    selectedCount={selectedNodeIds.size}
-                    canUndo={canUndo}
-                    canRedo={canRedo}
+                    actions={editorItems}
                     backgroundMode={backgroundMode}
                     showImageInfo={showImageInfo}
-                    onAddImage={isProjectReadonly ? () => undefined : () => createNode(CanvasNodeType.Image)}
-                    onAddVideo={isProjectReadonly ? () => undefined : () => createNode(CanvasNodeType.Video)}
-                    onAddText={isProjectReadonly ? () => undefined : () => createNode(CanvasNodeType.Text)}
-                    onAddConfig={isProjectReadonly ? () => undefined : () => createNode(CanvasNodeType.Config)}
-                    onUndo={isProjectReadonly ? () => undefined : undo}
-                    onRedo={isProjectReadonly ? () => undefined : redo}
-                    onUpload={isProjectReadonly ? () => undefined : () => handleUploadRequest()}
-                    onDelete={isProjectReadonly ? () => undefined : () => deleteNodes(new Set(selectedNodeIds))}
-                    onClear={isProjectReadonly ? () => undefined : () => setClearConfirmOpen(true)}
-                    onDeselect={deselectCanvas}
                     onBackgroundModeChange={isProjectReadonly ? undefined : setBackgroundMode}
                     onShowImageInfoChange={isProjectReadonly ? undefined : setShowImageInfo}
                 />
@@ -2302,35 +2297,9 @@ function InfiniteCanvasPage() {
 
                 <CanvasZoomControls scale={viewport.k} onScaleChange={setZoomScale} onReset={resetViewport} isMiniMapOpen={isMiniMapOpen} onToggleMiniMap={() => setIsMiniMapOpen((value) => !value)} />
 
-                {contextMenu && !isProjectReadonly ? (
-                    <CanvasNodeContextMenu
-                        menu={contextMenu}
-                        onClose={() => setContextMenu(null)}
-                        onDuplicate={() => {
-                            duplicateNode(contextMenu.nodeId);
-                            setContextMenu(null);
-                        }}
-                        onDelete={() => {
-                            deleteNodes(new Set([contextMenu.nodeId]));
-                            setContextMenu(null);
-                        }}
-                        favorite={contextFavorite}
-                        downloadCount={contextMenuImageNodes.length}
-                        downloadBusy={imageDownloads.busy}
-                        onDownloadSelected={() => {
-                            void downloadSelectedImages(contextMenuImageNodes);
-                            setContextMenu(null);
-                        }}
-                        videoDownload={contextMenuNodeIds && contextMenuVideoSelection &&
-                            contextMenuVideoSelection.targets.length + contextMenuVideoSelection.skipped > 1 ? {
-                            count: contextMenuVideoSelection.targets.length,
-                            busy: videoBatchDownloads.busy,
-                            onSelect: () => {
-                                void downloadSelectedVideos(contextMenuNodeIds);
-                                setContextMenu(null);
-                            },
-                        } : undefined}
-                    />
+                {contextMenu && !isProjectReadonly && nodeById.has(contextMenu.nodeId) ? (
+                    <CanvasActionMenu label="节点操作" menu={contextMenu} items={nodeItems({ id: contextMenu.nodeId }, "menu")}
+                        onClose={() => setContextMenu(null)} />
                 ) : null}
 
                 <div className="pointer-events-none absolute bottom-24 right-4 z-[75] flex w-72 max-w-[calc(100%-2rem)] flex-col gap-2">

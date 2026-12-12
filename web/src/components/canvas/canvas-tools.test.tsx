@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
+import { useEditorActions } from "./editor-actions";
 import { CanvasToolbar } from "./canvas-toolbar";
 import { CanvasToolButton } from "./canvas-tools";
 import { CanvasNodeToolbarAction } from "./canvas-node-toolbar-shell";
@@ -8,25 +9,16 @@ import { CanvasMediaError } from "./canvas-media-error";
 import { CanvasResizeHandles } from "./canvas-node-primitives";
 
 const noop = () => {};
-const toolbar = {
-    homeLabel: "返回",
-    onHome: noop,
-    selectedCount: 1,
-    canUndo: true,
-    canRedo: false,
-    backgroundMode: "dots" as const,
-    showImageInfo: true,
-    onAddText: noop,
-    onAddImage: noop,
-    onAddVideo: noop,
-    onAddConfig: noop,
-    onUndo: noop,
-    onRedo: noop,
-    onUpload: noop,
-    onClear: noop,
-    onDelete: noop,
-    onDeselect: noop,
-};
+function TestToolbar({ readOnly = false, selectedCount = 1, workflow = false }) {
+    const actions = useEditorActions({
+        readOnly, selectedCount, homeLabel: "返回", home: noop, deselect: noop,
+        canUndo: true, canRedo: false, undo: noop, redo: noop, addText: noop,
+        addImage: noop, addVideo: noop, addConfig: noop, addFrame: workflow ? noop : undefined,
+        upload: noop, clear: noop, deleteSelection: noop, escape: noop,
+        clipboard: "native", copy: () => false, paste: () => false,
+    });
+    return <CanvasToolbar actions={actions} backgroundMode="dots" showImageInfo onBackgroundModeChange={workflow ? noop : undefined} />;
+}
 
 function button(markup: string, name: string) {
     const tag = markup.match(/<button [^>]*>/g)?.find((item) => item.includes(`aria-label="${name}"`));
@@ -35,17 +27,17 @@ function button(markup: string, name: string) {
 }
 
 test("the shared toolbar explains read-only actions and leaves navigation and local workflow appearance available", () => {
-    const canvas = renderToStaticMarkup(<CanvasToolbar {...toolbar} readOnly />);
+    const canvas = renderToStaticMarkup(<TestToolbar readOnly />);
     for (const name of ["文本", "生成配置", "上传图片", "撤销", "删除选中", "清空画布", "画布外观"]) {
         assert.match(button(canvas, name), /disabled=""[^>]+当前为只读模式/);
     }
     for (const name of ["返回", "移动/选择"]) assert.doesNotMatch(button(canvas, name), /disabled=""/);
-    const workflow = renderToStaticMarkup(<CanvasToolbar {...toolbar} readOnly onBackgroundModeChange={noop} />);
+    const workflow = renderToStaticMarkup(<TestToolbar readOnly workflow />);
     assert.doesNotMatch(button(workflow, "画布外观"), /disabled=""/);
 });
 
 test("editable toolbar exposes only supported actions and selection state", () => {
-    const html = renderToStaticMarkup(<CanvasToolbar {...toolbar} selectedCount={0} onAddFrame={noop} onBackgroundModeChange={noop} />);
+    const html = renderToStaticMarkup(<TestToolbar selectedCount={0} workflow />);
     assert.match(button(html, "移动/选择"), /aria-pressed="true"/);
     assert.doesNotMatch(html, /删除选中/);
     assert.doesNotMatch(button(html, "包裹框"), /disabled=""/);

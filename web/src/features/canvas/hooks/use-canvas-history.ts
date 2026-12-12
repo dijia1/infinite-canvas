@@ -56,9 +56,10 @@ export function createCanvasHistoryController<TSnapshot>({
     let pendingApplicationId: number | null = null;
     let timer: Timer | null = null;
 
-    const notify = () => {
-        onStateChange?.({ canUndo: history.past.length > 0, canRedo: history.future.length > 0 });
-    };
+    // undo() flushes the pending edit synchronously, even before the debounce expires.
+    const canUndo = () => pendingSnapshot !== null || history.past.length > 0;
+    const canRedo = () => pendingSnapshot === null && history.future.length > 0;
+    const notify = () => onStateChange?.({ canUndo: canUndo(), canRedo: canRedo() });
 
     const clearTimer = () => {
         if (timer !== null) {
@@ -80,6 +81,17 @@ export function createCanvasHistoryController<TSnapshot>({
         notify();
     };
 
+    const queueSnapshot = (snapshot: TSnapshot) => {
+        const previousUndo = canUndo();
+        const previousRedo = canRedo();
+        clearTimer();
+        if (lastHistory !== null && !isSameSnapshot(lastHistory, snapshot)) {
+            pendingSnapshot = snapshot;
+            timer = schedule(commit, HISTORY_DELAY_MS);
+        }
+        if (canUndo() !== previousUndo || canRedo() !== previousRedo) notify();
+    };
+
     const apply = (snapshot: TSnapshot) => {
         const applicationId = ++nextApplicationId;
         pendingApplicationId = applicationId;
@@ -98,10 +110,10 @@ export function createCanvasHistoryController<TSnapshot>({
 
     return {
         get canUndo() {
-            return history.past.length > 0;
+            return canUndo();
         },
         get canRedo() {
-            return history.future.length > 0;
+            return canRedo();
         },
         isPausedRef,
         isApplyingRef,
@@ -112,11 +124,7 @@ export function createCanvasHistoryController<TSnapshot>({
                 lastHistory = snapshot;
                 return;
             }
-            if (isSameSnapshot(lastHistory, snapshot)) return;
-
-            clearTimer();
-            pendingSnapshot = snapshot;
-            timer = schedule(commit, HISTORY_DELAY_MS);
+            queueSnapshot(snapshot);
         },
         undo() {
             if (timer !== null) { clear(timer); commit(); }
@@ -149,10 +157,8 @@ export function createCanvasHistoryController<TSnapshot>({
         resume() {
             isPausedRef.current = false;
             if (pausedSnapshot !== null) {
-                clearTimer();
-                pendingSnapshot = pausedSnapshot;
+                queueSnapshot(pausedSnapshot);
                 pausedSnapshot = null;
-                timer = schedule(commit, HISTORY_DELAY_MS);
             }
         },
         reset() {

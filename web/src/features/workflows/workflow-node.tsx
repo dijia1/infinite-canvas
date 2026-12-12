@@ -12,7 +12,8 @@ import { CONFIG_COMPACT_MAX_SCALE, getConfigCardView } from "@/lib/canvas-config
 import { CanvasMediaUploadStatus } from "@/components/canvas/canvas-media-upload-status";
 import { CanvasVideoUploadContent } from "@/features/canvas/components/canvas-video-upload-content";
 import type { LocalVideoUploadView } from "@/features/canvas/media/canvas-local-video-upload-controller";
-import { CanvasNodeToolbarAction, CanvasNodeToolbarShell } from "@/components/canvas/canvas-node-toolbar-shell";
+import { useCanvasActions } from "@/components/canvas/canvas-actions";
+import { CanvasNodeActions, CanvasNodeToolbarShell } from "@/components/canvas/canvas-node-toolbar-shell";
 import type { CanvasRenderDetail } from "@/features/canvas/media/canvas-media-policy";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
@@ -251,19 +252,9 @@ export function WorkflowNodeCard({
             ) : null}
             {hovered && !editing && (!readOnly || (hasMedia && onPreviewMedia)) ? (
                 <WorkflowNodeToolbar anchor={rootRef} positionKey={`${node.position.x}:${node.position.y}:${width}:${height}`} onMouseEnter={keepHover} onMouseLeave={leaveHover}>
-                    {!readOnly && node.type === "text_input" ? <CanvasNodeToolbarAction title="编辑文本" label="编辑文字" icon={<Pencil className="size-4" />} onClick={() => setEditing(true)} /> : null}
-                    {!readOnly && mediaType ? (
-                        <CanvasNodeToolbarAction
-                            title={mediaType === "image" ? "替换图片" : "替换视频"}
-                            label={mediaType === "image" ? "替换图片" : "替换视频"}
-                            icon={mediaType === "image" ? <Upload className="size-4" /> : <Video className="size-4" />}
-                            onClick={onChooseMedia}
-                        />
-                    ) : null}
-                    {hasMedia && onPreviewMedia ? (
-                        <CanvasNodeToolbarAction title={mediaType === "image" ? "查看图片详情" : "查看视频"} label={mediaType === "image" ? "查看大图" : "查看视频"} icon={<Maximize2 className="size-4" />} onClick={onPreviewMedia} />
-                    ) : null}
-                    {!readOnly ? <CanvasNodeToolbarAction danger title="删除节点" icon={<Trash2 className="size-4" />} onClick={onRemove} /> : null}
+                    <WorkflowNodeActions readOnly={readOnly} mediaType={mediaType} onRemove={onRemove}
+                        onEdit={node.type === "text_input" ? () => setEditing(true) : undefined}
+                        onChooseMedia={onChooseMedia} onPreview={hasMedia ? onPreviewMedia : undefined} />
                 </WorkflowNodeToolbar>
             ) : null}
         </div>
@@ -430,10 +421,8 @@ export function WorkflowOutputCard({
             ) : null}
             {hovered && (!readOnly || (hasMedia && onPreviewMedia)) ? (
                 <WorkflowNodeToolbar anchor={rootRef} positionKey={`${position.x}:${position.y}:${width}:${height}`} onMouseEnter={keepHover} onMouseLeave={leaveHover}>
-                    {hasMedia && onPreviewMedia ? (
-                        <CanvasNodeToolbarAction title={slot.type === "image" ? "查看图片详情" : "查看视频"} label={slot.type === "image" ? "查看大图" : "查看视频"} icon={<Maximize2 className="size-4" />} onClick={onPreviewMedia} />
-                    ) : null}
-                    {!readOnly ? <CanvasNodeToolbarAction danger title="删除输出" icon={<Trash2 className="size-4" />} onClick={onRemove} /> : null}
+                    <WorkflowNodeActions readOnly={readOnly} output mediaType={slot.type}
+                        onRemove={onRemove} onPreview={hasMedia ? onPreviewMedia : undefined} />
                 </WorkflowNodeToolbar>
             ) : null}
         </div>
@@ -495,4 +484,26 @@ function WorkflowNodeToolbar({
               document.body,
           )
         : null;
+}
+
+function WorkflowNodeActions({ readOnly, output, mediaType, onEdit, onChooseMedia, onPreview, onRemove }: {
+    readOnly: boolean;
+    output?: boolean;
+    mediaType?: "image" | "video";
+    onEdit?: () => void;
+    onChooseMedia?: () => void;
+    onPreview?: () => void;
+    onRemove: () => void;
+}) {
+    const { items } = useCanvasActions<void>(() => [
+        { id: "edit", label: "编辑文字", title: "编辑文本", icon: Pencil, places: ["toolbar"],
+            visible: !readOnly && !!onEdit, run: () => onEdit?.() },
+        { id: "upload", label: mediaType === "image" ? "替换图片" : "替换视频", icon: mediaType === "image" ? Upload : Video,
+            places: ["toolbar"], visible: !readOnly && !!mediaType && !!onChooseMedia, run: () => onChooseMedia?.() },
+        { id: "preview", label: mediaType === "image" ? "查看大图" : "查看视频", title: mediaType === "image" ? "查看图片详情" : "查看视频",
+            icon: Maximize2, places: ["toolbar"], visible: !!onPreview, run: () => onPreview?.() },
+        { id: "delete", label: output ? "删除输出" : "删除节点", icon: Trash2, iconOnly: true, places: ["toolbar"],
+            visible: !readOnly, danger: true, run: onRemove },
+    ]);
+    return <CanvasNodeActions items={items(undefined, "toolbar")} />;
 }

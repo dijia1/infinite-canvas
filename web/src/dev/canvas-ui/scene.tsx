@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Button, Modal } from "antd";
 import { Download, Focus, Image as Picture, Maximize2, Minus, Play, Plus, Settings2, Type } from "lucide-react";
 import { CanvasNodeFrame, CanvasConnectionHandle, CanvasInputChip } from "@/components/canvas/canvas-node-primitives";
-import { CanvasNodeToolbarAction, CanvasNodeToolbarShell } from "@/components/canvas/canvas-node-toolbar-shell";
+import { useCanvasActions } from "@/components/canvas/canvas-actions";
+import { CanvasActionMenu } from "@/components/canvas/canvas-action-menu";
+import { CanvasNodeActions, CanvasNodeToolbarShell } from "@/components/canvas/canvas-node-toolbar-shell";
 import { CanvasToolButton } from "@/components/canvas/canvas-tools";
 import { CanvasReadyImage } from "@/components/canvas/canvas-ready-image";
 import { CanvasConfigModelSelect } from "@/components/canvas/canvas-config-model-select";
@@ -18,20 +20,21 @@ export const models = [
 
 export function PictureActions({ src }: { src: string }) {
     const [open, setOpen] = useState(false);
+    const [menu, setMenu] = useState<{ x: number; y: number }>();
+    const { items } = useCanvasActions<void>(() => [
+        { id: "preview", label: "查看大图", icon: Maximize2, places: ["toolbar", "menu"], run: () => setOpen(true) },
+        { id: "download", label: "下载", title: "下载示例图", icon: Download, places: ["toolbar", "menu"], run: () => {
+            const link = document.createElement("a");
+            link.href = src;
+            link.download = "山湖.svg";
+            link.click();
+        } },
+    ]);
     return (
-        <CanvasNodeToolbarShell role="group" aria-label="图片操作" style={{ left: "50%", bottom: "auto", top: -12 }}>
-            <CanvasNodeToolbarAction title="查看大图" label="查看大图" icon={<Maximize2 size={16} />} onClick={() => setOpen(true)} />
-            <CanvasNodeToolbarAction
-                title="下载示例图"
-                label="下载"
-                icon={<Download size={16} />}
-                onClick={() => {
-                    const link = document.createElement("a");
-                    link.href = src;
-                    link.download = "山湖.svg";
-                    link.click();
-                }}
-            />
+        <CanvasNodeToolbarShell role="group" aria-label="图片操作" style={{ left: "50%", bottom: "auto", top: -12 }}
+            onContextMenu={event => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY }); }}>
+            <CanvasNodeActions items={items(undefined, "toolbar")} />
+            {menu ? <CanvasActionMenu label="图片操作" menu={menu} items={items(undefined, "menu")} onClose={() => setMenu(undefined)} /> : null}
             <Modal open={open} onCancel={() => setOpen(false)} title="山湖" footer={null} centered width={820}>
                 <img className="w-full rounded-lg" src={src} alt="山湖风景" />
             </Modal>

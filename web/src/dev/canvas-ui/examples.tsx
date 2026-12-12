@@ -237,12 +237,20 @@ import { Type, Video } from "lucide-react";
                 <PictureActions src={pictures[0]} />
             </div>
         ),
-        source: `import { CanvasNodeToolbarShell, CanvasNodeToolbarAction } from "@/components/canvas/canvas-node-toolbar-shell";
+        source: `import { useCanvasActions } from "@/components/canvas/canvas-actions";
+import { CanvasActionMenu } from "@/components/canvas/canvas-action-menu";
+import { CanvasNodeActions, CanvasNodeToolbarShell } from "@/components/canvas/canvas-node-toolbar-shell";
 import { Download } from "lucide-react";
 
-<CanvasNodeToolbarShell style={{ left: "50%", top: -12 }}>
-    <CanvasNodeToolbarAction title="下载图片" label="下载"
-        icon={<Download size={16} />} loading={busy} onClick={download} />
+const { items } = useCanvasActions<string>(id => [
+    { id: "download", label: "下载", icon: Download,
+      places: ["toolbar", "menu"], loading: busy, run: () => download(id) },
+]);
+
+<CanvasNodeToolbarShell onContextMenu={openMenu}>
+    <CanvasNodeActions items={items(node.id, "toolbar")} />
+    {menu && <CanvasActionMenu label="图片操作" menu={menu}
+        items={items(node.id, "menu")} onClose={closeMenu} />}
 </CanvasNodeToolbarShell>`,
     },
     {

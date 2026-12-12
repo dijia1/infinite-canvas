@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { hookHarness, sourceModule } from "@/test-utils/source-component";
+import type { useCanvasKeyboard } from "./use-canvas-keyboard";
+
+test("canvas receives native clipboard events and leaves text selection and editors to the browser", () => {
+    const h = hookHarness();
+    let selection = false;
+    const editable = {};
+    const document = { querySelector: () => null, activeElement: null as object | null };
+    const window = Object.assign(new EventTarget(), { getSelection: () => ({ isCollapsed: !selection }) });
+    const { useCanvasKeyboard: useKeyboard } = sourceModule<{ useCanvasKeyboard: typeof useCanvasKeyboard }>(new URL("./use-canvas-keyboard.ts", import.meta.url),
+        { react: { ...h.hooks, useLayoutEffect: h.hooks.useEffect }, "@/lib/editable-target": { isEditableTarget: (target: unknown) => target === editable } },
+        { document, window, HTMLSelectElement: class HTMLSelectElement {} },
+    );
+    const calls: string[] = [];
+    const render = (readOnly = false) => h.render(() => useKeyboard({
+        clipboard: "native",
+        execute: (id) => { if (readOnly) return false; calls.push(id); return true; },
+    }));
+    const send = (type: string, attrs: object = {}) => {
+        const event = Object.assign(new Event(type, { cancelable: true }), attrs);
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+    };
+    render();
+    for (const key of ["c", "v"]) assert.equal(send("keydown", { key, metaKey: true }), false);
+    assert.equal(send("copy", { clipboardData: {} }), true);
+    assert.equal(send("paste", { clipboardData: {} }), true);
+    document.activeElement = editable;
+    assert.equal(send("copy", { clipboardData: {} }), false);
+    assert.equal(send("paste", { clipboardData: {} }), false);
+    document.activeElement = null;
+    selection = true;
+    assert.equal(send("copy", { clipboardData: {} }), false);
+    assert.equal(send("paste", { clipboardData: {} }), false);
+    selection = false;
+    const drawerPaste = Object.assign(new Event("paste", { cancelable: true }), { clipboardData: {} });
+    drawerPaste.preventDefault();
+    window.dispatchEvent(drawerPaste);
+    render(true);
+    assert.equal(send("paste", { clipboardData: {} }), false);
+    h.unmount();
+    assert.deepEqual(calls, ["copy", "paste"]);
+});
+
+test("workflow shortcuts ignore IME, active dialogs, repeats and gestures but allow Escape to finish a gesture", () => {
+    const h = hookHarness();
+    const window = Object.assign(new EventTarget(), { getSelection: () => ({ isCollapsed: true }) });
+    let dialog = false;
+    const document = { activeElement: null, querySelector: () => dialog ? {} : null };
+    const { useCanvasKeyboard: useKeyboard } = sourceModule<{ useCanvasKeyboard: typeof useCanvasKeyboard }>(
+        new URL("./use-canvas-keyboard.ts", import.meta.url),
+        { react: { ...h.hooks, useLayoutEffect: h.hooks.useEffect }, "@/lib/editable-target": { isEditableTarget: () => false } },
+        { document, window, HTMLSelectElement: class HTMLSelectElement {} },
+    );
+    const calls: string[] = [];
+    const render = (blocked: boolean) => h.render(() => useKeyboard({
+        clipboard: "internal", blocked, execute: id => { calls.push(id); return id !== "paste"; },
+    }));
+    const press = (key: string, attrs: object = {}) => {
+        const event = Object.assign(new Event("keydown", { cancelable: true }), { key }, attrs);
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+    };
+    render(false);
+    for (const key of ["c", "z", "y", "s"]) assert.equal(press(key, { ctrlKey: true }), true);
+    assert.equal(press("Z", { metaKey: true, shiftKey: true }), true);
+    assert.equal(press("v", { metaKey: true }), false);
+    window.dispatchEvent(Object.assign(new Event("paste"), { clipboardData: {} }));
+    assert.equal(press("Delete", { repeat: true }), false);
+    assert.equal(press("Backspace", { isComposing: true }), false);
+    assert.equal(press("z", { ctrlKey: true, altKey: true }), false);
+    dialog = true;
+    assert.equal(press("Delete"), false);
+    assert.equal(press("Escape"), false);
+    dialog = false;
+    render(true);
+    assert.equal(press("Backspace"), false);
+    assert.equal(press("Escape"), true);
+    h.unmount();
+    assert.equal(press("Delete"), false);
+    assert.deepEqual(calls, ["copy", "undo", "redo", "save", "redo", "paste", "escape"]);
+});

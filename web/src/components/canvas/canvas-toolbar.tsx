@@ -1,54 +1,24 @@
 import { useRef, useState } from "react";
 import { Segmented, Switch } from "antd";
-import { CircleDot, Eraser, Group, Grid2x2, Hand, Home, Image as ImageIcon, Info, Palette, Redo2, Settings2, Square, Trash2, Type, Undo2, Upload, Video } from "lucide-react";
+import { CircleDot, Grid2x2, Info, Palette, Square } from "lucide-react";
+import type { ActionPlace, ActionItem } from "./canvas-actions";
 
 import { canvasThemes, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 
 import { CanvasDock, CanvasToolButton, CanvasToolGroup } from "./canvas-tools";
 
+function DockButtons({ items }: { items: ActionItem[] }) {
+    return items.map(item => <CanvasToolButton key={item.id} title={item.title ?? item.label} icon={<item.icon className="size-4.5" />}
+        disabled={item.disabled} active={item.active} danger={item.danger} loading={item.loading} hint={item.disabledReason} onClick={item.onClick} />);
+}
+
 export function CanvasToolbar({
-    readOnly = false,
-    homeLabel,
-    onHome,
-    selectedCount,
-    canUndo,
-    canRedo,
-    backgroundMode,
-    showImageInfo,
-    onAddImage,
-    onAddVideo,
-    onAddText,
-    onAddConfig,
-    onAddFrame,
-    onUndo,
-    onRedo,
-    onUpload,
-    onDelete,
-    onClear,
-    onDeselect,
-    onBackgroundModeChange,
-    onShowImageInfoChange,
+    actions, backgroundMode, showImageInfo, onBackgroundModeChange, onShowImageInfoChange,
 }: {
-    readOnly?: boolean;
-    homeLabel: string;
-    onHome: () => void;
-    selectedCount: number;
-    canUndo: boolean;
-    canRedo: boolean;
+    actions: (place: ActionPlace) => ActionItem[];
     backgroundMode: CanvasBackgroundMode;
     showImageInfo: boolean;
-    onAddImage: () => void;
-    onAddVideo: () => void;
-    onAddText: () => void;
-    onAddConfig: () => void;
-    onAddFrame?: () => void;
-    onUndo: () => void;
-    onRedo: () => void;
-    onUpload: () => void;
-    onDelete: () => void;
-    onClear: () => void;
-    onDeselect: () => void;
     onBackgroundModeChange?: (mode: CanvasBackgroundMode) => void;
     onShowImageInfoChange?: (show: boolean) => void;
 }) {
@@ -57,32 +27,22 @@ export function CanvasToolbar({
     const theme = canvasThemes[colorTheme];
     const [appearanceOpen, setAppearanceOpen] = useState(false);
     const [panelX, setPanelX] = useState(0);
-    const locked = readOnly ? "当前为只读模式" : undefined;
-    const editing = { disabled: readOnly, hint: locked };
-
     return (
         <div ref={wrapRef} className="pointer-events-none absolute bottom-5 z-50 flex justify-center" style={{ left: 300, right: 16 }}>
             <CanvasDock label="画布工具栏">
                 <CanvasToolGroup label="导航">
-                    <CanvasToolButton title={homeLabel} icon={<Home className="size-4.5" />} onClick={onHome} />
+                    <DockButtons items={actions("navigation")} />
                 </CanvasToolGroup>
                 <CanvasToolGroup label="操作">
-                    <CanvasToolButton title="移动/选择" icon={<Hand className="size-4.5" />} active={!selectedCount} onClick={onDeselect} />
-                    <CanvasToolButton title="撤销" icon={<Undo2 className="size-4.5" />} disabled={readOnly || !canUndo} hint={locked || (!canUndo ? "暂无可撤销的操作" : undefined)} onClick={onUndo} />
-                    <CanvasToolButton title="重做" icon={<Redo2 className="size-4.5" />} disabled={readOnly || !canRedo} hint={locked || (!canRedo ? "暂无可重做的操作" : undefined)} onClick={onRedo} />
+                    <DockButtons items={actions("history")} />
                 </CanvasToolGroup>
                 <CanvasToolGroup label="添加节点">
-                    <CanvasToolButton {...editing} title="文本" icon={<Type className="size-4.5" />} onClick={onAddText} />
-                    <CanvasToolButton {...editing} title="图片" icon={<ImageIcon className="size-4.5" />} onClick={onAddImage} />
-                    <CanvasToolButton {...editing} title="视频" icon={<Video className="size-4.5" />} onClick={onAddVideo} />
-                    <CanvasToolButton {...editing} title="生成配置" icon={<Settings2 className="size-4.5" />} onClick={onAddConfig} />
-                    {onAddFrame && <CanvasToolButton {...editing} title="包裹框" icon={<Group className="size-4.5" />} onClick={onAddFrame} />}
-                    <CanvasToolButton {...editing} title="上传图片" icon={<Upload className="size-4.5" />} onClick={onUpload} />
+                    <DockButtons items={actions("insert")} />
                     <CanvasToolButton
                         title="画布外观"
                         icon={<Palette className="size-4.5" />}
                         disabled={!onBackgroundModeChange}
-                        hint={!onBackgroundModeChange ? locked : undefined}
+                        hint={!onBackgroundModeChange ? "当前为只读模式" : undefined}
                         active={appearanceOpen && !!onBackgroundModeChange}
                         onClick={(event) => {
                             const box = event.currentTarget.getBoundingClientRect();
@@ -93,8 +53,7 @@ export function CanvasToolbar({
                     />
                 </CanvasToolGroup>
                 <CanvasToolGroup label="删除">
-                    {!!selectedCount && <CanvasToolButton {...editing} danger title="删除选中" icon={<Trash2 className="size-4.5" />} onClick={onDelete} />}
-                    <CanvasToolButton {...editing} danger title="清空画布" icon={<Eraser className="size-4.5" />} onClick={onClear} />
+                    <DockButtons items={actions("remove")} />
                 </CanvasToolGroup>
             </CanvasDock>
 

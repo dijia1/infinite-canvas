@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
-import { Images, Plus, Redo2, Trash2, Undo2, Upload } from "lucide-react";
+import { Images, Plus, Trash2 } from "lucide-react";
 
+import type { ActionItem } from "@/components/canvas/canvas-actions";
 import { CanvasEditorTopBar } from "@/components/canvas/canvas-editor-top-bar";
 import { CanvasBootstrapFeedback, CanvasSyncFeedback } from "../components/canvas-sync-feedback";
 
@@ -15,14 +16,10 @@ export function CanvasTopBar({
     onStartTitleEditing,
     onFinishTitleEditing,
     onCancelTitleEditing,
-    canUndo,
-    canRedo,
     onProjects,
     onCreateProject,
     onDeleteProject,
-    onImportImage,
-    onUndo,
-    onRedo,
+    headerItems,
     actions,
 }: {
     title: string;
@@ -35,14 +32,10 @@ export function CanvasTopBar({
     onStartTitleEditing: () => void;
     onFinishTitleEditing: () => void;
     onCancelTitleEditing: () => void;
-    canUndo: boolean;
-    canRedo: boolean;
     onProjects: () => void;
     onCreateProject: () => void;
     onDeleteProject: () => void;
-    onImportImage: () => void;
-    onUndo: () => void;
-    onRedo: () => void;
+    headerItems: ActionItem[];
     actions?: ReactNode;
 }) {
     return <CanvasEditorTopBar
@@ -57,10 +50,10 @@ export function CanvasTopBar({
             { key: "new", icon: <Plus className="size-4" />, label: "新建画布", onClick: onCreateProject },
             { key: "delete", danger: true, icon: <Trash2 className="size-4" />, label: "删除当前画布", onClick: onDeleteProject },
             { type: "divider" },
-            { key: "import", icon: <Upload className="size-4" />, label: "导入图片", onClick: onImportImage },
-            { type: "divider" },
-            { key: "undo", disabled: !canUndo, icon: <Undo2 className="size-4" />, label: <MenuLabel text="撤销" shortcut="⌘ Z" />, onClick: onUndo },
-            { key: "redo", disabled: !canRedo, icon: <Redo2 className="size-4" />, label: <MenuLabel text="重做" shortcut="⌘ ⇧ Z / ⌘ Y" />, onClick: onRedo },
+            ...headerItems.map(item => ({
+                key: item.id, icon: <item.icon className="size-4" />, disabled: item.disabled, onClick: item.onClick,
+                label: item.shortcut ? <MenuLabel text={item.label} shortcut={item.shortcut} /> : item.label,
+            })),
         ] }}
     />;
 }

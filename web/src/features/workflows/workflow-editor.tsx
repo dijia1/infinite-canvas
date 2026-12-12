@@ -5,7 +5,7 @@ import { useWorkflowDraft } from "./use-workflow-draft";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Button, Drawer, Empty, Modal, Spin } from "antd";
-import { Image as ImageIcon, List, Play, Square, Video } from "lucide-react";
+import { Download, Image as ImageIcon, List, Play, RefreshCw, Square, Video } from "lucide-react";
 import { nanoid } from "nanoid";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type SetStateAction } from "react";
@@ -41,7 +41,8 @@ import { collectDroppedMediaFiles } from "@/features/canvas/utils/canvas-file-dr
 import { videoAssetDimensions } from "@/features/canvas/components/material-video-asset";
 import { PRIVATE_IMAGE_DRAG_TYPE, PRIVATE_VIDEO_DRAG_TYPE, PUBLIC_IMAGE_DRAG_TYPE, readImageDropPayload, type PrivateImageDropPayload, type PublicImageDropPayload } from "@/features/canvas/components/material-image-drag";
 import { workflowImageDownloadState, workflowImageMenuSelection, type WorkflowImageMenu } from "./workflow-image-download";
-import { WorkflowImageContextMenu } from "./workflow-image-context-menu";
+import { CanvasActionMenu } from "@/components/canvas/canvas-action-menu";
+import { useCanvasActions } from "@/components/canvas/canvas-actions";
 import { workflowVisualNodeId, workflowVisualOutputId, applyWorkflowVisualNodes, parseWorkflowVisualId } from "./workflow-canvas-adapter";
 import { resizeCanvasNode } from "@/lib/canvas-resize";
 import { CONFIG_NODE_MIN_SIZE } from "@/lib/canvas-config-card";
@@ -53,7 +54,7 @@ import { getCanvasRenderDetail } from "@/features/canvas/media/canvas-media-poli
 import { isCanvasNodeNearViewport } from "@/features/canvas/utils/canvas-node-visibility";
 import { appPath } from "@/lib/app-path";
 import { canvasThemes } from "@/lib/canvas-theme";
-import { isEditableTarget } from "@/lib/editable-target";
+import { useEditorActions } from "@/components/canvas/editor-actions";
 import { ApiRequestError } from "@/services/api/request";
 import { fetchWorkflow, fetchWorkflowVideos, updateWorkflow } from "@/services/api/workflows";
 import { portalSessionQuery } from "@/services/api/session";
@@ -789,6 +790,10 @@ function WorkflowEditorContent() {
         canvas.setSelectedConnectionId(null);
         interactions.resetInteractionState();
     };
+    // Keyboard edits can change the selection while the menu is open.
+    useEffect(() => {
+        if (imageMenu && imageMenu.selectedIds !== canvas.selectedNodeIds) setImageMenu(null);
+    }, [imageMenu, canvas.selectedNodeIds]);
     const selectedImageDownload = useMemo(() => imageMenu ? workflowImageDownloadState(graph, imageMenu.selectedIds, compatibleOutputs, runs.overview?.nodeRunIds, new Set(runs.detailsByRunId.keys())) : null,
         [imageMenu, graph, compatibleOutputs, runs.overview, runs.detailsByRunId]);
     const imageDownloadLoading = Boolean(selectedImageDownload?.pendingOverview || selectedImageDownload?.pendingRunIds.length);
@@ -806,6 +811,21 @@ function WorkflowEditorContent() {
         if (!selectedImageDownload?.targets.length || imageDownloadLoading || imageDownloadFailed) return;
         await downloads.downloadSelection(selectedImageDownload.targets, () => setImageMenu(null));
     };
+    const imageActions = useCanvasActions<WorkflowImageMenu>(target => {
+        if (target !== imageMenu || target.selectedIds !== canvas.selectedNodeIds || !selectedImageDownload) return [];
+        const { targets } = selectedImageDownload;
+        const count = targets.length;
+        if (imageDownloadFailed && !downloadBusy) return [{
+            id: "retry", label: "图片信息读取失败，点击重试", icon: RefreshCw, places: ["menu"], run: () => void runs.refresh(),
+        }];
+        return [{
+            id: "download", icon: Download, places: ["menu"],
+            label: downloadBusy ? "正在下载图片…" : imageDownloadLoading ? "正在读取图片…" :
+                count > 1 ? "下载选中图片（" + count + "）" : count === 1 ? "下载图片" : "没有可下载的图片",
+            loading: downloadBusy || imageDownloadLoading, disabledReason: count ? undefined : "没有可下载的图片",
+            run: () => void downloadImageSelection(),
+        }];
+    });
     const startNodeDrag = (event: ReactPointerEvent, node: WorkflowNode) => {
         if (event.button !== 0 || (event.target as Element).closest("button,input,textarea,.ant-select,[contenteditable=true],[data-canvas-no-drag]")) return;
         if (!editBlockedRef.current) canvas.handleNodeMouseDown(event, workflowVisualNodeId(node.id));
@@ -922,39 +942,6 @@ function WorkflowEditorContent() {
             /* Save state contains the actionable error. */
         }
     };
-    useEffect(() => {
-        const keydown = (event: KeyboardEvent) => {
-            if (isEditableTarget(event.target) || document.querySelector(".ant-modal-wrap:not([style*='display: none']),.ant-drawer-open")) return;
-            if (event.key === "Escape") {
-                frameGesture.finish();
-                deselect();
-                return;
-            }
-            if (editBlocked || interactions.isNodeDragging || resizing || frameGesture.active || event.isComposing || event.repeat) return;
-            const modifier = event.metaKey || event.ctrlKey;
-            if (modifier && event.key.toLowerCase() === "s") {
-                event.preventDefault();
-                void retrySave();
-            } else if (modifier && event.key.toLowerCase() === "z") {
-                event.preventDefault();
-                event.shiftKey ? history.redo() : history.undo();
-            } else if (modifier && event.key.toLowerCase() === "y") {
-                event.preventDefault();
-                history.redo();
-            } else if (modifier && event.key.toLowerCase() === "c") {
-                if (canvas.copySelection(frameOnlySelected ? targetFrameId : undefined)) event.preventDefault();
-            } else if (modifier && event.key.toLowerCase() === "v") {
-                const pasted = canvas.pasteSelection();
-                if (pasted) { event.preventDefault(); setTargetFrameId(pasted.selectedFrameId); }
-            } else if (event.key === "Delete" || event.key === "Backspace") {
-                event.preventDefault();
-                deleteSelection();
-            }
-        };
-        window.addEventListener("keydown", keydown);
-        return () => window.removeEventListener("keydown", keydown);
-    });
-
     const navigateAway = async (href: string) => {
         if (!readOnly && draftOwnerUID && workflowId && viewScope === JSON.stringify([draftOwnerUID, workflowId])) {
             writeWorkflowView(window.localStorage, draftOwnerUID, workflowId, { viewport: canvasRef.current?.getViewport() || viewport, backgroundMode, showImageInfo });
@@ -975,6 +962,37 @@ function WorkflowEditorContent() {
     navigationRef.current = navigateAway;
     useEffect(() => editorNavigation?.register((href) => navigationRef.current(href)), [editorNavigation]);
     const leave = () => navigateAway(home.href);
+    const editorItems = useEditorActions({
+        readOnly: editBlocked,
+        shortcutsBlocked: interactions.isNodeDragging || resizing || frameGesture.active,
+        selectedCount: canvas.selectedNodeIds.size + (canvas.selectedConnectionId ? 1 : 0) + (frameOnlySelected ? 1 : 0),
+        homeLabel: home.label, home: leave, deselect,
+        canUndo: history.canUndo, canRedo: history.canRedo, undo: history.undo, redo: history.redo,
+        addText: () => addNode("text_input"),
+        addImage: () => chooseMedia(undefined, "image"),
+        addVideo: () => chooseMedia(undefined, "video"),
+        addConfig: () => addNode("image_generation"),
+        addFrame,
+        frameLabel: canvas.selectedNodeIds.size ? "从所选节点创建包裹框" : "新建包裹框",
+        upload: () => imageInputRef.current?.click(),
+        deleteSelection,
+        clear: () => {
+            modal.confirm({
+                title: "清空当前流程？", content: "可以通过撤销恢复。", okText: "清空", cancelText: "取消",
+                onOk: () => { setGraph(emptyWorkflowGraph()); deselect(); },
+            });
+        },
+        save: () => void retrySave(),
+        saveLabel: saveState.status === "conflict" ? "处理保存冲突" : "立即保存",
+        escape: () => { frameGesture.finish(); deselect(); },
+        clipboard: "internal",
+        copy: () => canvas.copySelection(frameOnlySelected ? targetFrameId : undefined),
+        paste: () => {
+            const pasted = canvas.pasteSelection();
+            if (pasted) setTargetFrameId(pasted.selectedFrameId);
+            return !!pasted;
+        },
+    });
     const anyActive = Boolean(runs.overview?.activeRuns.total);
     const fullActive = Boolean(scopeStates.get(workflowRunScopeKey({ type: "workflow" }))?.activeRunId);
     const unframedRun = graph.frames?.length ? undefined : scopeStates.get(workflowRunScopeKey({ type: "workflow" }))?.latestRun || undefined;
@@ -1050,12 +1068,9 @@ function WorkflowEditorContent() {
                     menu={{
                         items: [
                             { key: "library", label: "我的流程", onClick: leave },
-                            { key: "frame", label: canvas.selectedNodeIds.size ? "从所选节点创建包裹框" : "新建包裹框", disabled: editBlocked, onClick: addFrame },
                             { key: "dissolve-frame", label: "解散包裹框（保留节点）", disabled: editBlocked || !targetFrameId, onClick: () => { setGraph((current) => deleteWorkflowFrame(current, targetFrameId!)); setTargetFrameId(undefined); } },
                             { type: "divider" },
-                            { key: "undo", label: "撤销", disabled: readOnly || !history.canUndo, onClick: history.undo },
-                            { key: "redo", label: "重做", disabled: readOnly || !history.canRedo, onClick: history.redo },
-                            { key: "save", label: saveState.status === "conflict" ? "处理保存冲突" : "立即保存", disabled: readOnly, onClick: () => void retrySave() },
+                            ...editorItems("header").map(item => ({ key: item.id, label: item.label, disabled: item.disabled, onClick: item.onClick })),
                         ],
                     }}
                     status={<EditorSyncStatus
@@ -1283,59 +1298,17 @@ function WorkflowEditorContent() {
                             />
                         ) : null}
                     </InfiniteCanvas>
-                    {imageMenu ? <WorkflowImageContextMenu menu={imageMenu} count={selectedImageDownload?.targets.length || 0} loading={imageDownloadLoading} failed={imageDownloadFailed} busy={downloadBusy}
-                        onClose={() => setImageMenu(null)} onDownload={() => void downloadImageSelection()} onRetry={() => void runs.refresh()} /> : null}
+                    {imageMenu ? <CanvasActionMenu label="图片下载" menu={imageMenu} items={imageActions.items(imageMenu, "menu")}
+                        closeOnSelect={false} onClose={() => setImageMenu(null)} /> : null}
                     <ImageDownloadProgress queue={downloads.queue} />
                     {localImages.progress ? <div role="status" aria-live="polite" className="pointer-events-none absolute left-1/2 top-3 z-[70] -translate-x-1/2 rounded-md border px-3 py-1.5 text-xs" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}>
                         正在导入图片 {localImages.progress.completed}/{localImages.progress.total}
                     </div> : null}
                     {readOnly ? <div className="pointer-events-none absolute inset-x-0 bottom-24 z-40 text-center text-xs opacity-60">{lease.status === "readonly" ? "当前流程由另一标签页编辑" : "正在确认编辑权限"}</div> : null}
                     <CanvasToolbar
-                        readOnly={editBlocked}
-                        homeLabel={home.label}
-                        onHome={leave}
-                        selectedCount={canvas.selectedNodeIds.size + (canvas.selectedConnectionId ? 1 : 0) + (frameOnlySelected ? 1 : 0)}
-                        canUndo={!editBlocked && history.canUndo}
-                        canRedo={!editBlocked && history.canRedo}
+                        actions={editorItems}
                         backgroundMode={backgroundMode}
                         showImageInfo={showImageInfo}
-                        onAddText={() => {
-                            if (!editBlocked) addNode("text_input");
-                        }}
-                        onAddImage={() => {
-                            if (!editBlocked) chooseMedia(undefined, "image");
-                        }}
-                        onAddVideo={() => {
-                            if (!editBlocked) chooseMedia(undefined, "video");
-                        }}
-                        onAddConfig={() => {
-                            if (!editBlocked) addNode("image_generation");
-                        }}
-                        onUndo={() => {
-                            if (!editBlocked) history.undo();
-                        }}
-                        onRedo={() => {
-                            if (!editBlocked) history.redo();
-                        }}
-                        onUpload={() => {
-                            if (!editBlocked) imageInputRef.current?.click();
-                        }}
-                        onDelete={deleteSelection}
-                        onAddFrame={editBlocked ? undefined : addFrame}
-                        onClear={() => {
-                            if (!editBlocked)
-                                modal.confirm({
-                                    title: "清空当前流程？",
-                                    content: "可以通过撤销恢复。",
-                                    okText: "清空",
-                                    cancelText: "取消",
-                                    onOk: () => {
-                                        setGraph(emptyWorkflowGraph());
-                                        deselect();
-                                    },
-                                });
-                        }}
-                        onDeselect={deselect}
                         onBackgroundModeChange={setBackgroundMode}
                     />
                     <CanvasZoomControls

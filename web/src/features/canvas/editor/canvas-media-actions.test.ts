@@ -57,6 +57,7 @@ test("video download resolves stable media, prevents duplicate clicks and releas
     const download = callback("downloadNodeImage", {
         CanvasNodeType,
         videoDownloads,
+        setVideoDownloadIds: (ids: Set<string>) => assert.deepEqual(ids, videoDownloads.current),
         nodesRef,
         videoMute: { isSwitching: () => false },
         message: { success: (text: string) => messages.push(text) },

@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, App, Button, Dropdown, Spin } from "antd";
-import { Download, Eye, Image, Images, Star, Video } from "lucide-react";
+import { Alert, App, Button, Spin } from "antd";
+import { Eye, Image, Images, Video } from "lucide-react";
 import Link from "next/link";
 import { saveAs } from "file-saver";
 import { CanvasReadyImage } from "@/components/canvas/canvas-ready-image";
@@ -18,6 +18,9 @@ import { readImageDownload } from "@/services/image-download";
 import { issueVideoDownload } from "@/services/video-download";
 import { ConnectionPath } from "./components/canvas-connections";
 import { CanvasMaterialPanel } from "./components/canvas-material-panel";
+import { CanvasActionMenu } from "@/components/canvas/canvas-action-menu";
+import { useCanvasActions } from "@/components/canvas/canvas-actions";
+import { viewerNodeActions } from "./components/canvas-node-actions";
 import { CanvasCardFavoriteButton } from "./components/canvas-card-favorite-button";
 import { Minimap } from "./components/canvas-mini-map";
 import { CanvasVideoContent, ScopedVideoResourceProvider } from "./components/canvas-video-content";
@@ -82,7 +85,7 @@ function ViewerScene({ scope, project, ownerName, favoritesVersion, canAddFavori
     const { ownerUid, projectId } = scope;
     const [viewport, setViewport] = useState<ViewportTransform>(() => project.document.viewport);
     const [selected, setSelected] = useState<string>();
-    const [contextNodeId, setContextNodeId] = useState<string>();
+    const [menu, setMenu] = useState<{ id: string; x: number; y: number }>();
     const [open, setOpen] = useState(false);
     const [minimap, setMinimap] = useState(false);
     const [preview, setPreview] = useState<MaterialImagePreview>();
@@ -92,11 +95,9 @@ function ViewerScene({ scope, project, ownerName, favoritesVersion, canAddFavori
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const { nodes, connections, backgroundMode, maskResources } = project.document;
     const nodeMap = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
-    const contextNode = contextNodeId ? nodeMap.get(contextNodeId) : undefined;
     const nodeIds = useMemo(() => nodes.map((node) => node.id), [nodes]);
     const materialIDs = useMemo(() => new Set(nodes.flatMap((node) => nodeMaterialID(node) || [])), [nodes]);
     const favoriteFor = useCanvasCardFavorites(scope, materialIDs.size > 0, canAddFavorite, favoritesVersion);
-    const contextFavorite = favoriteFor(contextNode ? nodeMaterialID(contextNode) : undefined);
     const bounds = getCanvasViewportBounds(viewport, size, 300);
     const graphMedia = useQuery({
         queryKey: ["shared-canvas-graph-media", ownerUid, projectId, project.revision],
@@ -134,8 +135,6 @@ function ViewerScene({ scope, project, ownerName, favoritesVersion, canAddFavori
     }, []);
     const deselect = useCallback(() => setSelected(undefined), []);
     const selectedNode = selected ? nodeMap.get(selected) : undefined;
-    const selectedMaterial = selectedNode ? nodeMaterialID(selectedNode) : undefined;
-    const selectedIsImage = selectedNode?.type === CanvasNodeType.Image;
     const locate = (id: string) => {
         const panelWidth = Math.min(416, window.innerWidth - 32);
         const remaining = size.width - panelWidth;
@@ -168,6 +167,13 @@ function ViewerScene({ scope, project, ownerName, favoritesVersion, canAddFavori
             message.error(error instanceof Error ? error.message : "下载失败");
         }
     };
+    const viewerActions = useCanvasActions<string>(nodeId => {
+        const node = nodeMap.get(nodeId);
+        if (!node) return [];
+        const id = nodeMaterialID(node);
+        return viewerNodeActions(node, id, favoriteFor(id), () => void previewImage(node, id), material => void downloadNode(node, material));
+    });
+    const selectedActions = selectedNode ? viewerActions.items(selectedNode.id, "toolbar") : [];
     return (
         <ScopedVideoResourceProvider scope={JSON.stringify([ownerUid, projectId])} nodeIds={nodeIds} loadAccess={loadAccess}>
             <main className="relative h-full min-h-0 overflow-hidden" style={{ background: theme.canvas.background, color: theme.node.text }}>
@@ -199,17 +205,7 @@ function ViewerScene({ scope, project, ownerName, favoritesVersion, canAddFavori
                         const id = nodeMaterialID(node);
                         const favorite = visible ? favoriteFor(id) : undefined;
                         const isImage = node.type === CanvasNodeType.Image;
-                        const menu = [
-                            ...(isImage && (id || node.metadata?.content) ? [{ key: "preview", label: "查看大图", icon: <Eye className="size-4" />, onClick: () => void previewImage(node, id) }] : []),
-                            ...(id ? [{ key: "download", label: "下载", icon: <Download className="size-4" />, onClick: () => void downloadNode(node, id) }] : []),
-                            ...(contextNodeId === node.id && contextFavorite ? [{
-                                key: "favorite", label: contextFavorite.label,
-                                icon: <Star className={contextFavorite.favorited ? "size-4 fill-current text-amber-300" : "size-4"} />,
-                                disabled: !contextFavorite.onClick,
-                                onClick: contextFavorite.onClick,
-                            }] : []),
-                        ];
-                        const card = (
+                        return (
                             <div key={node.id} data-node-id={node.id} data-viewer-node
                                 className="absolute cursor-pointer overflow-hidden rounded-xl border"
                                 style={{ left: x, top: y, width: node.width, height: node.height, background: theme.node.fill,
@@ -218,25 +214,28 @@ function ViewerScene({ scope, project, ownerName, favoritesVersion, canAddFavori
                                 role="group" aria-label={node.title} tabIndex={0}
                                 onClick={() => setSelected(node.id)}
                                 onKeyDown={(event) => { if (event.key === "Enter" && event.currentTarget === event.target) setSelected(node.id); }}
-                                onDoubleClick={isImage ? () => void previewImage(node, id) : undefined}
-                                onContextMenu={() => setSelected(node.id)}>
+                                onDoubleClick={isImage ? () => viewerActions.execute(node.id, "card", "preview") : undefined}
+                                onContextMenu={event => {
+                                    event.preventDefault();
+                                    setSelected(node.id);
+                                    if (viewerActions.items(node.id, "menu").length) setMenu({ id: node.id, x: event.clientX, y: event.clientY });
+                                }}>
                                 {visible ? <ViewerNodeContent node={node} materialID={id} access={id ? graphMedia.data?.get(id) : undefined}
                                     loadingMedia={graphMedia.isPending || graphMedia.isPlaceholderData} retryMedia={retryGraphMedia}
                                     scale={viewport.k} selected={selected === node.id} maskResources={maskResources} /> : null}
                                 {favorite ? <CanvasCardFavoriteButton action={favorite} /> : null}
                             </div>
                         );
-                        return menu.length ? <Dropdown key={node.id} trigger={["contextMenu"]} open={contextNodeId === node.id}
-                            onOpenChange={(visible) => setContextNodeId((current) => visible ? node.id : current === node.id ? undefined : current)}
-                            menu={{ items: menu }}>{card}</Dropdown> : card;
                     })}
                 </InfiniteCanvas>
-                {selectedNode && (selectedMaterial || (selectedIsImage && selectedNode.metadata?.content)) ? (
+                {menu && nodeMap.has(menu.id) ? <CanvasActionMenu label="节点操作" menu={menu}
+                    items={viewerActions.items(menu.id, "menu")} onClose={() => setMenu(undefined)} /> : null}
+                {selectedNode && selectedActions.length ? (
                     // Screen position of the selected card's top-left corner; the canvas fills this element.
                     <div className="absolute z-30 flex -translate-y-full gap-1 rounded-lg border border-stone-200 bg-background p-1 shadow-sm dark:border-stone-700"
                         style={{ left: selectedNode.position.x * viewport.k + viewport.x, top: selectedNode.position.y * viewport.k + viewport.y - 8 }}>
-                        {selectedIsImage ? <Button type="text" size="small" icon={<Eye className="size-4" />} onClick={() => void previewImage(selectedNode, selectedMaterial)}>查看大图</Button> : null}
-                        {selectedMaterial ? <Button type="text" size="small" icon={<Download className="size-4" />} onClick={() => void downloadNode(selectedNode, selectedMaterial)}>下载</Button> : null}
+                        {selectedActions.map(item => <Button key={item.id} type="text" size="small" disabled={item.disabled}
+                            icon={<item.icon className="size-4" />} onClick={item.onClick}>{item.label}</Button>)}
                     </div>
                 ) : null}
                 {minimap ? <Minimap nodes={nodes} viewport={viewport} viewportSize={size} onViewportChange={setViewport} /> : null}

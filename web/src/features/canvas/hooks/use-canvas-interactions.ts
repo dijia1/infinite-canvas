@@ -306,6 +306,8 @@ export function createCanvasInteractionController(initialOptions: CanvasInteract
         options.setContextMenu?.(null);
         options.setHoveredNodeId?.(null);
         options.setToolbarNodeId?.(null);
+        // The contextmenu handler owns right-click targeting, including multi-selection.
+        if (event.button !== undefined && event.button !== 0) return;
         options.setSelectedConnectionId(null);
 
         const nextSelected = new Set(options.selectedNodeIdsRef.current);
@@ -515,6 +517,7 @@ export function createCanvasInteractionController(initialOptions: CanvasInteract
 
     const handleConnectStart = (event: CanvasPointerEvent, nodeId: string, handleType: ConnectionHandle["handleType"]) => {
         event.stopPropagation?.();
+        if (event.button !== undefined && event.button !== 0) return;
         setMouse(options.screenToCanvas(event.clientX, event.clientY));
         const { hiddenNodeIds } = hiddenBatchNodeIds(options.nodesRef.current);
         const sourceNodeIds =

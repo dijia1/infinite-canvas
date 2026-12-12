@@ -1,5 +1,6 @@
 "use client";
 
+import type { ActionItem } from "./canvas-actions";
 import type { HTMLAttributes } from "react";
 import { CanvasToolButton, type CanvasToolButtonProps } from "./canvas-tools";
 
@@ -24,4 +25,11 @@ export function CanvasNodeToolbarShell({ children, ...props }: HTMLAttributes<HT
 
 export function CanvasNodeToolbarAction(props: CanvasToolButtonProps) {
     return <CanvasToolButton {...props} floating />;
+}
+
+export function CanvasNodeActions({ items }: { items: ActionItem[] }) {
+    return items.map(item => <CanvasNodeToolbarAction key={item.id}
+        title={item.title ?? item.label} label={item.iconOnly ? undefined : item.label}
+        icon={<item.icon className="size-4" />} danger={item.danger} loading={item.loading}
+        hint={item.disabledReason} disabled={item.disabled} onClick={item.onClick} />);
 }

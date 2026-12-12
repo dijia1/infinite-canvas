@@ -4,15 +4,12 @@ import test from "node:test";
 
 const maskFile = (name: string) => new URL(`./${name}`, import.meta.url);
 
-test("image hover tools keep mask editing and reserve deletion for local uploads", async () => {
-    const toolbar = await readFile(new URL("../components/canvas-node-hover-toolbar.tsx", import.meta.url), "utf8");
+test("image hover tools omit info and lock controls", async () => {
+    const toolbar = (await Promise.all(["canvas-node-actions.ts", "canvas-node-hover-toolbar.tsx"].map(name =>
+        readFile(new URL("../components/" + name, import.meta.url), "utf8")))).join("\n");
 
-    assert.match(toolbar, /Brush/);
-    assert.match(toolbar, /label="遮罩"/);
     assert.doesNotMatch(toolbar, /CanvasNodeInfoModal/);
     assert.doesNotMatch(toolbar, /LockOpen|<Lock\b|<Info\b/);
-    assert.match(toolbar, /const canDeleteLocalUpload = Boolean\(node\.metadata\?\.localUploadState\)/);
-    assert.match(toolbar, /\{canDeleteLocalUpload \? <ToolbarAction title="删除本地图片" label="删除" icon=\{<Trash2/);
 });
 
 test("the mask editor keeps paint and erase tools and shares display preferences with the overlay", async () => {

@@ -393,3 +393,15 @@ test("batch creation uses all sources while cancellation and unselected starts k
         ["a", "b"],
     );
 });
+
+test("opening the context menu cannot start a node drag or a connection or change selection before targeting", () => {
+    const { controller, selectedNodeIdsRef, calls } = setup([imageNode("first", 0, 0), imageNode("second", 200, 0)]);
+    selectedNodeIdsRef.current = new Set(["first", "second"]);
+    const event = { clientX: 12, clientY: 15, button: 2, shiftKey: true };
+    controller.handleNodeMouseDown(event, "first");
+    assert.deepEqual([...selectedNodeIdsRef.current], ["first", "second"]);
+    assert.equal(controller.isNodeDragging, false);
+    assert.deepEqual(calls, []);
+    controller.handleConnectStart(event, "first", "source");
+    assert.equal(controller.connectingParams, null);
+});
