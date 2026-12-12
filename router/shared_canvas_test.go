@@ -103,8 +103,17 @@ func TestSharedCanvasRoutesAndMaterials(t *testing.T) {
 		t.Fatalf("graph batch exposed sidebar uploads: %s", data)
 	}
 	for _, entry := range materials {
-		if entry.Referenced || entry.CanRemove != (entry.ID == watcherMedia) || entry.Uploader == "" {
+		if entry.Referenced || entry.CanRemove || entry.RegistrationMediaID != "" || entry.Uploader == "" || entry.UploadedByMe != (entry.ID == watcherMedia) {
 			t.Fatalf("incorrect unreferenced upload metadata: %+v", entry)
+		}
+	}
+	var ownerMaterials []service.CanvasMaterialView
+	if err := json.Unmarshal(ok("GET", path+"/materials", owner, ""), &ownerMaterials); err != nil || len(ownerMaterials) != 2 {
+		t.Fatalf("owner uploads = %+v, err=%v", ownerMaterials, err)
+	}
+	for _, entry := range ownerMaterials {
+		if !entry.CanRemove || entry.RegistrationMediaID != entry.ID || entry.UploadedByMe != (entry.ID == ownerMedia) {
+			t.Fatalf("incorrect owner upload metadata: %+v", entry)
 		}
 	}
 	var access service.MediaAccess
@@ -161,9 +170,12 @@ func TestSharedCanvasRoutesAndMaterials(t *testing.T) {
 	ok("PUT", personal, owner, fmt.Sprintf(`{"revision":2,"title":"现有画布改名","document":%s}`, empty))
 	reject("GET", path+"/materials/"+watcherMedia+"/access", watcher, "", 404)
 	second := uploadSharedCanvasTestImage(t, path, watcher)
-	ok("DELETE", path+"/materials/"+second, watcher, "")
+	reject("DELETE", path+"/materials/"+second, watcher, "", 403)
+	ok("GET", path+"/materials/"+second+"/access", watcher, "")
+	ok("DELETE", path+"/materials/"+second, owner, "")
 	reject("GET", path+"/materials/"+second+"/access", watcher, "", 404)
 	ok("DELETE", path+"/members/"+watcher, owner, "")
+	reject("DELETE", path+"/materials/"+ownerMedia, watcher, "", 404)
 	reject("GET", path+"/revision", watcher, "", 404)
 	reject("POST", path+"/media-access", watcher, subset, 404)
 	reject("GET", path+"/media-access", watcher, "", 404)

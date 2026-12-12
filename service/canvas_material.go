@@ -32,6 +32,7 @@ type CanvasMaterialView struct {
 	Bytes               int64   `json:"bytes"`
 	PreviewURL          string  `json:"previewUrl,omitempty"`
 	Uploader            string  `json:"uploader,omitempty"`
+	UploadedByMe        bool    `json:"uploadedByMe,omitempty"`
 	Referenced          bool    `json:"referenced"`
 	CanRemove           bool    `json:"canRemove"`
 	RegistrationMediaID string  `json:"registrationMediaId,omitempty"`
@@ -117,10 +118,6 @@ func ListCanvasMaterials(ctx context.Context, scope repository.CanvasScope, favo
 	if err != nil {
 		return nil, err
 	}
-	retained, err := repository.CanvasDocumentMediaIDs(project.Document)
-	if err != nil {
-		return nil, err
-	}
 	registrations, err := repository.ListCanvasMaterialRegistrations(scope)
 	if err != nil {
 		return nil, err
@@ -201,8 +198,8 @@ func ListCanvasMaterials(ctx context.Context, scope repository.CanvasScope, favo
 		if image.ID != "" {
 			view.ID, view.PublicID, view.Source, view.Title, view.Referenced = "public:"+image.ID, image.ID, "upload", image.Title, public[image.ID]
 		} else if registered {
-			_, stillReferenced := retained[registration.MediaID]
-			view.CanRemove = !favoritesOnly && (scope.IsOwner() || (registration.UploaderUID == scope.ActorUID && !stillReferenced && !view.Referenced))
+			view.UploadedByMe = registration.UploaderUID == scope.ActorUID
+			view.CanRemove = !favoritesOnly && scope.IsOwner()
 			if view.CanRemove {
 				view.RegistrationMediaID = registration.MediaID
 			}

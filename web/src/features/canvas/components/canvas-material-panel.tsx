@@ -1,18 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent } from "react";
 import { App, Button, Dropdown, Empty, Popover, Progress, Segmented, Spin } from "antd";
-import { Check, CircleAlert, Download, Image, Images, LoaderCircle, LocateFixed, Star, Trash2, Upload, Video, X } from "lucide-react";
+import { CircleAlert, Download, Image, Images, LoaderCircle, LocateFixed, Star, Trash2, Upload, Video, X } from "lucide-react";
 import { saveAs } from "file-saver";
-import { canvasThemes } from "@/lib/canvas-theme";
 import { canvasMaterialAccess, isCanvasAccessRevoked, removeCanvasMaterial, uploadCanvasMaterial, type CanvasMaterial, type CanvasScope } from "@/services/api/shared-canvas";
 import { createDownloadQueue } from "@/services/download-queue";
 import { readImageDownload } from "@/services/image-download";
 import { issueVideoDownload } from "@/services/video-download";
 import type { MediaAsset } from "@/stores/use-asset-store";
-import { useThemeStore } from "@/stores/use-theme-store";
 import { useCanvasMaterialFavorite, useCanvasMaterials } from "../hooks/use-canvas-material-favorite";
+import { useMaterialSelection } from "../hooks/use-material-selection";
 import { canvasMaterialAsAsset } from "../utils/canvas-materials";
+import { MaterialCard } from "./material-card";
 import { MaterialDrawer } from "./material-drawer";
 import { PRIVATE_IMAGE_DRAG_TYPE, PRIVATE_VIDEO_DRAG_TYPE, PUBLIC_IMAGE_DRAG_TYPE } from "./material-image-drag";
 import { CanvasMaterialPreview, CanvasMaterialThumbnail } from "./canvas-material-preview";
@@ -33,23 +33,13 @@ type PanelProps = {
 };
 const dateLabel = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
 
-function formatMaterialDuration(seconds: number) {
-    const total = Math.round(seconds);
-    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
-}
-
 export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, canAddFavorite, referencedIDs, onLocate, onDragAsset, onAccessRevoked }: PanelProps) {
     const { message, modal } = App.useApp();
-    const { selectionStroke, selectionFill } = canvasThemes[useThemeStore((state) => state.theme)].canvas;
     const { ownerUid, projectId } = scope;
-    const list = useRef<HTMLDivElement>(null);
     const [category, setCategory] = useState<"upload" | "generated" | "favorites">("upload");
     const showFavorites = Boolean(canAddFavorite || favoritesVersion);
     const currentCategory = category === "favorites" && !showFavorites ? "upload" : category;
     const favoritesOnly = currentCategory === "favorites";
-    const [selected, setSelected] = useState<Set<string>>(new Set());
-    const [box, setBox] = useState<{ left: number; top: number; width: number; height: number }>();
-    const boxDrag = useRef<{ x: number; y: number; base: Set<string>; moved: boolean } | null>(null);
     const [dropping, setDropping] = useState(false);
     const dropDepth = useRef(0);
     const [upload, setUpload] = useState<{ name: string; percent: number }>();
@@ -62,14 +52,6 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
     useEffect(() => {
         if (open && isCanvasAccessRevoked(materials.error)) onAccessRevoked?.();
     }, [materials.error, onAccessRevoked, open]);
-    useEffect(() => {
-        if (!materials.data || favorite.pendingIds.size) return;
-        const available = new Set(materials.data.map((item) => item.id));
-        setSelected((previous) => {
-            const next = new Set([...previous].filter((id) => available.has(id)));
-            return next.size === previous.size ? previous : next;
-        });
-    }, [materials.data, favorite.pendingIds.size]);
 
     const queue = useMemo(() => createDownloadQueue(async (target: DownloadTarget, signal) => {
         const access = await canvasMaterialAccess({ ownerUid, projectId }, target.id, true, signal, target.filename);
@@ -107,12 +89,8 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
         if (autoDismissDownload) queue.dismiss();
     }, [autoDismissDownload, queue]);
 
-    const selectItem = (id: string, checked: boolean) => setSelected((previous) => {
-        const next = new Set(previous);
-        if (checked) next.add(id);
-        else next.delete(id);
-        return next;
-    });
+    const selection = useMaterialSelection(currentCategory, favorite.pendingIds.size ? undefined : previewItems);
+    const { selected } = selection;
     const downloadItems = (ids: Iterable<string>) => {
         const available = new Map(materials.data?.map((item) => [item.id, item]));
         const targets: DownloadTarget[] = [];
@@ -175,41 +153,6 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
             void handleUpload(files);
         },
     };
-    // Box selection starts on empty space. Holding Ctrl or Command adds to the
-    // current selection; a plain click on empty space clears it.
-    const beginBox = (event: PointerEvent<HTMLDivElement>) => {
-        const { currentTarget, target } = event;
-        // Dropdowns render in a portal, but React still bubbles their pointer events here.
-        if (event.button !== 0 || !(target instanceof Element) || !currentTarget.contains(target) || target.closest("[data-material-card], button, a")) return;
-        boxDrag.current = { x: event.clientX, y: event.clientY, base: event.metaKey || event.ctrlKey ? new Set(selected) : new Set(), moved: false };
-        event.currentTarget.setPointerCapture(event.pointerId);
-    };
-    const moveBox = (event: PointerEvent<HTMLDivElement>) => {
-        const drag = boxDrag.current;
-        const host = list.current;
-        if (!drag || !host) return;
-        const left = Math.min(drag.x, event.clientX), right = Math.max(drag.x, event.clientX);
-        const top = Math.min(drag.y, event.clientY), bottom = Math.max(drag.y, event.clientY);
-        if (!drag.moved && right - left < 4 && bottom - top < 4) return;
-        drag.moved = true;
-        const bounds = host.getBoundingClientRect();
-        setBox({ left: left - bounds.left + host.scrollLeft, top: top - bounds.top + host.scrollTop, width: right - left, height: bottom - top });
-        const next = new Set(drag.base);
-        for (const card of host.querySelectorAll<HTMLElement>("[data-material-card]")) {
-            const rect = card.getBoundingClientRect();
-            const id = card.dataset.materialCard;
-            if (id && rect.left < right && rect.right > left && rect.top < bottom && rect.bottom > top) next.add(id);
-        }
-        setSelected(next);
-    };
-    const endBox = (event: PointerEvent<HTMLDivElement>) => {
-        const drag = boxDrag.current;
-        if (!drag) return;
-        boxDrag.current = null;
-        setBox(undefined);
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-        if (!drag.moved) setSelected(drag.base);
-    };
     const startDrag = (item: CanvasMaterial, event: DragEvent) => {
         const asset = canvasMaterialAsAsset(item);
         event.dataTransfer.effectAllowed = "copy";
@@ -251,8 +194,8 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
             {upload ? <div role="status" className="shrink-0 border-b border-stone-200 p-4 text-xs dark:border-stone-800">
                 <span className="block truncate">{upload.name}</span><Progress percent={upload.percent} size="small" />
             </div> : null}
-            <div ref={list} className="relative grid min-h-0 flex-1 select-none content-start gap-5 overflow-y-auto p-4" onPointerDown={beginBox} onPointerMove={moveBox} onPointerUp={endBox} onPointerCancel={endBox}>
-                {box ? <div aria-hidden className="pointer-events-none absolute z-10 border" style={{ ...box, borderColor: selectionStroke, background: selectionFill }} /> : null}
+            <div {...selection.listProps} className="relative grid min-h-0 flex-1 select-none content-start gap-5 overflow-y-auto p-4">
+                {selection.selectionBox}
                 {materials.isPending && open ? <div className="text-center"><Spin /></div> : materials.isError && (!materials.data || isCanvasAccessRevoked(materials.error)) ? <div role="alert" className="space-y-2 text-sm">
                     <p>{materials.error.message}</p><Button size="small" onClick={() => void refetch()}>重新加载</Button>
                 </div> : !days.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={favoritesOnly ? "暂无收藏" : currentCategory === "generated" ? "暂无成品" : "暂无素材"} /> : null}
@@ -290,28 +233,15 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
                                                 },
                                             }) }] : []),
                                         ] }}>
-                                            <div data-material-card={item.id} className={`relative min-w-0 overflow-hidden rounded-lg ${isSelected ? "ring-2 ring-blue-500" : ""}`}>
-                                                <button type="button" title={filename} aria-label={`预览 ${filename}`}
-                                                    draggable={!!onDragAsset}
-                                                    className="relative flex aspect-square w-full cursor-pointer items-center justify-center rounded-lg border border-stone-200 bg-stone-100 text-left focus-visible:-outline-offset-2 dark:border-stone-700 dark:bg-stone-800"
-                                                    onDragStart={(event) => startDrag(item, event)}
-                                                    onDragEnd={() => onDragAsset?.(null)}
-                                                    onClick={(event) => event.metaKey || event.ctrlKey ? selectItem(item.id, !isSelected) : setPreviewId(item.id)}>
-                                                    {type === "video" ? <Video className="size-4 text-stone-400" /> : <Image className="size-4 text-stone-400" />}
-                                                    <CanvasMaterialThumbnail item={item} />
-                                                    {type === "video" ? <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 text-[10px] leading-4 text-white">{item.duration > 0 ? formatMaterialDuration(item.duration) : "视频"}</span> : null}
-                                                    {showStar || item.uploader ? <span className="absolute left-1 top-1 flex max-w-[calc(100%-1.75rem)] items-center gap-0.5 rounded bg-black/70 px-0.5 text-[10px] leading-4 text-white" title={item.uploader}>
-                                                        {showStar ? <Star aria-label="已收藏" className="h-4 w-3 shrink-0 fill-current text-amber-300" /> : null}
-                                                        {item.uploader ? <span className="truncate">{item.uploader}</span> : null}
-                                                    </span> : null}
-                                                </button>
-                                                <label className="absolute right-0 top-0 grid size-6 cursor-pointer place-items-center">
-                                                    <input type="checkbox" aria-label={`选择 ${filename}`} checked={isSelected}
-                                                        className="peer size-4 cursor-pointer appearance-none rounded border border-white bg-black/45 shadow-sm checked:bg-blue-600 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-400"
-                                                        onChange={(event) => selectItem(item.id, event.currentTarget.checked)} />
-                                                    <Check aria-hidden className="pointer-events-none absolute hidden size-3.5 text-white peer-checked:block" strokeWidth={3} />
-                                                </label>
-                                            </div>
+                                            <MaterialCard id={item.id} title={filename} selection={selection}
+                                                starred={showStar} uploader={item.uploadedByMe ? undefined : item.uploader}
+                                                duration={type === "video" ? item.duration : undefined}
+                                                onPreview={() => setPreviewId(item.id)}
+                                                onDragStart={onDragAsset ? event => startDrag(item, event) : undefined}
+                                                onDragEnd={() => onDragAsset?.(null)}>
+                                                {type === "video" ? <Video className="size-4 text-stone-400" /> : <Image className="size-4 text-stone-400" />}
+                                                <CanvasMaterialThumbnail item={item} />
+                                            </MaterialCard>
                                         </Dropdown>;
                                     })}
                                 </div>
@@ -327,7 +257,7 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
                 <Button type="primary" icon={<Download className="size-4 shrink-0" />} disabled={!selected.size || downloading} onClick={() => downloadItems(selected)}>
                     {selected.size ? `下载 ${selected.size} 项` : "下载"}
                 </Button>
-                <Button disabled={!selected.size} onClick={() => setSelected(new Set())}>取消选择</Button>
+                <Button disabled={!selected.size} onClick={selection.clear}>取消选择</Button>
             </footer>
             <MaterialThumbnailControl thumbnailStage={thumbnailStage} onThumbnailStageChange={setThumbnailStage} />
         </MaterialDrawer>

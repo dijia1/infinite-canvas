@@ -108,26 +108,15 @@ func RemoveCanvasMaterial(scope CanvasScope, mediaID string) error {
 		return err
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
-		var project model.CanvasProject
-		if err := scope.lockProject(tx, &project); err != nil {
+		if err := scope.lockProject(tx, nil); err != nil {
 			return err
+		}
+		if !scope.IsOwner() {
+			return ErrCanvasMaterialRemovalForbidden
 		}
 		var item model.CanvasMaterial
 		if err := scope.rows(tx).Where("media_id = ?", mediaID).Take(&item).Error; err != nil {
 			return err
-		}
-		if !scope.IsOwner() {
-			refs, err := CanvasDocumentMediaIDs(project.Document)
-			if err != nil {
-				return err
-			}
-			visible, _, err := CanvasVisibleMaterialIDs(project.Document)
-			if err != nil {
-				return err
-			}
-			if _, inUse := refs[mediaID]; inUse || visible[mediaID] || item.UploaderUID != scope.ActorUID {
-				return ErrCanvasMaterialRemovalForbidden
-			}
 		}
 		return tx.Delete(&item).Error
 	})

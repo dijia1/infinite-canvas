@@ -385,6 +385,13 @@
     [data-config-form] .canvas-config-view-transition { animation: none; }
 }
 
+@media (hover: hover) {
+    [data-material-card]:not(:hover):not(:has(:focus-visible)) > .material-checkbox-idle {
+        opacity: 0;
+        pointer-events: none;
+    }
+}
+
 .canvas-tool-group + .canvas-tool-group::before {
     content: "";
     margin: 0 4px;

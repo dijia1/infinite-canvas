@@ -22,6 +22,7 @@ export type CanvasMaterial = {
     bytes: number;
     previewUrl?: string;
     uploader?: string;
+    uploadedByMe?: boolean;
     referenced: boolean;
     canRemove: boolean;
     registrationMediaId?: string;

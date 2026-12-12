@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
-import { ArrowUpFromLine, Columns3, Hand, Image, ImageOff, LoaderCircle, MousePointer2, PanelTop, Redo2, RotateCcw, Scan, SlidersHorizontal, Star, Tags, Trash2, Type, Undo2, Video } from "lucide-react";
+import { ArrowUpFromLine, Columns3, Hand, Image, ImageOff, Images, LoaderCircle, MousePointer2, PanelTop, Redo2, RotateCcw, Scan, SlidersHorizontal, Star, Tags, Trash2, Type, Undo2, Video } from "lucide-react";
 import { CanvasDock, CanvasToolButton, CanvasToolGroup } from "@/components/canvas/canvas-tools";
 import { CanvasConnectionHandle, CanvasInputBadge, CanvasInputChip, CanvasNodeFrame, CanvasResizeHandles } from "@/components/canvas/canvas-node-primitives";
 import { CanvasMediaUploadStatus } from "@/components/canvas/canvas-media-upload-status";
 import { CanvasMediaError } from "@/components/canvas/canvas-media-error";
 import { CanvasReadyImage } from "@/components/canvas/canvas-ready-image";
 import { CanvasConfigModelSelect } from "@/components/canvas/canvas-config-model-select";
+import { MaterialCard } from "@/features/canvas/components/material-card";
+import { useMaterialSelection } from "@/features/canvas/hooks/use-material-selection";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { resizeCanvasNode } from "@/lib/canvas-resize";
 import { useThemeStore } from "@/stores/use-theme-store";
@@ -171,6 +173,25 @@ function Upload({ readOnly }: Props) {
     );
 }
 
+function MaterialCards() {
+    const selection = useMaterialSelection("sample");
+    const [preview, setPreview] = useState<number>();
+    return (
+        <div className="relative grid w-52 max-w-full select-none grid-cols-2 gap-2 p-4" {...selection.listProps}>
+            {selection.selectionBox}
+            {pictures.map((src, index) => (
+                <MaterialCard key={index} id={String(index)} title={index ? "山湖视频" : "山湖风景"} selection={selection}
+                    starred={index === 0} uploader={index ? "小林" : undefined} duration={index ? 6 : undefined} onPreview={() => setPreview(index)}>
+                    <img src={src} alt="" draggable={false} className="size-full object-cover" />
+                </MaterialCard>
+            ))}
+            {preview !== undefined && <button type="button" aria-label="关闭素材预览" className="absolute inset-0 z-10" onClick={() => setPreview(undefined)}>
+                <img src={pictures[preview]} alt="" className="size-full rounded-lg object-cover" />
+            </button>}
+        </div>
+    );
+}
+
 function Retry() {
     const [state, setState] = useState("failed");
     useEffect(() => {
@@ -291,6 +312,24 @@ const { items } = useCanvasActions<string>(id => [
 
 <CanvasConfigModelSelect value={modelId} options={models}
     disabled={readOnly} onChange={setModelId} />`,
+    },
+    {
+        title: "素材卡片",
+        icon: Images,
+        group: "素材反馈",
+        name: "MaterialCard",
+        render: MaterialCards,
+        source: `import { MaterialCard } from "@/features/canvas/components/material-card";
+import { useMaterialSelection } from "@/features/canvas/hooks/use-material-selection";
+
+const selection = useMaterialSelection(category, items);
+<div className="relative grid grid-cols-4 gap-2 p-4" {...selection.listProps}>
+    {selection.selectionBox}
+    {items.map(item => <MaterialCard key={item.id} id={item.id}
+        title={item.title} selection={selection} onPreview={() => preview(item)}>
+        <CanvasMaterialThumbnail item={item} />
+    </MaterialCard>)}
+</div>`,
     },
     {
         title: "图片预览",
