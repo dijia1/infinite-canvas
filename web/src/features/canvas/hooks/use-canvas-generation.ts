@@ -51,7 +51,7 @@ export type CanvasGenerationControllerOptions = {
     getImageModelName?: (providerId: string) => string | undefined;
     getVideoModelStatus?: () => VideoModelStatus | null;
     defaultConfig: AiConfig;
-    isAiConfigReady: (capability: AICapability) => boolean;
+    isAiConfigReady: (capability: AICapability, imageProviderId?: string) => boolean;
     openConfigDialog: (open: boolean) => void;
     message: MessageApi;
     setNodes: StateSetter<CanvasNodeData[]>;
@@ -105,6 +105,13 @@ export function createCanvasGenerationController(initialOptions: CanvasGeneratio
     let options = initialOptions;
     let runningNodeId: string | null = null;
     const imageModelName = (config: AiConfig) => (config.imageProviderId ? options.getImageModelName?.(config.imageProviderId) : undefined);
+    const checkCapability = (capability: AICapability, config: AiConfig) => {
+        const providerId = capability === "imageEdit" ? config.imageProviderId : undefined;
+        if (options.isAiConfigReady(capability, providerId)) return true;
+        if (providerId) options.message.error("当前图片模型不可用或不支持改图，请重新选择模型");
+        else options.openConfigDialog(true);
+        return false;
+    };
     const sessionScope = () => options.getSessionScope?.() ?? options.sessionScope;
     const taskIdentity = (nodeId: string, kind: TaskIdentity["kind"]): TaskIdentity => {
         const metadata = options.nodesRef.current.find((node) => node.id === nodeId)?.metadata;
@@ -523,10 +530,7 @@ export function createCanvasGenerationController(initialOptions: CanvasGeneratio
         const dataUrl = source || node.metadata?.content || "";
         if (!dataUrl) return;
         const generationConfig = { ...buildGenerationConfig(options.effectiveConfig, node, options.defaultConfig), count: "1" };
-        if (!options.isAiConfigReady("imageEdit")) {
-            options.openConfigDialog(true);
-            return;
-        }
+        if (!checkCapability("imageEdit", generationConfig)) return;
         const childId = options.createId();
         const imageConfig = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
         const title = buildAngleLabel(params);
@@ -564,10 +568,7 @@ export function createCanvasGenerationController(initialOptions: CanvasGeneratio
         const scopeValid = () => sessionScope() === generationScope;
         const sourceNode = options.nodesRef.current.find((node) => node.id === nodeId);
         const generationConfig = reconcileVideoConfig(buildGenerationConfig(options.effectiveConfig, sourceNode, options.defaultConfig), options.getVideoModelStatus?.());
-        if (mode === "video" && !options.isAiConfigReady("video")) {
-            options.openConfigDialog(true);
-            return;
-        }
+        if (mode === "video" && !checkCapability("video", generationConfig)) return;
         let generationContext: NodeGenerationContext;
         try {
             generationContext = await options.hydrateGenerationContext(nodeId, prompt);
@@ -585,13 +586,10 @@ export function createCanvasGenerationController(initialOptions: CanvasGeneratio
         const sourceReference = sourceNode?.type === CanvasNodeType.Image && (sourceNode.metadata?.content || sourceNode.metadata?.mediaId) ? sourceNodeReferenceImages(sourceNode, options.maskResources) : [];
         const referenceImages = sourceReference.length ? sourceReference : generationContext.referenceImages;
         if (mode === "image") {
+            if (!checkCapability(referenceImages.length ? "imageEdit" : "image", generationConfig)) return;
             const referenceError = referenceImages.length ? imageEditReferenceError(referenceImages, options.getImageModelSchema?.(generationConfig.imageProviderId)) : undefined;
             if (referenceError) {
                 options.message.error(referenceError);
-                return;
-            }
-            if (!options.isAiConfigReady(referenceImages.length ? "imageEdit" : "image")) {
-                options.openConfigDialog(true);
                 return;
             }
         }
@@ -836,10 +834,7 @@ export function createCanvasGenerationController(initialOptions: CanvasGeneratio
             }
             const useReferenceImages = savedImageMetadata?.generationType ? savedImageMetadata.generationType === "edit" : Boolean(context?.referenceImages.length);
             const retryCapability = node.type === CanvasNodeType.Video ? "video" : node.type === CanvasNodeType.Image ? (useReferenceImages ? "imageEdit" : "image") : null;
-            if (retryCapability && !options.isAiConfigReady(retryCapability)) {
-                options.openConfigDialog(true);
-                return;
-            }
+            if (retryCapability && !checkCapability(retryCapability, generationConfig)) return;
             const retryReferenceImages =
                 hasSavedImageMetadata && savedImageMetadata
                     ? await resolveMetadataReferences(savedImageMetadata)

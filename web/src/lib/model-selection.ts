@@ -1,7 +1,10 @@
+export type ModelCapability = "image_generate" | "image_edit" | "video_generate";
+
 export type AIModelChoice = {
     id: string;
     name: string;
     type: string;
+    capabilities?: ModelCapability[];
     videoRequestSchema?: VideoRequestSchema;
     imageRequestSchema?: import("./image-request-schema").ImageRequestSchema;
 };

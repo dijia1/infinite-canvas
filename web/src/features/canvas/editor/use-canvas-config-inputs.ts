@@ -51,6 +51,12 @@ export function useCanvasConfigInputs({
         });
         return map;
     }, [connections, nodes, maskResources]);
+    const promptVideoReferences = useMemo(() => {
+        if (!dialogNodeId || nodeById.get(dialogNodeId)?.type !== CanvasNodeType.Video) return;
+        return buildNodeGenerationInputs(dialogNodeId, nodes, connections).flatMap(({ video }) =>
+            video ? [{ mediaId: video.mediaId, duration: video.duration }] : [],
+        );
+    }, [dialogNodeId, nodeById, nodes, connections]);
     const focusedConfigInputBadges = useMemo(() => {
         const map = new Map<string, ConfigInputBadge>();
         if (!focusedConfigNodeId) return map;
@@ -74,12 +80,15 @@ export function useCanvasConfigInputs({
         const map = new Map<string, { summary: { textCount: number; imageCount: number }; version: string }>();
         configInputsById.forEach((inputs, nodeId) => {
             const summary = getInputSummary(inputs);
-            const version = inputs
-                .map((input) => (input.type === "image" ? `image:${input.nodeId}:${input.title}:${input.image?.storageKey || `inline:${input.image?.dataUrl?.length || 0}`}` : `text:${input.nodeId}:${input.title}:${input.text || ""}`))
-                .join("|");
+            const version = inputs.map((input) => {
+                const key = `${input.type}:${input.nodeId}:${input.title}`;
+                if (input.type === "video") return `${key}:${input.video?.mediaId ?? ""}:${input.video?.duration ?? ""}`;
+                if (input.type === "image") return `${key}:${input.image?.storageKey || `inline:${input.image?.dataUrl?.length || 0}`}`;
+                return `${key}:${input.text || ""}`;
+            }).join("|");
             map.set(nodeId, { summary, version });
         });
         return map;
     }, [configInputsById]);
-    return { configInputsById, focusedConfigInputBadges, configInputPanelMetaById };
+    return { configInputsById, focusedConfigInputBadges, configInputPanelMetaById, promptVideoReferences };
 }

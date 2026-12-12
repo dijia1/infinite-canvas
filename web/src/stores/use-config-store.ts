@@ -36,7 +36,7 @@ type ConfigStore = {
     isConfigOpen: boolean;
     shouldPromptContinue: boolean;
     loadPublicSettings: () => Promise<void>;
-    isAiConfigReady: (capability: AICapability) => boolean;
+    isAiConfigReady: (capability: AICapability, imageProviderId?: string) => boolean;
     openConfigDialog: (shouldPromptContinue?: boolean) => void;
     setConfigDialogOpen: (isOpen: boolean) => void;
     clearPromptContinue: () => void;
@@ -66,7 +66,7 @@ export const useConfigStore = create<ConfigStore>()(
                     set({ isStatusLoading: false });
                 }
             },
-            isAiConfigReady: (capability) => isCapabilityReady(get().status, capability),
+            isAiConfigReady: (capability, imageProviderId) => isCapabilityReady(get().status, capability, imageProviderId),
             openConfigDialog: (shouldPromptContinue = false) => set({ isConfigOpen: true, shouldPromptContinue }),
             setConfigDialogOpen: (isConfigOpen) => set({ isConfigOpen }),
             clearPromptContinue: () => set({ shouldPromptContinue: false }),
@@ -82,9 +82,15 @@ export const useConfigStore = create<ConfigStore>()(
     ),
 );
 
-export function isCapabilityReady(status: AIStatus | null | undefined, capability: AICapability): boolean {
+export function isCapabilityReady(status: AIStatus | null | undefined, capability: AICapability, imageProviderId?: string): boolean {
     if (!status) return false;
-    if (capability === "imageEdit") return status.imageEditable;
+    if (capability === "imageEdit") {
+        if (!imageProviderId || !status.imageModels) return status.imageEditable;
+        // Explicit requests and retries must not inherit another model's capabilities.
+        const model = status.imageModels.find(({ id }) => id === imageProviderId);
+        if (!model) return false;
+        return model.capabilities?.includes("image_edit") ?? status.imageEditable;
+    }
     return capability === "image" ? status.imageAvailable : status.videoAvailable;
 }
 

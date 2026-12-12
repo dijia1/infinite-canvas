@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,6 +52,20 @@ func TestPublicAIModelChoicesExposeOnlyEnabledInstancesWithoutConfig(t *testing.
 	choices := publicAIModelChoices(settings, ai.CapabilityImageGenerate)
 	if len(choices) != 1 || choices[0].ID != "enabled" || choices[0].Name != "可选模型" || choices[0].ImageRequestSchema == nil {
 		t.Fatalf("publicAIModelChoices() = %#v", choices)
+	}
+	data, err := json.Marshal(choices[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var public struct {
+		Capabilities []ai.Capability `json:"capabilities"`
+		Config       json.RawMessage `json:"config"`
+	}
+	if err := json.Unmarshal(data, &public); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(public.Capabilities, ai.CapabilityImageEdit) || !slices.Contains(public.Capabilities, ai.CapabilityImageGenerate) || public.Config != nil {
+		t.Fatal("public choice must expose model capabilities without private config")
 	}
 }
 

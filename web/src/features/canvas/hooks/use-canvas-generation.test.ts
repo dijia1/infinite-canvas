@@ -9,6 +9,7 @@ import { ImageQueryTransientError, ImageRequestRejectedError } from "@/services/
 import type { VideoGenerationSource, VideoGenerationTask } from "@/services/api/video";
 import type { StoredCanvasImage } from "@/services/canvas-image-hydration";
 import { flashVideoModel } from "@/test-utils/flash-video";
+import { useConfigStore } from "@/stores/use-config-store";
 
 type Ref<T> = { current: T };
 
@@ -299,6 +300,47 @@ test("uses image edit only when references exist", async () => {
     assert.equal(calls.edit, 1);
     assert.equal(calls.generation, 0);
     assert.deepEqual(calls.readiness, ["imageEdit"]);
+});
+
+test("edit, angle and retry check the saved image provider instead of the global provider", async () => {
+    const previous = useConfigStore.getState().status;
+    try {
+        useConfigStore.setState({ status: {
+            imageAvailable: true, imageEditable: false, videoAvailable: false,
+            imageModels: [
+                { id: "text", name: "Text", type: "text", capabilities: ["image_generate"] },
+                { id: "edit", name: "Edit", type: "edit", capabilities: ["image_generate", "image_edit"] },
+            ],
+        } });
+        const source = node("source", CanvasNodeType.Image, {
+            imageProviderId: "edit", imageProviderType: "edit", content: "data:image/png;base64,source",
+            prompt: "change it", generationType: "edit", references: ["data:image/png;base64,source"],
+        });
+        const options = {
+            effectiveConfig: { ...config, imageProviderId: "text", imageProviderType: "text" },
+            isAiConfigReady: useConfigStore.getState().isAiConfigReady,
+        };
+        const edit = setup([source], [], options);
+        await edit.controller.generateNode(source.id, "image", "change it");
+        assert.equal(edit.calls.edit, 1);
+        const angle = setup([source], [], options);
+        await angle.controller.generateAngleNode(source, { horizontalAngle: 30, pitchAngle: 0, cameraDistance: 1.5, wideAngle: false });
+        assert.equal(angle.calls.edit, 1);
+        const retry = setup([source], [], options);
+        await retry.controller.retryNode(source);
+        assert.equal(retry.calls.edit, 1);
+
+        useConfigStore.setState({ status: { ...useConfigStore.getState().status!, defaultImageModelId: "edit", imageEditable: true } });
+        const unsupported = node("text-only", CanvasNodeType.Image, { imageProviderId: "text", imageProviderType: "text", mediaId: "original" });
+        const blocked = setup([unsupported], [], options);
+        await blocked.controller.generateNode(unsupported.id, "image", "change it");
+        assert.equal(blocked.calls.edit, 0);
+        assert.equal(blocked.calls.generation, 0);
+        assert.deepEqual(blocked.nodesRef.current, [unsupported]);
+        assert.match(blocked.calls.errors[0], /模型/);
+    } finally {
+        useConfigStore.setState({ status: previous });
+    }
 });
 
 test("uses image readiness when generating without references", async () => {

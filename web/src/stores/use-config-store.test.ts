@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import axios from "axios";
 import test from "node:test";
 
-import { defaultConfig, isCapabilityReady, normalizePersistedAiConfig, reconcileProviderConfig, useConfigStore } from "./use-config-store.ts";
+import { defaultConfig, isCapabilityReady, normalizePersistedAiConfig, reconcileProviderConfig, useConfigStore, type AIStatus } from "./use-config-store.ts";
 import { flashVideoModel } from "@/test-utils/flash-video";
 
 test("keeps a persisted upstream resolution unchanged while removing obsolete fields", () => {
@@ -18,6 +18,23 @@ test("reports readiness for the requested capability only", () => {
     assert.equal(isCapabilityReady({ imageAvailable: false, imageEditable: false, videoAvailable: true }, "image"), false);
     assert.equal(isCapabilityReady({ imageAvailable: true, imageEditable: false, videoAvailable: true }, "imageEdit"), false);
     assert.equal(isCapabilityReady({ imageAvailable: true, imageEditable: true, videoAvailable: false }, "imageEdit"), true);
+});
+
+test("edit readiness respects the requested instance even when the default differs or is unset", () => {
+    const status: AIStatus = {
+        imageAvailable: true, imageEditable: false, videoAvailable: false,
+        imageModels: [
+            { id: "text", name: "Text", type: "text", capabilities: ["image_generate"] },
+            { id: "edit", name: "Edit", type: "edit", capabilities: ["image_generate", "image_edit"] },
+        ],
+    };
+    assert.equal(isCapabilityReady(status, "imageEdit", "edit"), true);
+    assert.equal(isCapabilityReady({ ...status, defaultImageModelId: "text" }, "imageEdit", "edit"), true);
+    const editableDefault = { ...status, defaultImageModelId: "edit", imageEditable: true };
+    assert.equal(isCapabilityReady(editableDefault, "imageEdit", "text"), false);
+    assert.equal(isCapabilityReady(editableDefault, "imageEdit", "removed"), false);
+    assert.equal(isCapabilityReady(editableDefault, "imageEdit"), true);
+    assert.equal(isCapabilityReady({ ...editableDefault, imageModels: [{ id: "edit", name: "Old", type: "legacy" }] }, "imageEdit", "edit"), true);
 });
 
 test("loading public settings refreshes default video values even when cached values are still valid", async () => {

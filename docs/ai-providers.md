@@ -1,5 +1,9 @@
 # 模型接入
 
+## 画布改图能力
+
+`GET /api/settings` 返回的 `imageModels` 和 `videoModels` 在每个可用实例上提供 `capabilities`，取值来自供应商注册信息。选定图片实例后，普通改图、角度生成和重新提交都按请求的 `providerId` 判断是否包含 `image_edit`。已移除的实例不能借用默认模型的能力。顶层 `imageEditable` 仍表示默认图片实例的能力，供未指定模型的请求和旧客户端使用。旧服务未下发实例能力时，前端沿用顶层标记。服务端继续按实际请求校验。
+
 ## Maizi 协议与模型定义
 
 `ai/providers/maizi.go` 负责请求发送、任务查询、状态和错误解析。

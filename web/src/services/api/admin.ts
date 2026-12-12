@@ -1,7 +1,7 @@
 import { apiGet, apiPost } from "@/services/api/request";
 import type { ImageRequestSchema } from "@/lib/image-request-schema";
 import type { ImageResolutionPrice } from "@/lib/image-pricing";
-import type { VideoRequestSchema } from "@/lib/model-selection";
+import type { ModelCapability, VideoRequestSchema } from "@/lib/model-selection";
 
 export type AdminUser = {
     id: string;
@@ -29,7 +29,7 @@ export type AdminAIProvider = {
 export type AdminAIProviderType = {
     id: string;
     name: string;
-    capabilities: Array<"image_generate" | "image_edit" | "video_generate">;
+    capabilities: ModelCapability[];
     configFields: Array<{ key: string; label: string; type: "text" | "password"; placeholder?: string; required: boolean }>;
     imageRequestSchema?: ImageRequestSchema;
     videoRequestSchema?: VideoRequestSchema;

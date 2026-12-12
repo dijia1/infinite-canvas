@@ -1140,7 +1140,7 @@ function InfiniteCanvasPage() {
         viewportScale: viewport.k,
     });
     const configCompact = viewport.k < CONFIG_COMPACT_MAX_SCALE;
-    const { configInputsById, focusedConfigInputBadges, configInputPanelMetaById } = useCanvasConfigInputs({
+    const { configInputsById, focusedConfigInputBadges, configInputPanelMetaById, promptVideoReferences } = useCanvasConfigInputs({
         nodes,
         connections,
         maskResources,
@@ -1795,7 +1795,7 @@ function InfiniteCanvasPage() {
             if (isGeneratedImageResult(panelNode)) return <CanvasNodeResultPanel key={panelNode.id} details={generatedImageDetails(panelNode.metadata, aiStatus?.imageModels)} theme={theme} />;
             const promptPanel = <CanvasNodePromptPanel
                 node={panelNode}
-                referenceVideos={panelNode.type === CanvasNodeType.Video ? buildNodeGenerationInputs(panelNode.id, nodesRef.current, connectionsRef.current).flatMap((input) => input.video ? [input.video] : []) : undefined}
+                referenceVideos={promptVideoReferences}
                 isRunning={runningNodeId === panelNode.id}
                 onPromptChange={handleNodePromptChange}
                 onConfigChange={handleConfigNodeChange}
@@ -1810,7 +1810,7 @@ function InfiniteCanvasPage() {
             }
             return promptPanel;
         },
-        [aiStatus?.imageModels, aiStatus?.videoModels, handleConfigNodeChange, handleGenerateNode, handleNodePromptChange, runningNodeId, theme],
+        [aiStatus?.imageModels, aiStatus?.videoModels, handleConfigNodeChange, handleGenerateNode, handleNodePromptChange, promptVideoReferences, runningNodeId, theme],
     );
 
     const renderConfigNodeContent = useCallback(
@@ -2167,7 +2167,15 @@ function InfiniteCanvasPage() {
                                 renderDetail={canvasRenderDetail === "overview" && node.type !== CanvasNodeType.Config && !selectedNodeIds.has(node.id) && dialogNodeId !== node.id && (!localVideoUploads.has(node.id) || localVideoUploads.get(node.id)?.stage === "ready") ? "overview" : "full"}
                                 configCard={node.type === CanvasNodeType.Config && configCompact ? getConfigCardView(node) : undefined}
                                 inputBadgeLabel={focusedConfigInputBadges.get(node.id)?.label}
-                                panelVersion={dialogNodeId === node.id && !selectionBox ? `${runningNodeId === node.id ? "running" : "idle"}:${nodeImageSettingsOpen ? "settings-open" : "settings-closed"}:${theme.node.text}:${(node.type === CanvasNodeType.Video ? aiStatus?.videoModels?.find((model) => model.id === node.metadata?.videoProviderId)?.name : aiStatus?.imageModels?.find((model) => model.id === node.metadata?.imageProviderId)?.name) || ""}` : undefined}
+                                panelVersion={dialogNodeId === node.id && !selectionBox ? JSON.stringify([
+                                    runningNodeId === node.id,
+                                    nodeImageSettingsOpen,
+                                    theme.node.text,
+                                    node.type === CanvasNodeType.Video
+                                        ? aiStatus?.videoModels?.find((model) => model.id === node.metadata?.videoProviderId)?.name
+                                        : aiStatus?.imageModels?.find((model) => model.id === node.metadata?.imageProviderId)?.name,
+                                    promptVideoReferences,
+                                ]) : undefined}
                                 contentVersion={node.type === CanvasNodeType.Config ? JSON.stringify([
                                     configInputPanelMetaById.get(node.id)?.version || "",
                                     (configInputsById.get(node.id) || []).filter((input) => input.image).map((input) => [input.nodeId, canvasImageResources.get(input.nodeId)?.url, canvasImageErrors.get(input.nodeId)]),

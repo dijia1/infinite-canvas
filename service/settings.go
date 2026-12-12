@@ -34,6 +34,7 @@ type AIModelChoice struct {
 	ID                 string                 `json:"id"`
 	Name               string                 `json:"name"`
 	Type               string                 `json:"type"`
+	Capabilities       []ai.Capability        `json:"capabilities"`
 	ImageRequestSchema *ai.ImageRequestSchema `json:"imageRequestSchema,omitempty"`
 }
 
@@ -74,7 +75,7 @@ func publicAIModelChoices(settings model.AISettings, capability ai.Capability) [
 		if capability == ai.CapabilityVideoGenerate && (len(provider.VideoPrices) == 0 || len(provider.AspectRatios) == 0) {
 			continue
 		}
-		choice := AIModelChoice{ID: provider.ID, Name: provider.Name, Type: typeInfo.ID}
+		choice := AIModelChoice{ID: provider.ID, Name: provider.Name, Type: typeInfo.ID, Capabilities: typeInfo.Capabilities}
 		if capability == ai.CapabilityImageGenerate && typeInfo.ImageRequestSchema != nil {
 			schema := configuredImageRequestSchema(provider, *typeInfo.ImageRequestSchema)
 			choice.ImageRequestSchema = &schema
