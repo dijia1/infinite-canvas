@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Children, isValidElement, type ReactNode } from "react";
+import { CanvasSettingsSelect } from "./canvas/canvas-settings-select";
 import { ImageSettingsPanel } from "./image-settings-panel";
 import { defaultAiConfig } from "@/lib/ai-config";
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -40,6 +41,31 @@ test("ratio dropdown renders upstream options directly and preserves explicit se
     assert.deepEqual(changes, []);
     select.props.onChange("7:3");
     assert.deepEqual(changes, [{ size: "7:3" }]);
+});
+
+test("thinking level uses the settings dropdown and preserves the selected ratio", () => {
+    const options = [
+        { value: "minimal", label: "低" },
+        { value: "medium", label: "中" },
+        { value: "high", label: "高" },
+    ];
+    const changes: unknown[] = [];
+    const tree = component({
+        config: { ...defaultAiConfig, providerOptions: { size: "7:3" } },
+        schema: { ...schema, fields: [...schema.fields, { key: "thinkingLevel", label: "思考档位", type: "select", required: false, default: "medium", options }] },
+        theme: canvasThemes.dark,
+        onConfigChange: () => {},
+        onProviderOptionsChange: (value) => changes.push(value),
+    });
+    const field = elements(tree).find((node) => node.props.field?.key === "thinkingLevel")!;
+    assert.ok(typeof field.type === "function");
+    const select = elements(field.type(field.props)).find((node) => node.props["aria-label"] === "思考档位");
+    assert.ok(select);
+    assert.equal(select.type, CanvasSettingsSelect);
+    assert.equal(select.props.value, "medium");
+    assert.deepEqual(select.props.options, options);
+    select.props.onChange("high");
+    assert.deepEqual(changes, [{ size: "7:3", thinkingLevel: "high" }]);
 });
 
 test("providers without a ratio field do not show a fallback ratio selector", () => {

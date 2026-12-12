@@ -210,13 +210,7 @@ function SchemaFieldControl({ field, value, theme, onChange }: { field: import("
         return (
             <div className="space-y-2.5">
                 <SettingTitle color={theme.node.muted}>{field.label}</SettingTitle>
-                <div className="grid grid-cols-2 gap-2.5">
-                    {field.options?.map((option) => (
-                        <OptionPill key={option.value} selected={value === option.value} theme={theme} onClick={() => onChange(option.value)}>
-                            {option.label}
-                        </OptionPill>
-                    ))}
-                </div>
+                <CanvasSettingsSelect aria-label={field.label} value={typeof value === "string" ? value : undefined} options={field.options} onChange={onChange} />
             </div>
         );
     }
