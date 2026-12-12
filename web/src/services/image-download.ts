@@ -31,7 +31,7 @@ export async function readImageDownload(target: ImageDownloadTarget, signal: Abo
     throw new Error("图片原图不可用");
 }
 
-function imageDownloadFilename(target: ImageDownloadTarget, blob: Blob) {
+export function imageDownloadFilename(target: ImageDownloadTarget, blob: Blob) {
     const mime = (blob.type || target.mimeType || "").toLowerCase().split(";")[0]!.trim();
     const extension = mime === "image/jpeg" ? "jpg" : mime.replace(/^image\//, "").replace(/\+xml$/, "");
     if (!mime.startsWith("image/") || !/^[a-z0-9]+$/.test(extension)) throw new Error("无法识别图片格式");

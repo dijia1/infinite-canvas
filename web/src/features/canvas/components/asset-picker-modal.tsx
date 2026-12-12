@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { App, Empty, Input, Modal, Pagination } from "antd";
-import { Folder, RefreshCw } from "lucide-react";
+import { Folder } from "lucide-react";
 
 import { clipboardImageFile } from "@/lib/clipboard-image";
 import { isEditableTarget } from "@/lib/editable-target";
@@ -13,9 +13,11 @@ import { deleteStoredImages, getImageBlob, getRemoteImageAccess, imageThumbnailS
 import { type Asset, type ImageAsset, type MediaAsset, type PrivateAssetFolder, useAssetStore } from "@/stores/use-asset-store";
 import { uploadVideoMedia } from "@/services/api/video-media";
 import { MaterialVideoCard, type MaterialVideoPreview } from "./material-video-card";
+import { MaterialCard, type MaterialSelection } from "./material-card";
+import { isSelectableMaterial, useMaterialLibraryActions } from "../hooks/use-material-library-actions";
 import { MaterialDrawer } from "./material-drawer";
 import { MaterialDrawerToolbar, MaterialThumbnailControl } from "./material-drawer-toolbar";
-import { DEFAULT_MATERIAL_THUMBNAIL_STAGE, MaterialContextMenu, MaterialFolderBreadcrumbs, MaterialFolderTree, folderPath, materialThumbnailGridClass, MaterialMenuItem } from "./material-folder-ui";
+import { DEFAULT_MATERIAL_THUMBNAIL_STAGE, MaterialContextMenu, MaterialFolderBreadcrumbs, MaterialFolderTree, materialThumbnailGridClass, MaterialMenuItem } from "./material-folder-ui";
 import { MaterialBrokenImagePlaceholder, MaterialImagePreviewModal, MaterialVideoPreviewModal } from "./material-image-preview";
 import { PRIVATE_IMAGE_DRAG_TYPE, PRIVATE_VIDEO_DRAG_TYPE, readImageDropPayload, type PrivateImageDropPayload } from "./material-image-drag";
 import { useMaterialMediaPreview } from "./use-material-media-preview";
@@ -29,24 +31,24 @@ const PRIVATE_SYSTEM_FOLDERS: Array<{ source: PrivateMediaSource; title: string 
     { source: "shared", title: "来自分享" },
 ];
 type ContextMenu = { x: number; y: number };
-type ImageContextMenu = ContextMenu & { asset: MediaAsset };
 type FolderContextMenu = ContextMenu & { folder: PrivateAssetFolder };
-type Editor = { kind: "folder" } | { kind: "folderRename"; folder: PrivateAssetFolder } | { kind: "rename"; asset: MediaAsset } | { kind: "move"; asset: MediaAsset };
+type Editor = { kind: "folder" } | { kind: "folderRename"; folder: PrivateAssetFolder } | { kind: "rename"; asset: MediaAsset };
 
 export function MyAssetsDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
-    const { message } = App.useApp();
+    const { message, modal } = App.useApp();
     const assets = useAssetStore((state) => state.assets);
     const folders = useAssetStore((state) => state.folders);
     const addAsset = useAssetStore((state) => state.addAsset);
     const updateAsset = useAssetStore((state) => state.updateAsset);
     const moveAsset = useAssetStore((state) => state.moveAsset);
     const renameMediaAsset = useAssetStore((state) => state.renameMediaAsset);
-    const removeAsset = useAssetStore((state) => state.removeAsset);
+    const removeAssets = useAssetStore((state) => state.removeAssets);
     const refreshFromServer = useAssetStore((state) => state.refreshFromServer);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const drawerPointerInsideRef = useRef(false);
     const [isUploading, setIsUploading] = useState(false);
-    const [deletingAssetId, setDeletingAssetId] = useState<string>();
+    const [keyword, setKeyword] = useState("");
+    const [page, setPage] = useState(1);
     const [preview, setPreview] = useState<{ title: string; url: string }>();
     const [videoPreview, setVideoPreview] = useState<MaterialVideoPreview>();
     const [thumbnailStage, setThumbnailStage] = useState(DEFAULT_MATERIAL_THUMBNAIL_STAGE);
@@ -54,7 +56,6 @@ export function MyAssetsDrawer({ open, onClose }: { open: boolean; onClose: () =
     const [currentSystemSource, setCurrentSystemSource] = useState<PrivateMediaSource>();
     const [contextMenu, setContextMenu] = useState<ContextMenu>();
     const [folderContextMenu, setFolderContextMenu] = useState<FolderContextMenu>();
-    const [imageContextMenu, setImageContextMenu] = useState<ImageContextMenu>();
     const [editor, setEditor] = useState<Editor>();
     const [editorValue, setEditorValue] = useState("");
 
@@ -106,24 +107,17 @@ export function MyAssetsDrawer({ open, onClose }: { open: boolean; onClose: () =
         [updateAsset],
     );
 
-    const updateRemoteAsset = useCallback(async (asset: MediaAsset, patch: { title?: string; folderId?: string }) => {
+    const updateRemoteAsset = useCallback(async (target: MediaAsset, patch: { title?: string; folderId?: string }) => {
+        const asset = currentMaterial(target.id);
         const mediaId = typeof asset.metadata?.mediaId === "string" ? asset.metadata.mediaId : "";
         if (!mediaId) return;
         await updatePrivateImage(mediaId, patch);
     }, []);
 
-    const moveImageToFolder = useCallback(
-        async (asset: MediaAsset, folderId?: string) => {
-            try {
-                await updateRemoteAsset(asset, { folderId: folderId || "" });
-                moveAsset(asset.id, folderId);
-                message.success("素材已移动");
-            } catch (error) {
-                message.error(error instanceof Error ? error.message : "移动素材失败");
-            }
-        },
-        [message, moveAsset, updateRemoteAsset],
-    );
+    const moveImageToFolder = async (asset: MediaAsset, folderId?: string) => {
+        await updateRemoteAsset(asset, { folderId: folderId || "" });
+        moveAsset(asset.id, folderId);
+    };
     const saveImage = useCallback(
         async (file: File, source: string, folderId?: string) => {
             if (isUploading) return;
@@ -192,25 +186,44 @@ export function MyAssetsDrawer({ open, onClose }: { open: boolean; onClose: () =
         [isUploading, message, updateAsset, uploadStoredImage],
     );
 
-    const deleteImage = useCallback(
-        async (asset: MediaAsset) => {
-            if (deletingAssetId) return;
-            const mediaId = typeof asset.metadata?.mediaId === "string" ? asset.metadata.mediaId : "";
-            const publicImageId = typeof asset.metadata?.publicImageId === "string" ? asset.metadata.publicImageId : "";
-            setDeletingAssetId(asset.id);
-            try {
-                if (mediaId && !publicImageId) await deleteUserImage(mediaId);
-                removeAsset(asset.id);
-                if (!publicImageId) await deleteStoredImages([asset.data.storageKey, ...(mediaId ? [imageThumbnailStorageKey(mediaId)] : [])].filter((key): key is string => Boolean(key)));
-                message.success("素材已永久删除");
-            } catch (error) {
-                message.error(error instanceof Error ? `删除素材失败：${error.message}` : "删除素材失败");
-            } finally {
-                setDeletingAssetId(undefined);
-            }
+    const deleteImage = async (target: MediaAsset) => {
+        const asset = currentMaterial(target.id);
+        const mediaId = typeof asset.metadata?.mediaId === "string" ? asset.metadata.mediaId : "";
+        const publicImageId = asset.metadata?.publicImageId;
+        if (mediaId && !publicImageId) await deleteUserImage(mediaId);
+    };
+
+    const filtered = useMemo(() => filterPrivateMaterials(assets, currentSystemSource, currentFolderId, keyword), [assets, currentSystemSource, currentFolderId, keyword]);
+    const visible = useMemo(() => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), [filtered, page]);
+    useEffect(() => {
+        setPage(value => Math.min(value, Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))));
+    }, [filtered.length]);
+    const library = useMaterialLibraryActions({
+        scope: JSON.stringify([open, currentSystemSource, currentFolderId, keyword, page]),
+        items: visible, folders, canManage: true,
+        onRename: asset => {
+            setEditorValue(asset.title);
+            setEditor({ kind: "rename", asset });
         },
-        [deletingAssetId, message, removeAsset],
-    );
+        onMove: moveImageToFolder,
+        onDelete: deleteImage,
+        onApplied: async (action, succeeded) => {
+            if (action !== "delete") return;
+            const keys: string[] = [];
+            for (const asset of useAssetStore.getState().assets) {
+                if (!succeeded.has(asset.id) || asset.kind === "text" || asset.metadata?.publicImageId) continue;
+                if (asset.data.storageKey) keys.push(asset.data.storageKey);
+                if (typeof asset.metadata?.mediaId === "string") keys.push(imageThumbnailStorageKey(asset.metadata.mediaId));
+            }
+            removeAssets(succeeded);
+            await deleteStoredImages(keys).catch(() => message.warning("素材已删除，本地缓存清理失败"));
+        },
+    });
+    const navigate = (folderId?: string) => {
+        setPage(1);
+        setCurrentSystemSource(undefined);
+        setCurrentFolderId(folderId);
+    };
 
     useEffect(() => {
         if (!open) return;
@@ -264,7 +277,13 @@ export function MyAssetsDrawer({ open, onClose }: { open: boolean; onClose: () =
         const payload = readImageDropPayload<PrivateImageDropPayload>(event.dataTransfer.getData(PRIVATE_IMAGE_DRAG_TYPE) || event.dataTransfer.getData(PRIVATE_VIDEO_DRAG_TYPE));
         if (!payload?.assetId) return;
         const asset = useAssetStore.getState().assets.find((item): item is MediaAsset => item.id === payload.assetId && item.kind !== "text");
-        if (asset) await moveImageToFolder(asset, folderId);
+        if (!asset) return;
+        try {
+            await moveImageToFolder(asset, folderId);
+            message.success("素材已移动");
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "移动素材失败");
+        }
     };
 
     return (
@@ -282,53 +301,64 @@ export function MyAssetsDrawer({ open, onClose }: { open: boolean; onClose: () =
                 }}
             >
                 <div
-                    className="thin-scrollbar min-h-0 flex-1 overflow-y-auto p-4"
+                    {...library.selection.listProps}
+                    className="thin-scrollbar relative min-h-0 flex-1 select-none overflow-y-auto p-4"
                     onContextMenu={(event) => {
                         if ((event.target as Element).closest("[data-material-card], [data-folder-id], [data-system-folder]")) return;
                         event.preventDefault();
+                        library.closeMenu();
+                        setFolderContextMenu(undefined);
                         setContextMenu({ x: event.clientX, y: event.clientY });
                     }}
                     onClick={() => {
                         setContextMenu(undefined);
                         setFolderContextMenu(undefined);
-                        setImageContextMenu(undefined);
+                        library.closeMenu();
                     }}
                 >
-                    <MyAssetsTab
-                        assets={assets}
-                        folders={folders}
-                        currentFolderId={currentFolderId}
-                        currentSystemSource={currentSystemSource}
-                        thumbnailStage={thumbnailStage}
-                        isUploading={isUploading}
-                        onNavigate={(folderId) => {
-                            setCurrentSystemSource(undefined);
-                            setCurrentFolderId(folderId);
-                        }}
-                        onSystemNavigate={(source) => {
+                    {library.selection.selectionBox}
+                    <div className="space-y-4">
+                        <MaterialDrawerToolbar keyword={keyword} placeholder="搜索当前素材范围"
+                            onKeywordChange={value => { setPage(1); setKeyword(value); }}
+                            onAddImage={() => fileInputRef.current?.click()} addLabel="添加素材" isUploading={isUploading} />
+                        <PrivateSystemFolderTree currentSource={currentSystemSource} onNavigate={source => {
+                            setPage(1);
                             setCurrentFolderId(undefined);
                             setCurrentSystemSource(source);
-                        }}
-                        onAddImage={() => fileInputRef.current?.click()}
-                        onRetryImage={retryImage}
-                        onVideoPreview={setVideoPreview}
-                        onPreview={setPreview}
-                        onFolderDrop={(folderId, event) => void handleFolderDrop(folderId, event)}
-                        onImageContextMenu={(asset, event) => {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            setContextMenu(undefined);
-                            setImageContextMenu({ asset, x: event.clientX, y: event.clientY });
-                        }}
-                        onFolderContextMenu={(folder, event) => {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            setContextMenu(undefined);
-                            setImageContextMenu(undefined);
-                            setFolderContextMenu({ folder, x: event.clientX, y: event.clientY });
-                        }}
-                    />
+                        }} />
+                        <MaterialFolderBreadcrumbs folders={folders} currentFolderId={currentFolderId} onNavigate={navigate} />
+                        <MaterialFolderTree folders={folders} currentFolderId={currentFolderId} onNavigate={navigate}
+                            onDropImage={(folderId, event) => void handleFolderDrop(folderId, event)}
+                            onFolderContextMenu={(folder, event) => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                setContextMenu(undefined);
+                                library.closeMenu();
+                                setFolderContextMenu({ folder, x: event.clientX, y: event.clientY });
+                            }} />
+                        {visible.length ? (
+                            <div className={`grid gap-2 ${materialThumbnailGridClass(thumbnailStage)}`}>
+                                {visible.map(asset => {
+                                    const props = {
+                                        selection: isSelectableMaterial(asset) ? library.selection : undefined,
+                                        onContextMenu: (event: MouseEvent) => {
+                                            setContextMenu(undefined);
+                                            setFolderContextMenu(undefined);
+                                            library.openMenu(asset, event);
+                                        },
+                                    };
+                                    return asset.kind === "video"
+                                        ? <MaterialVideoCard key={asset.id} asset={asset} onPreview={setVideoPreview} {...props} />
+                                        : <PickerCard key={asset.id} asset={asset} onRetry={retryImage} onPreview={setPreview} {...props} />;
+                                })}
+                            </div>
+                        ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前分类或文件夹没有素材" className="py-12" />}
+                        {filtered.length > PAGE_SIZE && <div className="flex justify-center">
+                            <Pagination size="small" current={page} pageSize={PAGE_SIZE} total={filtered.length} onChange={setPage} showSizeChanger={false} />
+                        </div>}
+                    </div>
                 </div>
+                {library.controls}
                 <MaterialThumbnailControl thumbnailStage={thumbnailStage} onThumbnailStageChange={setThumbnailStage} />
                 <input
                     ref={fileInputRef}
@@ -352,35 +382,6 @@ export function MyAssetsDrawer({ open, onClose }: { open: boolean; onClose: () =
                         新建文件夹
                     </MaterialMenuItem>
                 </MaterialContextMenu>
-                <MaterialContextMenu position={imageContextMenu}>
-                    <>
-                        <MaterialMenuItem
-                            onClick={async () => {
-                                setEditorValue(imageContextMenu?.asset.title || "");
-                                if (imageContextMenu) setEditor({ kind: "rename", asset: imageContextMenu.asset });
-                                setImageContextMenu(undefined);
-                            }}
-                        >
-                            重命名
-                        </MaterialMenuItem>
-                        <MaterialMenuItem
-                            onClick={() => {
-                                if (imageContextMenu) setEditor({ kind: "move", asset: imageContextMenu.asset });
-                                setImageContextMenu(undefined);
-                            }}
-                        >
-                            移动到文件夹
-                        </MaterialMenuItem>
-                        <MaterialMenuItem danger
-                            onClick={() => {
-                                if (imageContextMenu) void deleteImage(imageContextMenu.asset);
-                                setImageContextMenu(undefined);
-                            }}
-                        >
-                            删除
-                        </MaterialMenuItem>
-                    </>
-                </MaterialContextMenu>
                 <MaterialContextMenu position={folderContextMenu}>
                     <>
                         <MaterialMenuItem
@@ -395,18 +396,24 @@ export function MyAssetsDrawer({ open, onClose }: { open: boolean; onClose: () =
                             重命名文件夹
                         </MaterialMenuItem>
                         <MaterialMenuItem danger
-                            onClick={async () => {
-                                if (!folderContextMenu) return;
-                                try {
-                                    await deletePrivateFolder(folderContextMenu.folder.id);
-                                    await refreshFromServer();
-                                    if (currentFolderId === folderContextMenu.folder.id) setCurrentFolderId(folderContextMenu.folder.parentId);
-                                    message.success("文件夹已删除");
-                                } catch (error) {
-                                    message.error(error instanceof Error ? error.message : "删除文件夹失败");
-                                } finally {
-                                    setFolderContextMenu(undefined);
-                                }
+                            onClick={() => {
+                                const folder = folderContextMenu?.folder;
+                                setFolderContextMenu(undefined);
+                                if (!folder) return;
+                                modal.confirm({
+                                    title: "删除文件夹？", content: `确认删除「${folder.name}」？删除后不可恢复。`,
+                                    okText: "删除", okButtonProps: { danger: true }, cancelText: "取消",
+                                    onOk: async () => {
+                                        try {
+                                            await deletePrivateFolder(folder.id);
+                                            await refreshFromServer();
+                                            if (currentFolderId === folder.id) setCurrentFolderId(folder.parentId);
+                                            message.success("文件夹已删除");
+                                        } catch (error) {
+                                            message.error(error instanceof Error ? error.message : "删除文件夹失败");
+                                        }
+                                    },
+                                });
                             }}
                         >
                             删除文件夹
@@ -418,161 +425,42 @@ export function MyAssetsDrawer({ open, onClose }: { open: boolean; onClose: () =
             <MaterialImagePreviewModal preview={preview} onClose={() => setPreview(undefined)} />
             <Modal
                 open={Boolean(editor)}
-                title={editor?.kind === "folder" ? "新建文件夹" : editor?.kind === "folderRename" ? "重命名文件夹" : editor?.kind === "move" ? "移动到文件夹" : "重命名素材"}
+                title={editor?.kind === "folder" ? "新建文件夹" : editor?.kind === "folderRename" ? "重命名文件夹" : "重命名素材"}
                 okText="保存"
                 cancelText="取消"
-                footer={editor?.kind === "move" ? null : undefined}
                 onCancel={() => setEditor(undefined)}
                 onOk={submitEditor}
             >
-                {editor?.kind === "move" ? (
-                    <div className="grid grid-cols-2 gap-2">
-                        <button
-                            type="button"
-                            className="rounded border border-stone-200 px-3 py-2 text-left text-sm hover:bg-stone-50 dark:border-stone-700 dark:hover:bg-stone-800"
-                            onClick={() => {
-                                void moveImageToFolder(editor.asset);
-                                setEditor(undefined);
-                            }}
-                        >
-                            根目录
-                        </button>
-                        {folders.map((folder) => (
-                            <button
-                                key={folder.id}
-                                type="button"
-                                className="rounded border border-stone-200 px-3 py-2 text-left text-sm hover:bg-stone-50 dark:border-stone-700 dark:hover:bg-stone-800"
-                                onClick={() => {
-                                    void moveImageToFolder(editor.asset, folder.id);
-                                    setEditor(undefined);
-                                }}
-                            >
-                                {folderPath(folders, folder.id)}
-                            </button>
-                        ))}
-                    </div>
-                ) : (
-                    <Input
-                        autoFocus
-                        maxLength={64}
-                        value={editorValue}
-                        onChange={(event) => setEditorValue(event.target.value)}
-                        onPressEnter={() => void submitEditor()}
-                        placeholder={editor?.kind === "folder" || editor?.kind === "folderRename" ? "文件夹名称" : "素材名称"}
-                    />
-                )}
+                <Input
+                    autoFocus
+                    maxLength={64}
+                    value={editorValue}
+                    onChange={(event) => setEditorValue(event.target.value)}
+                    onPressEnter={() => void submitEditor()}
+                    placeholder={editor?.kind === "folder" || editor?.kind === "folderRename" ? "文件夹名称" : "素材名称"}
+                />
             </Modal>
         </>
     );
 }
 
-function MyAssetsTab({
-    assets,
-    folders,
-    currentFolderId,
-    currentSystemSource,
-    thumbnailStage,
-    isUploading,
-    onNavigate,
-    onSystemNavigate,
-    onAddImage,
-    onRetryImage,
-    onPreview,
-    onVideoPreview,
-    onFolderDrop,
-    onImageContextMenu,
-    onFolderContextMenu,
-}: {
-    assets: Asset[];
-    folders: PrivateAssetFolder[];
-    currentFolderId?: string;
-    currentSystemSource?: PrivateMediaSource;
-    thumbnailStage: number;
-    isUploading: boolean;
-    onNavigate: (folderId?: string) => void;
-    onSystemNavigate: (source?: PrivateMediaSource) => void;
-    onAddImage: () => void;
-    onRetryImage: (asset: ImageAsset) => void;
-    onPreview: (preview: { title: string; url: string }) => void;
-    onVideoPreview: (preview: MaterialVideoPreview) => void;
-    onFolderDrop: (folderId: string, event: DragEvent<HTMLButtonElement>) => void;
-    onImageContextMenu: (asset: MediaAsset, event: MouseEvent) => void;
-    onFolderContextMenu: (folder: PrivateAssetFolder, event: MouseEvent<HTMLButtonElement>) => void;
-}) {
-    const [keyword, setKeyword] = useState("");
-    const [page, setPage] = useState(1);
-    const filtered = useMemo(() => {
-        const query = keyword.trim().toLowerCase();
-        return assets
-            .filter((asset): asset is MediaAsset => asset.kind !== "text")
-            .filter((asset) => {
-                if (currentSystemSource) return privateMediaSource(asset) === currentSystemSource;
-                if (currentFolderId) return asset.folderId === currentFolderId;
-                return !asset.folderId && privateMediaSource(asset) !== "shared";
-            })
-            .filter((asset) => !query || [asset.title, ...(asset.tags || [])].join(" ").toLowerCase().includes(query));
-    }, [assets, currentFolderId, currentSystemSource, keyword]);
-    const visible = useMemo(() => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), [filtered, page]);
-    useEffect(() => {
-        setPage((value) => Math.min(value, Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))));
-    }, [filtered.length]);
-    const gridClass = `grid gap-3 ${materialThumbnailGridClass(thumbnailStage)}`;
-    return (
-        <div className="space-y-4">
-            <MaterialDrawerToolbar
-                keyword={keyword}
-                placeholder="搜索当前素材范围"
-                onKeywordChange={(value) => {
-                    setPage(1);
-                    setKeyword(value);
-                }}
-                onAddImage={onAddImage}
-                addLabel="添加素材"
-                isUploading={isUploading}
-            />
-            <PrivateSystemFolderTree
-                currentSource={currentSystemSource}
-                onNavigate={(source) => {
-                    setPage(1);
-                    onSystemNavigate(source);
-                }}
-            />
-            <MaterialFolderBreadcrumbs
-                folders={folders}
-                currentFolderId={currentFolderId}
-                onNavigate={(folderId) => {
-                    setPage(1);
-                    onSystemNavigate(undefined);
-                    onNavigate(folderId);
-                }}
-            />
-            <MaterialFolderTree
-                folders={folders}
-                currentFolderId={currentFolderId}
-                onNavigate={(folderId) => {
-                    setPage(1);
-                    onSystemNavigate(undefined);
-                    onNavigate(folderId);
-                }}
-                onDropImage={onFolderDrop}
-                onFolderContextMenu={onFolderContextMenu}
-            />
-            {visible.length ? (
-                <div className={gridClass}>
-                    {visible.map((asset) => (
-                        asset.kind === "video" ? <MaterialVideoCard key={asset.id} asset={asset} onPreview={onVideoPreview} onContextMenu={onImageContextMenu} /> : <PickerCard key={asset.id} asset={asset} onRetry={onRetryImage} onPreview={onPreview} onImageContextMenu={onImageContextMenu} />
-                    ))}
-                </div>
-            ) : (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前分类或文件夹没有素材" className="py-12" />
-            )}
-            {filtered.length > PAGE_SIZE ? (
-                <div className="flex justify-center">
-                    <Pagination size="small" current={page} pageSize={PAGE_SIZE} total={filtered.length} onChange={setPage} showSizeChanger={false} />
-                </div>
-            ) : null}
-        </div>
-    );
+// An upload can finish while a rename, move or delete dialog is open.
+function currentMaterial(id: string) {
+    const asset = useAssetStore.getState().assets.find((item): item is MediaAsset => item.id === id && item.kind !== "text");
+    if (!asset) throw new Error("素材不存在，请刷新后重试");
+    return asset;
+}
+
+function filterPrivateMaterials(assets: Asset[], currentSystemSource: PrivateMediaSource | undefined, currentFolderId: string | undefined, keyword: string) {
+    const query = keyword.trim().toLowerCase();
+    return assets
+        .filter((asset): asset is MediaAsset => asset.kind !== "text")
+        .filter((asset) => {
+            if (currentSystemSource) return privateMediaSource(asset) === currentSystemSource;
+            if (currentFolderId) return asset.folderId === currentFolderId;
+            return !asset.folderId && privateMediaSource(asset) !== "shared";
+        })
+        .filter((asset) => !query || [asset.title, ...(asset.tags || [])].join(" ").toLowerCase().includes(query));
 }
 
 function privateMediaSource(asset: MediaAsset): PrivateMediaSource {
@@ -622,12 +510,14 @@ function PickerCard({
     asset,
     onRetry,
     onPreview,
-    onImageContextMenu,
+    onContextMenu,
+    selection,
 }: {
     asset: ImageAsset;
     onRetry: (asset: ImageAsset) => void;
     onPreview: (preview: { title: string; url: string }) => void;
-    onImageContextMenu: (asset: MediaAsset, event: MouseEvent) => void;
+    onContextMenu: (event: MouseEvent) => void;
+    selection?: MaterialSelection;
 }) {
     const cover = asset.coverUrl || asset.data.dataUrl;
     const uploadState = asset.metadata?.uploadState;
@@ -650,17 +540,14 @@ function PickerCard({
     const previewError = previewLoadError ? formatMaterialPreviewError(previewLoadError) : "";
     const preview = loadFailed ? "" : previewURL;
     return (
-        <div
-            ref={ref}
-            data-material-card
-            draggable={Boolean(preview)}
-            className={`group relative overflow-hidden rounded-lg border border-stone-200 bg-white dark:border-stone-700 dark:bg-stone-900 ${preview ? "cursor-grab active:cursor-grabbing" : "cursor-default"}`}
-            onDragStart={(event) => {
-                if (!preview) return;
+        <MaterialCard id={asset.id} title={asset.title} ref={ref} landscape selection={selection} onContextMenu={onContextMenu}
+            hint={previewError || (preview ? "点击查看，拖入画布使用；右键管理" : "图片已损坏，可删除")}
+            retry={failed ? { label: "重新上传图片", hint: typeof asset.metadata?.uploadError === "string" ? asset.metadata.uploadError : "上传失败，点击重试", run: () => onRetry(asset) } : undefined}
+            onDragStart={preview ? event => {
                 event.dataTransfer.effectAllowed = "copyMove";
                 event.dataTransfer.setData(PRIVATE_IMAGE_DRAG_TYPE, JSON.stringify({ assetId: asset.id } satisfies PrivateImageDropPayload));
-            }}
-            onClick={() => {
+            } : undefined}
+            onPreview={() => {
                 if (!preview) return;
                 if (!mediaId) {
                     onPreview({ title: asset.title, url: preview });
@@ -670,30 +557,14 @@ function PickerCard({
                     .then((image) => onPreview({ title: asset.title, url: image.url }))
                     .catch(() => onPreview({ title: asset.title, url: preview }));
             }}
-            onContextMenu={(event: MouseEvent) => onImageContextMenu(asset, event)}
-            title={previewError || (preview ? "点击查看，拖入画布使用；右键管理" : "图片已损坏，可删除")}
         >
-            {preview ? <img src={preview} alt="" className="aspect-[4/3] w-full object-cover" onError={() => setLoadFailed(true)} /> : loading ? <div className="aspect-[4/3] animate-pulse bg-stone-100 dark:bg-stone-800" /> : <MaterialBrokenImagePlaceholder />}
+            {preview ? <img src={preview} alt="" draggable={false} className="size-full object-cover" onError={() => setLoadFailed(true)} /> : loading ? <div className="size-full animate-pulse bg-stone-100 dark:bg-stone-800" /> : <MaterialBrokenImagePlaceholder />}
             {uploadState === "pending" ? <div className="absolute inset-0 animate-pulse bg-black/15" aria-label="图片上传中" /> : null}
             {previewError ? (
                 <div className="absolute inset-x-0 bottom-0 truncate bg-amber-100/95 px-1.5 py-1 text-[10px] leading-3 text-amber-950 dark:bg-amber-950/95 dark:text-amber-100" aria-label="缩略图加载失败" title={previewError}>
                     {previewError}
                 </div>
             ) : null}
-            {failed ? (
-                <button
-                    type="button"
-                    className="absolute right-1 top-1 inline-flex size-7 items-center justify-center rounded-full bg-red-600 text-white shadow transition hover:bg-red-700"
-                    onClick={(event) => {
-                        event.stopPropagation();
-                        onRetry(asset);
-                    }}
-                    title={typeof asset.metadata?.uploadError === "string" ? asset.metadata.uploadError : "上传失败，点击重试"}
-                    aria-label="重新上传图片"
-                >
-                    <RefreshCw className="size-3.5" />
-                </button>
-            ) : null}
-        </div>
+        </MaterialCard>
     );
 }

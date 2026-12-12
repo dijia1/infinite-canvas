@@ -7,6 +7,7 @@ import { CanvasMediaError } from "@/components/canvas/canvas-media-error";
 import { CanvasReadyImage } from "@/components/canvas/canvas-ready-image";
 import { CanvasConfigModelSelect } from "@/components/canvas/canvas-config-model-select";
 import { MaterialCard } from "@/features/canvas/components/material-card";
+import { MaterialBatchBar } from "@/features/canvas/components/material-batch-bar";
 import { useMaterialSelection } from "@/features/canvas/hooks/use-material-selection";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { resizeCanvasNode } from "@/lib/canvas-resize";
@@ -192,6 +193,15 @@ function MaterialCards() {
     );
 }
 
+function BatchActions({ readOnly }: Props) {
+    const [result, setResult] = useState("");
+    if (result) return <button type="button" onClick={() => setResult("")}>{result} · 恢复示例</button>;
+    return <div className="w-full max-w-sm bg-background">
+        <MaterialBatchBar count={3} downloading={false} onClear={() => setResult("取消选择")} onDownload={() => setResult("下载")}
+            onMove={readOnly ? undefined : () => setResult("移动")} onDelete={readOnly ? undefined : () => setResult("删除确认")} />
+    </div>;
+}
+
 function Retry() {
     const [state, setState] = useState("failed");
     useEffect(() => {
@@ -330,6 +340,19 @@ const selection = useMaterialSelection(category, items);
         <CanvasMaterialThumbnail item={item} />
     </MaterialCard>)}
 </div>`,
+    },
+    {
+        title: "素材批量操作",
+        icon: Columns3,
+        group: "素材反馈",
+        name: "MaterialBatchBar",
+        render: BatchActions,
+        source: `import { MaterialBatchBar } from "@/features/canvas/components/material-batch-bar";
+
+<MaterialBatchBar count={selected.length} downloading={downloading}
+    onClear={selection.clear} onDownload={download}
+    onMove={canManage ? openFolderPicker : undefined}
+    onDelete={canManage ? confirmDelete : undefined} />`,
     },
     {
         title: "图片预览",

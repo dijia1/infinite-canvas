@@ -37,6 +37,19 @@ test("creates nested private folders and rejects duplicate sibling names", () =>
     useAssetStore.setState({ assets: [], folders: [] });
 });
 
+test("deleting successful items together keeps failures and schedules one cache cleanup", () => {
+    const original = useAssetStore.getState();
+    let cleanups = 0;
+    try {
+        useAssetStore.setState({ assets: [imageAsset("a"), imageAsset("b"), imageAsset("c")], cleanupImages: () => { cleanups++; } });
+        useAssetStore.getState().removeAssets(new Set(["a", "c"]));
+        assert.deepEqual(useAssetStore.getState().assets.map(item => item.id), ["b"]);
+        assert.equal(cleanups, 1);
+    } finally {
+        useAssetStore.setState(original);
+    }
+});
+
 test("moves a private image only to an existing folder or the root", () => {
     const folder: PrivateAssetFolder = { id: "folder-1", name: "图片", createdAt: "2026-08-21T00:00:00.000Z", updatedAt: "2026-08-21T00:00:00.000Z" };
     useAssetStore.setState({ assets: [imageAsset("image-1")], folders: [folder] });

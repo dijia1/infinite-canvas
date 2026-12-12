@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { sourceBehavior } from "@/test-utils/source-behavior";
-import { elements } from "@/test-utils/source-component";
 
 const source = new URL("./asset-picker-modal.tsx", import.meta.url);
 const privateMediaSource = sourceBehavior(source).named("privateMediaSource");
@@ -12,14 +11,8 @@ const assets = [
     { id: "generated-video", kind: "video", title: "generated", folderId: "folder", metadata: { mediaSource: "generated" } },
 ];
 function cards(currentSystemSource?: string, currentFolderId?: string, keyword = "") {
-    let states = 0;
-    const Tab = sourceBehavior(source, {
-        useState: (initial: unknown) => [states++ === 0 ? keyword : initial, () => {}], useMemo: (fn: () => unknown) => fn(), useEffect() {},
-        privateMediaSource, PAGE_SIZE: 24, materialThumbnailGridClass: () => "grid-cols-4",
-        MaterialDrawerToolbar: "toolbar", PrivateSystemFolderTree: "system", MaterialFolderBreadcrumbs: "breadcrumbs", MaterialFolderTree: "folders", MaterialVideoCard: "video-card", PickerCard: "image-card", Empty: "empty", Pagination: "pagination",
-    }).named("MyAssetsTab");
-    const tree = Tab({ assets, folders: [], currentSystemSource, currentFolderId, thumbnailStage: 1 });
-    return elements(tree, node => node.type === "image-card" || node.type === "video-card").map(node => (node.props as any).asset.id);
+    const filter = sourceBehavior(source, { privateMediaSource }).named("filterPrivateMaterials");
+    return filter(assets, currentSystemSource, currentFolderId, keyword).map((item: { id: string }) => item.id);
 }
 
 test("AI image and video categories are separate and retain moved assets", () => {
@@ -31,4 +24,16 @@ test("AI image and video categories are separate and retain moved assets", () =>
 test("folder and keyword filters apply to both media types", () => {
     assert.deepEqual(cards(undefined, "folder"), ["generated-video"]);
     assert.deepEqual(cards("generated_video", undefined, "missing"), []);
+});
+
+test("shared items remain in their category and only filed ones appear in folders", () => {
+    const shared = [
+        { id: "a", kind: "image", title: "a", metadata: { receivedFromShare: true } },
+        { id: "b", kind: "video", title: "b", folderId: "folder", metadata: { receivedFromShare: true } },
+    ];
+    const filter = sourceBehavior(source, { privateMediaSource }).named("filterPrivateMaterials");
+    assert.deepEqual(filter(shared, "shared", undefined, ""), shared);
+    assert.deepEqual(filter(shared, "upload", undefined, ""), []);
+    assert.deepEqual(filter(shared, undefined, undefined, ""), []);
+    assert.deepEqual(filter(shared, undefined, "folder", ""), [shared[1]]);
 });

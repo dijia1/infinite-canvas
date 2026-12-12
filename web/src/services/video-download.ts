@@ -5,7 +5,7 @@ import { appApiPath } from "@/lib/app-path";
 
 export type VideoDownloadTarget = { mediaId?: string; localURL?: string; filename: string };
 
-async function prepareVideoDownload({ mediaId, localURL, filename }: VideoDownloadTarget, signal?: AbortSignal) {
+export async function prepareVideoDownload({ mediaId, localURL, filename }: VideoDownloadTarget, signal?: AbortSignal) {
     if (!mediaId) {
         if (!localURL?.startsWith("blob:")) throw new Error("视频尚未就绪");
         return () => saveAs(localURL, filename);

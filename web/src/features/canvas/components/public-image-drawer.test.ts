@@ -28,29 +28,31 @@ for (const allowed of [false, true]) {
             await sourceBehavior(drawerURL, { ...bindings, editor }).named("submitEditor")();
         }
         const source = sourceBehavior(drawerURL, bindings);
-        await source.named("movePublicImage")({ id: "image-1" }, "destination");
+        const move = source.named("movePublicImage")({ id: "image-1" }, "destination");
+        if (allowed) await move;
+        else await assert.rejects(move, /没有公共素材管理权限/);
         await source.named("handleFolderDrop")("drop-folder", { preventDefault() {}, stopPropagation() {}, dataTransfer: { getData: () => JSON.stringify({ id: "image-1" }) } });
         assert.deepEqual(writes, allowed ? [
             ["new title", "parent"], ["folder-1", "new title"], ["image-1", { title: "new title" }],
             ["image-1", { folderId: "destination" }], ["image-1", { folderId: "drop-folder" }],
         ] : []);
-        assert.equal(invalidations, allowed ? 5 : 0);
+        assert.equal(invalidations, allowed ? 4 : 0, "batch moves refresh only once after all writes");
     });
 
-    test(`upload and delete clicks ${allowed ? "execute with" : "reject without"} management capability`, () => {
+    test(`upload and confirmed deletion ${allowed ? "execute with" : "reject without"} management capability`, async () => {
         const uploaded: File[] = [];
         const deleted: string[] = [];
         const source = sourceBehavior(drawerURL, {
             canManagePublicAssets: allowed,
             upload: { isPending: false, mutate: (file: File) => uploaded.push(file) },
-            remove: { mutate: (id: string) => deleted.push(id) },
-            imageContextMenu: { image: { id: "image-1" } },
-            setImageContextMenu() {},
+            deleteAdminPublicImage: async (id: string) => deleted.push(id),
         });
         const handler = (attribute: string, call: string) => source.select((node) => ts.isArrowFunction(node) && ts.isJsxExpression(node.parent) && ts.isJsxAttribute(node.parent.parent) && node.parent.parent.name.getText() === attribute && node.getText().includes(call));
         const file = new File([], "image.png", { type: "image/png" });
         handler("onChange", "upload.mutate")({ target: { files: [file], value: "selected" } });
-        handler("onClick", "remove.mutate")();
+        const remove = source.named("deletePublicImage")({ id: "image-1" });
+        if (allowed) await remove;
+        else await assert.rejects(remove, /没有公共素材管理权限/);
         assert.deepEqual(uploaded, allowed ? [file] : []);
         assert.deepEqual(deleted, allowed ? ["image-1"] : []);
     });
@@ -58,7 +60,7 @@ for (const allowed of [false, true]) {
     test(`folder deletion ${allowed ? "executes with" : "rejects without"} management capability`, async () => {
         const deleted: string[] = [];
         const folders: unknown[] = [];
-        const completed = Promise.withResolvers<void>();
+        const confirmations: Array<{ onOk: () => Promise<void> }> = [];
         const source = sourceBehavior(drawerURL, {
             canManagePublicAssets: allowed,
             folderContextMenu: { folder: { id: "folder-1", parentId: "parent" } },
@@ -67,10 +69,13 @@ for (const allowed of [false, true]) {
             setCurrentFolderId: (id: unknown) => folders.push(id),
             deleteAdminPublicImageFolder: async (id: string) => { deleted.push(id); },
             invalidatePublicLibrary: async () => undefined,
-            message: { success: () => completed.resolve(), error: (error: string) => completed.reject(new Error(error)) },
+            modal: { confirm: (options: typeof confirmations[number]) => confirmations.push(options) },
+            message: { success() {}, error: (error: string) => assert.fail(error) },
         });
         source.select((node) => ts.isArrowFunction(node) && ts.isJsxExpression(node.parent) && ts.isJsxAttribute(node.parent.parent) && node.parent.parent.name.getText() === "onClick" && node.getText().includes("deleteAdminPublicImageFolder"))();
-        if (allowed) await completed.promise;
+        assert.deepEqual(deleted, []);
+        assert.equal(confirmations.length, allowed ? 1 : 0);
+        if (allowed) await confirmations[0].onOk();
         assert.deepEqual(deleted, allowed ? ["folder-1"] : []);
         assert.deepEqual(folders, allowed ? ["parent"] : []);
     });

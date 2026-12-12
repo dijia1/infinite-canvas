@@ -67,18 +67,19 @@ export function MaterialFolderBreadcrumbs({ folders, currentFolderId, onNavigate
 export function MaterialContextMenu({ position, children }: { position?: { x: number; y: number }; children: ReactNode }) {
     if (!position || typeof document === "undefined") return null;
     return createPortal(
-        <div className="fixed z-[100] min-w-32 overflow-hidden rounded-md border border-stone-200 bg-white py-1 text-sm shadow-lg dark:border-stone-700 dark:bg-stone-900" style={{ left: position.x, top: position.y }} role="menu">
+        <div className="fixed z-[100] min-w-32 overflow-hidden rounded-md border border-stone-200 bg-white py-1 text-sm shadow-lg dark:border-stone-700 dark:bg-stone-900" style={{ left: `min(${position.x}px, 100vw - 9rem)`, top: `min(${position.y}px, 100dvh - 10rem)` }} role="menu">
             {children}
         </div>,
         document.body,
     );
 }
 
-export function MaterialMenuItem({ danger = false, onClick, children }: { danger?: boolean; onClick: () => void | Promise<void>; children: ReactNode }) {
+export function MaterialMenuItem({ danger = false, disabled, onClick, children }: { danger?: boolean; disabled?: boolean; onClick: () => void | Promise<void>; children: ReactNode }) {
     return (
         <button
             type="button"
-            className={danger ? "block w-full px-3 py-2 text-left text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30" : "block w-full px-3 py-2 text-left hover:bg-stone-50 dark:hover:bg-stone-800"}
+            disabled={disabled}
+            className={danger ? "block w-full px-3 py-2 text-left text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30" : "block w-full px-3 py-2 text-left hover:bg-stone-50 disabled:opacity-50 dark:hover:bg-stone-800"}
             onClick={onClick}
         >
             {children}

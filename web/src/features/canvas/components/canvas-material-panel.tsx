@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { App, Button, Dropdown, Empty, Popover, Progress, Segmented, Spin } from "antd";
 import { CircleAlert, Download, Image, Images, LoaderCircle, LocateFixed, Star, Trash2, Upload, Video, X } from "lucide-react";
 import { saveAs } from "file-saver";
@@ -12,6 +12,7 @@ import type { MediaAsset } from "@/stores/use-asset-store";
 import { useCanvasMaterialFavorite, useCanvasMaterials } from "../hooks/use-canvas-material-favorite";
 import { useMaterialSelection } from "../hooks/use-material-selection";
 import { canvasMaterialAsAsset } from "../utils/canvas-materials";
+import { useMaterialDownloadStatus } from "../hooks/use-material-download-status";
 import { MaterialCard } from "./material-card";
 import { MaterialDrawer } from "./material-drawer";
 import { PRIVATE_IMAGE_DRAG_TYPE, PRIVATE_VIDEO_DRAG_TYPE, PUBLIC_IMAGE_DRAG_TYPE } from "./material-image-drag";
@@ -59,10 +60,6 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
         const blob = await readImageDownload({ filename: target.filename, url: access.url }, signal);
         return () => saveAs(blob, target.filename);
     }, "素材下载失败"), [ownerUid, projectId]);
-    const download = useSyncExternalStore(queue.subscribe, queue.getSnapshot, () => null);
-    const downloading = download?.phase === "reading" || download?.phase === "waiting";
-    useEffect(() => () => queue.cancel(), [queue]);
-
     const days = useMemo(() => {
         const groups = new Map<string, { video: CanvasMaterial[]; image: CanvasMaterial[] }>();
         for (const item of materials.data ?? []) {
@@ -80,15 +77,10 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
     const previewItems = useMemo(() => days.flatMap(({ group }) => [...group.video, ...group.image]), [days]);
     const previewIndex = previewId && open ? previewItems.findIndex((item) => item.id === previewId) : -1;
     const previewOpen = previewIndex >= 0;
-    const autoDismissDownload = download && !download.failed && !download.skipped
-        && (download.phase === "completed" || (previewOpen && download.phase === "cancelled"));
+    const { download, downloading, downloadDetails } = useMaterialDownloadStatus(queue, previewOpen);
     useEffect(() => {
         if (previewId && !previewOpen) setPreviewId(undefined);
     }, [previewId, previewOpen]);
-    useEffect(() => {
-        if (autoDismissDownload) queue.dismiss();
-    }, [autoDismissDownload, queue]);
-
     const selection = useMaterialSelection(currentCategory, favorite.pendingIds.size ? undefined : previewItems);
     const { selected } = selection;
     const downloadItems = (ids: Iterable<string>) => {
@@ -163,15 +155,6 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
             event.dataTransfer.setData(asset.kind === "video" ? PRIVATE_VIDEO_DRAG_TYPE : PRIVATE_IMAGE_DRAG_TYPE, JSON.stringify({ assetId: asset.id }));
         }
     };
-    const downloadDetails = download && !autoDismissDownload ? <>
-        <div>已发起 {download.issued} · 失败 {download.failed} · 跳过 {download.skipped}{download.phase === "cancelled" ? " · 已取消" : ""}</div>
-        {download.currentFilename ? <div className="truncate">{download.currentFilename}</div> : null}
-        {download.error ? <div className="break-words text-red-600 dark:text-red-400">{download.error}</div> : null}
-        {downloading ? <Button size="small" onClick={queue.cancel}>取消下载</Button> : <div className="flex gap-2">
-            {download.failed ? <Button size="small" onClick={() => void queue.retry()}>重试失败项</Button> : null}
-            <Button size="small" onClick={queue.dismiss}>关闭进度</Button>
-        </div>}
-    </> : null;
     const previewDownloadStatus = downloading && download ? <div className="flex shrink-0 items-center gap-1 whitespace-nowrap">
         <span role="status" aria-label="下载进度" className="flex items-center gap-1.5 text-xs font-normal text-stone-600 tabular-nums dark:text-stone-300">
             <LoaderCircle aria-hidden className="size-3.5 animate-spin motion-reduce:animate-none" />

@@ -39,7 +39,7 @@ export function useMaterialSelection(category: string, items?: readonly { id: st
     const beginBox = (event: ListEvent) => {
         const { currentTarget, target } = event;
         // Dropdowns render in a portal, but React still bubbles their pointer events here.
-        if (event.button !== 0 || !(target instanceof Element) || !currentTarget.contains(target) || target.closest("[data-material-card], button, a, input")) return;
+        if (event.button !== 0 || !(target instanceof Element) || !currentTarget.contains(target) || target.closest("[data-material-card], button, a, input, .ant-pagination, .ant-input-affix-wrapper")) return;
         boxDrag.current = { x: event.clientX, y: event.clientY, base: event.metaKey || event.ctrlKey ? selected : new Set(), moved: false };
         currentTarget.setPointerCapture(event.pointerId);
     };
@@ -73,6 +73,7 @@ export function useMaterialSelection(category: string, items?: readonly { id: st
 
     return {
         selected, toggle, clear: () => setSelected(new Set()),
+        deselect: (ids: ReadonlySet<string>) => setSelected(previous => new Set([...previous].filter(id => !ids.has(id)))),
         listProps: { onPointerDown: beginBox, onPointerMove: moveBox, onPointerUp: endBox, onPointerCancel: endBox },
         selectionBox: box ? <div aria-hidden className="pointer-events-none absolute z-10 border" style={{ ...box, borderColor: selectionStroke, background: selectionFill }} /> : null,
     };

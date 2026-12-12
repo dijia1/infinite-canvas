@@ -30,7 +30,7 @@ type AssetStore = {
     removeFolder: (id: string) => void;
     moveAsset: (id: string, folderId?: string) => void;
     renameMediaAsset: (id: string, title: string) => void;
-    removeAsset: (id: string) => void;
+    removeAssets: (ids: ReadonlySet<string>) => void;
     cleanupImages: (extra?: unknown) => void;
     hydrate: (uid?: string) => Promise<void>;
     refreshFromServer: () => Promise<void>;
@@ -226,9 +226,9 @@ export const useAssetStore = create<AssetStore>()(
                     };
                 });
             },
-            removeAsset: (id) =>
+            removeAssets: (ids) =>
                 set((state) => {
-                    const assets = state.assets.filter((asset) => asset.id !== id);
+                    const assets = state.assets.filter((asset) => !ids.has(asset.id));
                     get().cleanupImages({ assets });
                     return { assets };
                 }),

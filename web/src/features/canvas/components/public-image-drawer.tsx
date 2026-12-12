@@ -18,9 +18,11 @@ import {
     uploadAdminPublicImage,
     type PublicImage,
 } from "@/services/api/public-images";
+import { useMaterialLibraryActions } from "../hooks/use-material-library-actions";
+import { MaterialCard, type MaterialSelection } from "./material-card";
 import { MaterialDrawer } from "./material-drawer";
 import { MaterialDrawerToolbar, MaterialThumbnailControl } from "./material-drawer-toolbar";
-import { DEFAULT_MATERIAL_THUMBNAIL_STAGE, MaterialContextMenu, MaterialFolderBreadcrumbs, MaterialFolderTree, folderPath, materialThumbnailGridClass, type MaterialFolder, MaterialMenuItem } from "./material-folder-ui";
+import { DEFAULT_MATERIAL_THUMBNAIL_STAGE, MaterialContextMenu, MaterialFolderBreadcrumbs, MaterialFolderTree, materialThumbnailGridClass, type MaterialFolder, MaterialMenuItem } from "./material-folder-ui";
 import { MaterialBrokenImagePlaceholder, MaterialImagePreviewModal } from "./material-image-preview";
 import { PUBLIC_IMAGE_DRAG_TYPE, readImageDropPayload, type PublicImageDropPayload } from "./material-image-drag";
 import { useMaterialMediaPreview } from "./use-material-media-preview";
@@ -28,12 +30,11 @@ import { usePublicAssetManagementCapability } from "./use-public-asset-managemen
 
 const PAGE_SIZE = 24;
 type ContextMenu = { x: number; y: number };
-type ImageContextMenu = ContextMenu & { image: PublicImage };
 type FolderContextMenu = ContextMenu & { folder: MaterialFolder };
-type Editor = { kind: "folder" } | { kind: "folderRename"; folder: MaterialFolder } | { kind: "rename"; image: PublicImage } | { kind: "move"; image: PublicImage };
+type Editor = { kind: "folder" } | { kind: "folderRename"; folder: MaterialFolder } | { kind: "rename"; image: PublicImage };
 
 export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
-    const { message } = App.useApp();
+    const { message, modal } = App.useApp();
     const queryClient = useQueryClient();
     const [keyword, setKeyword] = useState("");
     const deferredKeyword = useDeferredValue(keyword);
@@ -43,7 +44,6 @@ export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: (
     const [currentFolderId, setCurrentFolderId] = useState<string>();
     const [contextMenu, setContextMenu] = useState<ContextMenu>();
     const [folderContextMenu, setFolderContextMenu] = useState<FolderContextMenu>();
-    const [imageContextMenu, setImageContextMenu] = useState<ImageContextMenu>();
     const [editor, setEditor] = useState<Editor>();
     const [editorValue, setEditorValue] = useState("");
     const fileInputRef = useRef<HTMLInputElement>(null);
@@ -70,15 +70,9 @@ export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: (
         },
         onError: (error) => message.error(error instanceof Error ? error.message : "没有公共素材管理权限"),
     });
-    const remove = useMutation({
-        mutationFn: deleteAdminPublicImage,
-        onSuccess: async () => {
-            await invalidatePublicLibrary();
-            message.success("公共图片已永久删除");
-        },
-        onError: (error) => message.error(error instanceof Error ? error.message : "删除公共图片失败"),
-    });
-
+    useEffect(() => {
+        if (query.data) setPage(value => Math.min(value, Math.max(1, Math.ceil(total / PAGE_SIZE))));
+    }, [query.data, total]);
     useEffect(() => {
         setPage(1);
     }, [deferredKeyword, currentFolderId]);
@@ -139,16 +133,24 @@ export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: (
         }
     };
     const movePublicImage = async (image: PublicImage, folderId?: string) => {
-        if (!canManagePublicAssets) return;
-        try {
-            await updateAdminPublicImage(image.id, { folderId: folderId || "" });
-            await invalidatePublicLibrary();
-            setEditor(undefined);
-            message.success("图片已移动");
-        } catch (error) {
-            message.error(error instanceof Error ? error.message : "移动公共图片失败");
-        }
+        if (!canManagePublicAssets) throw new Error("没有公共素材管理权限");
+        await updateAdminPublicImage(image.id, { folderId: folderId || "" });
     };
+    const deletePublicImage = async (image: PublicImage) => {
+        if (!canManagePublicAssets) throw new Error("没有公共素材管理权限");
+        await deleteAdminPublicImage(image.id);
+    };
+    const library = useMaterialLibraryActions({
+        scope: JSON.stringify([open, currentFolderId, deferredKeyword, page]),
+        items: images, folders, canManage: canManagePublicAssets,
+        onRename: image => {
+            setEditorValue(image.title);
+            setEditor({ kind: "rename", image });
+        },
+        onMove: movePublicImage,
+        onDelete: deletePublicImage,
+        onApplied: invalidatePublicLibrary,
+    });
 
     return (
         <>
@@ -165,18 +167,22 @@ export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: (
                 }}
             >
                 <div
-                    className="thin-scrollbar min-h-0 flex-1 overflow-y-auto p-4"
+                    {...library.selection.listProps}
+                    className="thin-scrollbar relative min-h-0 flex-1 select-none overflow-y-auto p-4"
                     onContextMenu={(event) => {
                         if (!canManagePublicAssets || (event.target as Element).closest("[data-material-card], [data-folder-id]")) return;
                         event.preventDefault();
+                        library.closeMenu();
+                        setFolderContextMenu(undefined);
                         setContextMenu({ x: event.clientX, y: event.clientY });
                     }}
                     onClick={() => {
                         setContextMenu(undefined);
                         setFolderContextMenu(undefined);
-                        setImageContextMenu(undefined);
+                        library.closeMenu();
                     }}
                 >
+                    {library.selection.selectionBox}
                     <div className="space-y-4">
                         <MaterialDrawerToolbar keyword={keyword} placeholder="搜索当前文件夹" onKeywordChange={setKeyword} onAddImage={canManagePublicAssets ? () => fileInputRef.current?.click() : undefined} isUploading={upload.isPending} />
                         <MaterialFolderBreadcrumbs folders={folders} currentFolderId={currentFolderId} onNavigate={setCurrentFolderId} />
@@ -196,23 +202,23 @@ export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: (
                                         event.stopPropagation();
                                         if (!canManagePublicAssets) return;
                                         setContextMenu(undefined);
-                                        setImageContextMenu(undefined);
+                                        library.closeMenu();
                                         setFolderContextMenu({ folder, x: event.clientX, y: event.clientY });
                                     }}
                                 />
                                 {images.length ? (
-                                    <div className={`grid gap-3 ${materialThumbnailGridClass(thumbnailStage)}`}>
+                                    <div className={`grid gap-2 ${materialThumbnailGridClass(thumbnailStage)}`}>
                                         {images.map((image) => (
                                             <PublicImageCard
                                                 key={image.id}
                                                 image={image}
+                                                selection={library.selection}
                                                 canManagePublicAssets={canManagePublicAssets}
                                                 onPreview={setPreview}
-                                                onImageContextMenu={(event) => {
-                                                    event.preventDefault();
-                                                    event.stopPropagation();
+                                                onContextMenu={event => {
                                                     setContextMenu(undefined);
-                                                    setImageContextMenu({ image, x: event.clientX, y: event.clientY });
+                                                    setFolderContextMenu(undefined);
+                                                    library.openMenu(image, event);
                                                 }}
                                             />
                                         ))}
@@ -229,6 +235,7 @@ export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: (
                         )}
                     </div>
                 </div>
+                {library.controls}
                 <MaterialThumbnailControl thumbnailStage={thumbnailStage} onThumbnailStageChange={setThumbnailStage} />
                 {canManagePublicAssets ? (
                     <input
@@ -257,37 +264,6 @@ export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: (
                     </MaterialContextMenu>
                 ) : null}
                 {canManagePublicAssets ? (
-                    <MaterialContextMenu position={imageContextMenu}>
-                        <>
-                            <MaterialMenuItem
-                                onClick={() => {
-                                    setEditorValue(imageContextMenu?.image.title || "");
-                                    if (imageContextMenu) setEditor({ kind: "rename", image: imageContextMenu.image });
-                                    setImageContextMenu(undefined);
-                                }}
-                            >
-                                重命名
-                            </MaterialMenuItem>
-                            <MaterialMenuItem
-                                onClick={() => {
-                                    if (imageContextMenu) setEditor({ kind: "move", image: imageContextMenu.image });
-                                    setImageContextMenu(undefined);
-                                }}
-                            >
-                                移动到文件夹
-                            </MaterialMenuItem>
-                            <MaterialMenuItem danger
-                                onClick={() => {
-                                    if (imageContextMenu && canManagePublicAssets) remove.mutate(imageContextMenu.image.id);
-                                    setImageContextMenu(undefined);
-                                }}
-                            >
-                                删除
-                            </MaterialMenuItem>
-                        </>
-                    </MaterialContextMenu>
-                ) : null}
-                {canManagePublicAssets ? (
                     <MaterialContextMenu position={folderContextMenu}>
                         <>
                             <MaterialMenuItem
@@ -306,16 +282,20 @@ export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: (
                                     const folder = folderContextMenu?.folder;
                                     setFolderContextMenu(undefined);
                                     if (!folder || !canManagePublicAssets) return;
-                                    void (async () => {
-                                        try {
-                                            await deleteAdminPublicImageFolder(folder.id);
-                                            if (currentFolderId === folder.id) setCurrentFolderId(folder.parentId);
-                                            await invalidatePublicLibrary();
-                                            message.success("文件夹已删除");
-                                        } catch (error) {
-                                            message.error(error instanceof Error ? error.message : "删除文件夹失败");
-                                        }
-                                    })();
+                                    modal.confirm({
+                                        title: "删除文件夹？", content: `确认删除「${folder.name}」？删除后不可恢复。`,
+                                        okText: "删除", okButtonProps: { danger: true }, cancelText: "取消",
+                                        onOk: async () => {
+                                            try {
+                                                await deleteAdminPublicImageFolder(folder.id);
+                                                if (currentFolderId === folder.id) setCurrentFolderId(folder.parentId);
+                                                await invalidatePublicLibrary();
+                                                message.success("文件夹已删除");
+                                            } catch (error) {
+                                                message.error(error instanceof Error ? error.message : "删除文件夹失败");
+                                            }
+                                        },
+                                    });
                                 }}
                             >
                                 删除文件夹
@@ -327,39 +307,20 @@ export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: (
             <MaterialImagePreviewModal preview={preview} onClose={() => setPreview(undefined)} />
             <Modal
                 open={canManagePublicAssets && Boolean(editor)}
-                title={editor?.kind === "folder" ? "新建文件夹" : editor?.kind === "folderRename" ? "重命名文件夹" : editor?.kind === "move" ? "移动到文件夹" : "重命名图片"}
+                title={editor?.kind === "folder" ? "新建文件夹" : editor?.kind === "folderRename" ? "重命名文件夹" : "重命名图片"}
                 okText="保存"
                 cancelText="取消"
-                footer={editor?.kind === "move" ? null : undefined}
                 onCancel={() => setEditor(undefined)}
                 onOk={() => void submitEditor()}
             >
-                {editor?.kind === "move" ? (
-                    <div className="grid grid-cols-2 gap-2">
-                        <button type="button" className="rounded border border-stone-200 px-3 py-2 text-left text-sm hover:bg-stone-50 dark:border-stone-700 dark:hover:bg-stone-800" onClick={() => void movePublicImage(editor.image)}>
-                            根目录
-                        </button>
-                        {folders.map((folder) => (
-                            <button
-                                key={folder.id}
-                                type="button"
-                                className="rounded border border-stone-200 px-3 py-2 text-left text-sm hover:bg-stone-50 dark:border-stone-700 dark:hover:bg-stone-800"
-                                onClick={() => void movePublicImage(editor.image, folder.id)}
-                            >
-                                {folderPath(folders, folder.id)}
-                            </button>
-                        ))}
-                    </div>
-                ) : (
-                    <Input
-                        autoFocus
-                        maxLength={64}
-                        value={editorValue}
-                        onChange={(event) => setEditorValue(event.target.value)}
-                        onPressEnter={() => void submitEditor()}
-                        placeholder={editor?.kind === "folder" || editor?.kind === "folderRename" ? "文件夹名称" : "图片名称"}
-                    />
-                )}
+                <Input
+                    autoFocus
+                    maxLength={64}
+                    value={editorValue}
+                    onChange={(event) => setEditorValue(event.target.value)}
+                    onPressEnter={() => void submitEditor()}
+                    placeholder={editor?.kind === "folder" || editor?.kind === "folderRename" ? "文件夹名称" : "图片名称"}
+                />
             </Modal>
         </>
     );
@@ -369,12 +330,14 @@ function PublicImageCard({
     image,
     canManagePublicAssets,
     onPreview,
-    onImageContextMenu,
+    onContextMenu,
+    selection,
 }: {
     image: PublicImage;
     canManagePublicAssets: boolean;
     onPreview: (preview: { title: string; url: string }) => void;
-    onImageContextMenu: (event: MouseEvent) => void;
+    onContextMenu: (event: MouseEvent) => void;
+    selection: MaterialSelection;
 }) {
     const [loadFailed, setLoadFailed] = useState(false);
     const loadAccess = useCallback(async () => await fetchPublicImageAccess(image.id), [image.id]);
@@ -384,35 +347,27 @@ function PublicImageCard({
     }, [url]);
     const previewFailed = loadFailed || Boolean(error);
     return (
-        <div
-            ref={ref}
-            data-material-card
-            draggable={Boolean(url) && !previewFailed}
-            className={`group relative overflow-hidden rounded-lg border border-stone-200 bg-white dark:border-stone-700 dark:bg-stone-900 ${url && !previewFailed ? "cursor-grab active:cursor-grabbing" : "cursor-default"}`}
-            onDragStart={(event) => {
-                if (!url || previewFailed) return;
+        <MaterialCard ref={ref} id={image.id} title={image.title} landscape selection={selection}
+            onDragStart={url && !previewFailed ? event => {
                 event.dataTransfer.effectAllowed = "copyMove";
                 event.dataTransfer.setData(PUBLIC_IMAGE_DRAG_TYPE, JSON.stringify({ id: image.id, mediaId: image.mediaId, title: image.title } satisfies PublicImageDropPayload));
-            }}
-            onClick={() => {
+            } : undefined}
+            onPreview={() => {
                 if (!url || previewFailed) return;
                 void loadOriginal()
                     .then((original) => onPreview({ title: image.title, url: original.url }))
                     .catch(() => onPreview({ title: image.title, url }));
             }}
-            onContextMenu={(event: MouseEvent) => {
-                event.preventDefault();
-                if (canManagePublicAssets) onImageContextMenu(event);
-            }}
-            title={url && !previewFailed ? (canManagePublicAssets ? "点击查看，拖入画布使用；右键管理" : "点击查看，拖入画布使用") : previewFailed ? "图片已损坏" : "图片加载中"}
+            onContextMenu={onContextMenu}
+            hint={url && !previewFailed ? (canManagePublicAssets ? "点击查看，拖入画布使用；右键管理" : "点击查看，拖入画布使用") : previewFailed ? "图片已损坏" : "图片加载中"}
         >
             {previewFailed ? (
                 <MaterialBrokenImagePlaceholder />
             ) : url ? (
-                <img src={url} alt="" className="aspect-[4/3] w-full object-cover" draggable={false} onError={() => setLoadFailed(true)} />
+                <img src={url} alt="" className="size-full object-cover" draggable={false} onError={() => setLoadFailed(true)} />
             ) : (
-                <div className={`aspect-[4/3] bg-stone-100 dark:bg-stone-800 ${loading ? "animate-pulse" : ""}`} />
+                <div className={`size-full bg-stone-100 dark:bg-stone-800 ${loading ? "animate-pulse" : ""}`} />
             )}
-        </div>
+        </MaterialCard>
     );
 }
