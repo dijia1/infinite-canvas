@@ -1,6 +1,6 @@
 "use client";
 import { CanvasMediaError } from "@/components/canvas/canvas-media-error";
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createVideoResourceManager, type VideoResourceLease, type VideoResourceManager } from "../media/video-resource-manager";
 import { useCanvasStore } from "../stores/use-canvas-store";
 import { CanvasVideoControls, type CanvasVideoElement } from "./canvas-video-controls";
@@ -61,7 +61,8 @@ export function ScopedVideoResourceProvider({
         const ids = new Set(nodeIds);
         for (const id of resources.playback.keys()) if (!ids.has(id)) resources.playback.delete(id);
     }, [nodeIds, resources]);
-    return <Context.Provider value={{ ...resources, onGenerateFinal, finalActionLabel }}>{children}</Context.Provider>;
+    const value = useMemo(() => ({ ...resources, onGenerateFinal, finalActionLabel }), [resources, onGenerateFinal, finalActionLabel]);
+    return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
 function VideoFinalActionButton({ nodeId, mediaId, source, onGenerate, label = "生成正式片 · 1080p", theme }: { nodeId: string; mediaId: string; source: VideoGenerationSource; onGenerate: FinalVideoAction; label?: string; theme?: CanvasTheme }) {
@@ -488,7 +489,9 @@ export function CanvasVideoContent({ nodeId, mediaId, legacyURL, visible = true,
     );
 }
 
-export function useExternalVideoNodes() {
+// Keep the actual player mounted across pan/zoom, including workflow outputs
+// whose visual node ID differs from the media player's ID.
+export function useRetainedVideoNodes(container: RefObject<HTMLElement | null>) {
     const [ids, setIds] = useState<Set<string>>(() => new Set());
     useEffect(() => {
         let webkitFullscreen: HTMLVideoElement | undefined;
@@ -496,24 +499,18 @@ export function useExternalVideoNodes() {
             if (event.type === "webkitbeginfullscreen" && event.target instanceof HTMLVideoElement) webkitFullscreen = event.target;
             if (event.type === "webkitendfullscreen" && event.target === webkitFullscreen) webkitFullscreen = undefined;
             const next = new Set<string>();
-            for (const element of [document.fullscreenElement, document.pictureInPictureElement, webkitFullscreen]) {
-                const video = element instanceof HTMLVideoElement ? element : element?.querySelector("video");
-                if (video?.dataset.videoNodeId) next.add(video.dataset.videoNodeId);
+            for (const video of container.current?.querySelectorAll<HTMLVideoElement>("video[data-video-node-id]") ?? []) {
+                if (video.paused && video !== webkitFullscreen && video !== document.pictureInPictureElement && !document.fullscreenElement?.contains(video)) continue;
+                const id = video.closest<HTMLElement>("[data-node-id]")?.dataset.nodeId ?? video.dataset.videoNodeId;
+                if (id) next.add(id);
             }
-            setIds(next);
+            setIds(previous => previous.size === next.size && [...next].every(id => previous.has(id)) ? previous : next);
         };
-        document.addEventListener("fullscreenchange", update);
-        document.addEventListener("enterpictureinpicture", update, true);
-        document.addEventListener("leavepictureinpicture", update, true);
-        document.addEventListener("webkitbeginfullscreen", update, true);
-        document.addEventListener("webkitendfullscreen", update, true);
+        const events = ["play", "pause", "ended", "emptied", "fullscreenchange", "enterpictureinpicture", "leavepictureinpicture", "webkitbeginfullscreen", "webkitendfullscreen"];
+        for (const name of events) document.addEventListener(name, update, true);
         return () => {
-            document.removeEventListener("fullscreenchange", update);
-            document.removeEventListener("enterpictureinpicture", update, true);
-            document.removeEventListener("leavepictureinpicture", update, true);
-            document.removeEventListener("webkitbeginfullscreen", update, true);
-            document.removeEventListener("webkitendfullscreen", update, true);
+            for (const name of events) document.removeEventListener(name, update, true);
         };
-    }, []);
+    }, [container]);
     return ids;
 }

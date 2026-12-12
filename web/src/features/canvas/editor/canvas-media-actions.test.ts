@@ -6,7 +6,7 @@ import { CanvasNodeType, type CanvasNodeData, type CanvasNodeMetadata } from "..
 import { canvasImageDownloadTargets, canvasVideoDownloadSelection } from "../utils/canvas-download-utils";
 
 function callback(name: string, dependencies: Record<string, unknown>) {
-    const source = ts.createSourceFile("canvas.tsx", readFileSync(new URL("./canvas-client-page.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const source = ts.createSourceFile("canvas.tsx", readFileSync(new URL("./use-canvas-downloads.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     let expression: ts.Node | undefined;
     function visit(node: ts.Node) {
         if (ts.isVariableDeclaration(node) && node.name.getText(source) === name && node.initializer && ts.isCallExpression(node.initializer)) expression = node.initializer.arguments[0];
@@ -59,7 +59,7 @@ test("video download resolves stable media, prevents duplicate clicks and releas
         videoDownloads,
         setVideoDownloadIds: (ids: Set<string>) => assert.deepEqual(ids, videoDownloads.current),
         nodesRef,
-        videoMute: { isSwitching: () => false },
+        isSwitching: () => false,
         message: { success: (text: string) => messages.push(text) },
         downloadVideo: async (id: string, content: unknown, filename: string) => {
             requests.push([id, content, filename]);
@@ -109,8 +109,8 @@ test("batch download captures the active video versions and skips selected video
     const warnings: string[] = [];
     const download = callback("downloadSelectedVideos", {
         canvasVideoDownloadSelection, nodesRef,
-        videoMute: { isSwitching: (id: string) => id === "switching" },
-        localVideoUploadController: { isPending: (id: string) => id === "checking-upload" },
+        isSwitching: (id: string) => id === "switching",
+        isPending: (id: string) => id === "checking-upload",
         message: { warning: (text: string) => warnings.push(text) },
         videoBatchDownloads: { queue: { start: async (targets: unknown, skipped: number) => { batches.push({ targets, skipped }); } } },
     });

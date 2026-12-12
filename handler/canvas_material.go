@@ -13,7 +13,27 @@ import (
 )
 
 func SharedCanvasGraphMediaAccess(w http.ResponseWriter, r *http.Request, scope repository.CanvasScope, _ string) {
-	result, err := service.CanvasGraphMediaAccess(r.Context(), scope)
+	var ids []string
+	if r.Method == http.MethodPost {
+		var input struct {
+			IDs []string `json:"ids"`
+		}
+		if err := decodeJSONBody(w, r, &input, 1<<20, false); err != nil {
+			writeJSONRequestError(w, err, "素材编号列表无效")
+			return
+		}
+		if input.IDs == nil {
+			FailStatus(w, http.StatusBadRequest, "请提供素材编号列表")
+			return
+		}
+		ids = input.IDs
+	}
+	result, err := service.CanvasGraphMediaAccess(r.Context(), scope, ids)
+	writeSharedCanvasResult(w, result, err)
+}
+
+func CanvasMaterialFavoriteIDs(w http.ResponseWriter, _ *http.Request, scope repository.CanvasScope, _ string) {
+	result, err := service.CanvasMaterialFavoriteIDs(scope)
 	writeSharedCanvasResult(w, result, err)
 }
 

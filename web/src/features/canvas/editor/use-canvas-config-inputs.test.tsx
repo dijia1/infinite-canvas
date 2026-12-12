@@ -3,7 +3,8 @@ import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CanvasVideoCostEstimate } from "../components/canvas-video-cost-estimate";
 import { CanvasNodeType, type CanvasNodeData } from "../types";
-import { useCanvasConfigInputs } from "./use-canvas-config-inputs";
+import { indexCanvasConnections } from "../components/canvas-node-generation";
+import { deriveConfigInputs, useCanvasConfigInputs } from "./use-canvas-config-inputs";
 
 function preview(mediaId?: string, duration?: number) {
     const geometry = { position: { x: 0, y: 0 }, width: 360, height: 274 };
@@ -17,7 +18,7 @@ function preview(mediaId?: string, duration?: number) {
     function Preview() {
         const { configInputsById, configInputPanelMetaById, promptVideoReferences } = useCanvasConfigInputs({
             nodes, nodeById: new Map(nodes.map(node => [node.id, node])),
-            connections: mediaId ? ["config", "prompt"].map(id => ({ id, fromNodeId: "ref", toNodeId: id })) : [],
+            incident: indexCanvasConnections(mediaId ? ["config", "prompt"].map(id => ({ id, fromNodeId: "ref", toNodeId: id })) : []),
             maskResources: {}, configPreviewImageIds: {}, dialogNodeId: "prompt", activeNodeId: null,
         });
         version = configInputPanelMetaById.get("config")!.version;
@@ -51,4 +52,35 @@ test("the open video prompt receives the same reference changes as the configura
     assert.deepEqual(preview("b").promptReferences, [{ mediaId: "b", duration: undefined }]);
     assert.deepEqual(preview("b", 8).promptReferences, [{ mediaId: "b", duration: 8 }]);
     assert.deepEqual(preview().promptReferences, []);
+});
+
+test("moving a node reuses all previews, while order, mask, link and media changes invalidate just its consumers", () => {
+    const geometry = { position: { x: 1, y: 2 }, width: 200, height: 100 };
+    const nodes: CanvasNodeData[] = [
+        { ...geometry, id: "one", type: CanvasNodeType.Image, title: "one", metadata: { mediaId: "a", maskId: "paint" } },
+        { ...geometry, id: "two", type: CanvasNodeType.Text, title: "two", metadata: { content: "prompt" } },
+        { ...geometry, id: "config", type: CanvasNodeType.Config, title: "first" },
+        { ...geometry, id: "other", type: CanvasNodeType.Config, title: "other" },
+    ];
+    const edges = ["one", "two"].map(id => ({ id, fromNodeId: id, toNodeId: "config" }));
+    const incident = indexCanvasConnections([...edges, { id: "extra", fromNodeId: "two", toNodeId: "other" }]);
+    const index = () => new Map(nodes.map(node => [node.id, node]));
+    const first = deriveConfigInputs(nodes, index(), incident, {});
+    nodes[0] = { ...nodes[0], position: { x: 300, y: 400 } };
+    assert.equal(deriveConfigInputs(nodes, index(), incident, {}, first), first);
+    nodes[0] = { ...nodes[0], metadata: { mediaId: "b", maskId: "paint" } };
+    const changed = deriveConfigInputs(nodes, index(), incident, {}, first);
+    assert.equal(changed.configInputsById.get("config")![0].image!.mediaId, "b");
+    assert.notEqual(changed.configInputPanelMetaById.get("config")!.version, first.configInputPanelMetaById.get("config")!.version);
+    const masks = { paint: { version: 1 as const, strokes: [{ id: "stroke", tool: "paint" as const, radius: 0.1, points: [{ x: 0.4, y: 0.5 }] }] } };
+    const painted = deriveConfigInputs(nodes, index(), incident, masks, changed);
+    assert.notEqual(painted.configInputPanelMetaById.get("config")!.version, changed.configInputPanelMetaById.get("config")!.version);
+    assert.deepEqual(painted.configInputsById.get("config")![0].image!.mask, masks.paint);
+    nodes[2] = { ...nodes[2], metadata: { inputOrder: ["two"] } };
+    const reordered = deriveConfigInputs(nodes, index(), incident, masks, painted);
+    assert.deepEqual(reordered.configInputsById.get("config")!.map(input => input.nodeId), ["two", "one"]);
+    assert.equal(reordered.configInputsById.get("other"), first.configInputsById.get("other"));
+    const disconnected = deriveConfigInputs(nodes, index(), indexCanvasConnections([]), masks, reordered);
+    assert.deepEqual(disconnected.configInputsById.get("config"), []);
+    assert.deepEqual(disconnected.configInputsById.get("other"), []);
 });

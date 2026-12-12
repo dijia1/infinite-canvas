@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, App, Button, Spin } from "antd";
 import { Eye, Image, Images, Video } from "lucide-react";
@@ -11,7 +11,7 @@ import { canvasNodeSelectionColor } from "@/components/canvas/canvas-node-primit
 import { appPath } from "@/lib/app-path";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
-import { canvasGraphMediaRefreshDelay, canvasMaterialAccess, canvasRevisionKey, fetchCanvasGraphMedia, fetchCanvasRevision, fetchSharedCanvas, isCanvasAccessRevoked, type CanvasScope } from "@/services/api/shared-canvas";
+import { canvasMaterialAccess, canvasRevisionKey, fetchCanvasRevision, fetchSharedCanvas, isCanvasAccessRevoked, type CanvasScope } from "@/services/api/shared-canvas";
 import type { CanvasProjectDetail } from "@/services/api/canvas-projects";
 import type { VideoMediaAccess } from "@/services/api/video-media";
 import { readImageDownload } from "@/services/image-download";
@@ -23,19 +23,25 @@ import { useCanvasActions } from "@/components/canvas/canvas-actions";
 import { viewerNodeActions } from "./components/canvas-node-actions";
 import { CanvasCardFavoriteButton } from "./components/canvas-card-favorite-button";
 import { Minimap } from "./components/canvas-mini-map";
-import { CanvasVideoContent, ScopedVideoResourceProvider } from "./components/canvas-video-content";
+import { CanvasVideoContent, ScopedVideoResourceProvider, useRetainedVideoNodes } from "./components/canvas-video-content";
 import { CanvasZoomControls } from "@/components/canvas/canvas-zoom-controls";
 import { InfiniteCanvas, type InfiniteCanvasHandle } from "./components/infinite-canvas";
 import { MaterialImagePreviewModal, type MaterialImagePreview } from "./components/material-image-preview";
-import { useCanvasCardFavorites, useCanvasMaterialCacheSync } from "./hooks/use-canvas-material-favorite";
+import { useCanvasCardFavorites, useCanvasMaterialCacheSync, type CanvasCardFavoriteAction } from "./hooks/use-canvas-material-favorite";
 import { CanvasImageMaskOverlay } from "./image-mask/canvas-image-mask-overlay";
 import { resolveCanvasNodeMask, type CanvasMaskResources } from "./image-mask/mask-resources";
 import { getCanvasImageVariant, type CanvasImageVariant } from "./media/canvas-media-policy";
 import { CanvasNodeType, type CanvasNodeData, type ViewportTransform } from "./types";
 import { locateCanvasMaterial, nodeMaterialID } from "./utils/canvas-materials";
-import { getCanvasViewportBounds } from "./utils/canvas-viewport-bounds";
+import { isCanvasNodeNearViewport } from "./utils/canvas-node-visibility";
+import { isCanvasConnectionNearViewport } from "./utils/canvas-connection-visibility";
+import { useSharedCanvasMedia } from "./hooks/use-shared-canvas-media";
 
-export function SharedCanvasViewer({ ownerUid, projectId }: CanvasScope) {
+export function SharedCanvasViewer(scope: CanvasScope) {
+    return <SharedCanvasSession key={JSON.stringify([scope.ownerUid, scope.projectId])} {...scope} />;
+}
+
+function SharedCanvasSession({ ownerUid, projectId }: CanvasScope) {
     const scope = useMemo(() => ({ ownerUid, projectId }), [ownerUid, projectId]);
     const [revoked, setRevoked] = useState(false);
     const [lastDocument, setLastDocument] = useState<CanvasProjectDetail>();
@@ -44,6 +50,7 @@ export function SharedCanvasViewer({ ownerUid, projectId }: CanvasScope) {
         queryKey: canvasRevisionKey(scope),
         queryFn: ({ signal }) => fetchCanvasRevision(scope, signal),
         enabled: !revoked,
+        gcTime: 0,
         retry: false,
         refetchInterval: 4000,
         refetchOnWindowFocus: "always",
@@ -54,6 +61,7 @@ export function SharedCanvasViewer({ ownerUid, projectId }: CanvasScope) {
         queryFn: ({ signal }) => fetchSharedCanvas(scope, signal),
         enabled: !!revision.data && !revoked,
         placeholderData: (previous) => previous,
+        gcTime: 0,
         staleTime: Infinity,
         retry: (count, error) => count < 1 && !isCanvasAccessRevoked(error),
     });
@@ -97,34 +105,17 @@ function ViewerScene({ scope, project, ownerName, favoritesVersion, canAddFavori
     const nodeMap = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
     const nodeIds = useMemo(() => nodes.map((node) => node.id), [nodes]);
     const materialIDs = useMemo(() => new Set(nodes.flatMap((node) => nodeMaterialID(node) || [])), [nodes]);
-    const favoriteFor = useCanvasCardFavorites(scope, materialIDs.size > 0, canAddFavorite, favoritesVersion);
-    const bounds = getCanvasViewportBounds(viewport, size, 300);
-    const graphMedia = useQuery({
-        queryKey: ["shared-canvas-graph-media", ownerUid, projectId, project.revision],
-        queryFn: ({ signal }) => fetchCanvasGraphMedia(scope, signal),
-        enabled: materialIDs.size > 0,
-        placeholderData: (previous) => previous,
-        staleTime: ({ state }) => canvasGraphMediaRefreshDelay(state.data, state.dataUpdatedAt, state.dataUpdatedAt) || Infinity,
-        retry: (count, error) => count < 1 && !isCanvasAccessRevoked(error),
-        refetchInterval: ({ state }) => canvasGraphMediaRefreshDelay(state.data, state.dataUpdatedAt),
-    });
-    // Keep the video resource manager stable across graph updates so playing
-    // videos stay mounted. Recovery still obtains a fresh URL for that file.
-    const graphMediaRef = useRef(graphMedia.data);
-    graphMediaRef.current = graphMedia.data;
-    const loadAccess = useCallback(async (id: string, signal?: AbortSignal, refresh?: boolean) => {
-        signal?.throwIfAborted();
-        const cached = graphMediaRef.current?.get(id);
-        // A zero expiry represents a local URL that authorizes each read.
-        const expiry = Date.parse(cached?.expiresAt || "");
-        if (!refresh && cached && (!(expiry > 0) || expiry > Date.now())) return cached;
-        return canvasMaterialAccess({ ownerUid, projectId }, id, false, signal);
-    }, [ownerUid, projectId]);
-    const { error: graphMediaError, refetch: refetchGraphMedia } = graphMedia;
-    const retryGraphMedia = useCallback(() => { void refetchGraphMedia({ cancelRefetch: false }); }, [refetchGraphMedia]);
-    useEffect(() => {
-        if (isCanvasAccessRevoked(graphMediaError)) onAccessRevoked();
-    }, [graphMediaError, onAccessRevoked]);
+    const favoriteFor = useCanvasCardFavorites(scope, materialIDs.size > 0, canAddFavorite, favoritesVersion, false, onAccessRevoked);
+    const { entries, loading, retry, loadAccess } = useSharedCanvasMedia(scope, materialIDs, onAccessRevoked);
+    const playing = useRetainedVideoNodes(container);
+    const visibleNodes = useMemo(() => nodes.filter(node =>
+        selected === node.id || playing.has(node.id) || isCanvasNodeNearViewport(node, viewport, size, 300)
+    ), [nodes, playing, selected, size, viewport]);
+    const visibleConnections = useMemo(() => connections.filter(edge => {
+        const from = nodeMap.get(edge.fromNodeId);
+        const to = nodeMap.get(edge.toNodeId);
+        return from && to && isCanvasConnectionNearViewport(from, to, viewport, size);
+    }), [connections, nodeMap, size, viewport]);
     useEffect(() => {
         if (!container.current) return;
         const observer = new ResizeObserver(([entry]) => {
@@ -173,6 +164,9 @@ function ViewerScene({ scope, project, ownerName, favoritesVersion, canAddFavori
         const id = nodeMaterialID(node);
         return viewerNodeActions(node, id, favoriteFor(id), () => void previewImage(node, id), material => void downloadNode(node, material));
     });
+    const { execute } = viewerActions;
+    const showPreview = useCallback((id: string) => execute(id, "card", "preview"), [execute]);
+    const menuActions = menu && nodeMap.has(menu.id) ? viewerActions.items(menu.id, "menu") : [];
     const selectedActions = selectedNode ? viewerActions.items(selectedNode.id, "toolbar") : [];
     return (
         <ScopedVideoResourceProvider scope={JSON.stringify([ownerUid, projectId])} nodeIds={nodeIds} loadAccess={loadAccess}>
@@ -193,43 +187,23 @@ function ViewerScene({ scope, project, ownerName, favoritesVersion, canAddFavori
                 <InfiniteCanvas ref={canvas} containerRef={container} viewport={viewport} onViewportChange={setViewport} onCanvasDeselect={deselect} panOnBackground backgroundMode={backgroundMode}
                     onContextMenu={(event) => event.preventDefault()} onDrop={(event) => event.preventDefault()}>
                     <svg className="pointer-events-none absolute left-0 top-0 h-[10000px] w-[10000px] overflow-visible">
-                        {connections.map((edge) => {
+                        {visibleConnections.map((edge) => {
                             const from = nodeMap.get(edge.fromNodeId);
                             const to = nodeMap.get(edge.toNodeId);
                             return from && to ? <ConnectionPath key={edge.id} connection={edge} from={from} to={to} active={selected === from.id || selected === to.id} onSelect={deselect} /> : null;
                         })}
                     </svg>
-                    {nodes.map((node) => {
-                        const { x, y } = node.position;
-                        const visible = x + node.width >= bounds.left && x <= bounds.right && y + node.height >= bounds.top && y <= bounds.bottom;
+                    {visibleNodes.map(node => {
                         const id = nodeMaterialID(node);
-                        const favorite = visible ? favoriteFor(id) : undefined;
-                        const isImage = node.type === CanvasNodeType.Image;
-                        return (
-                            <div key={node.id} data-node-id={node.id} data-viewer-node
-                                className="absolute cursor-pointer overflow-hidden rounded-xl border"
-                                style={{ left: x, top: y, width: node.width, height: node.height, background: theme.node.fill,
-                                    borderColor: selected === node.id ? canvasNodeSelectionColor : theme.node.stroke,
-                                    boxShadow: selected === node.id ? `0 0 0 2px ${canvasNodeSelectionColor}` : undefined }}
-                                role="group" aria-label={node.title} tabIndex={0}
-                                onClick={() => setSelected(node.id)}
-                                onKeyDown={(event) => { if (event.key === "Enter" && event.currentTarget === event.target) setSelected(node.id); }}
-                                onDoubleClick={isImage ? () => viewerActions.execute(node.id, "card", "preview") : undefined}
-                                onContextMenu={event => {
-                                    event.preventDefault();
-                                    setSelected(node.id);
-                                    if (viewerActions.items(node.id, "menu").length) setMenu({ id: node.id, x: event.clientX, y: event.clientY });
-                                }}>
-                                {visible ? <ViewerNodeContent node={node} materialID={id} access={id ? graphMedia.data?.get(id) : undefined}
-                                    loadingMedia={graphMedia.isPending || graphMedia.isPlaceholderData} retryMedia={retryGraphMedia}
-                                    scale={viewport.k} selected={selected === node.id} maskResources={maskResources} /> : null}
-                                {favorite ? <CanvasCardFavoriteButton action={favorite} /> : null}
-                            </div>
-                        );
+                        const access = id ? entries.get(id)?.access : undefined;
+                        return <ViewerCard key={node.id} node={node} id={id} access={access}
+                            loading={Boolean(id && !access && loading)} retry={retry} favorite={favoriteFor(id)}
+                            scale={node.type === CanvasNodeType.Image ? viewport.k : 1} selected={selected === node.id}
+                            maskResources={maskResources} setSelected={setSelected} setMenu={setMenu} showPreview={showPreview} />;
                     })}
                 </InfiniteCanvas>
-                {menu && nodeMap.has(menu.id) ? <CanvasActionMenu label="节点操作" menu={menu}
-                    items={viewerActions.items(menu.id, "menu")} onClose={() => setMenu(undefined)} /> : null}
+                {menu && menuActions.length ? <CanvasActionMenu label="节点操作" menu={menu}
+                    items={menuActions} onClose={() => setMenu(undefined)} /> : null}
                 {selectedNode && selectedActions.length ? (
                     // Screen position of the selected card's top-left corner; the canvas fills this element.
                     <div className="absolute z-30 flex -translate-y-full gap-1 rounded-lg border border-stone-200 bg-background p-1 shadow-sm dark:border-stone-700"
@@ -249,6 +223,45 @@ function ViewerScene({ scope, project, ownerName, favoritesVersion, canAddFavori
         </ScopedVideoResourceProvider>
     );
 }
+
+const ViewerCard = memo(function ViewerCard({ node, id, access, loading, retry, favorite, scale, selected, maskResources, setSelected, setMenu, showPreview }: {
+    node: CanvasNodeData;
+    id?: string;
+    access?: VideoMediaAccess;
+    loading: boolean;
+    retry: (id: string) => void;
+    favorite?: CanvasCardFavoriteAction;
+    scale: number;
+    selected: boolean;
+    maskResources?: CanvasMaskResources;
+    setSelected: (id: string) => void;
+    setMenu: (menu: { id: string; x: number; y: number }) => void;
+    showPreview: (id: string) => void;
+}) {
+    const { x, y } = node.position;
+    const theme = canvasThemes[useThemeStore(state => state.theme)];
+    const isImage = node.type === CanvasNodeType.Image;
+    return (
+        <div data-node-id={node.id} data-viewer-node
+            className="absolute cursor-pointer overflow-hidden rounded-xl border"
+            style={{ left: x, top: y, width: node.width, height: node.height, background: theme.node.fill,
+                borderColor: selected ? canvasNodeSelectionColor : theme.node.stroke,
+                boxShadow: selected ? `0 0 0 2px ${canvasNodeSelectionColor}` : undefined }}
+            role="group" aria-label={node.title} tabIndex={0}
+            onClick={() => setSelected(node.id)}
+            onKeyDown={(event) => { if (event.key === "Enter" && event.currentTarget === event.target) setSelected(node.id); }}
+            onDoubleClick={isImage ? () => showPreview(node.id) : undefined}
+            onContextMenu={event => {
+                event.preventDefault();
+                setSelected(node.id);
+                setMenu({ id: node.id, x: event.clientX, y: event.clientY });
+            }}>
+            <ViewerNodeContent node={node} materialID={id} access={access} loadingMedia={loading}
+                retryMedia={() => { if (id) retry(id); }} scale={scale} selected={selected} maskResources={maskResources} />
+            {favorite ? <CanvasCardFavoriteButton action={favorite} /> : null}
+        </div>
+    );
+});
 
 function ViewerNodeContent({ node, materialID, access, loadingMedia, retryMedia, scale, selected, maskResources }: {
     node: CanvasNodeData;

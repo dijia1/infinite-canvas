@@ -39,7 +39,12 @@ export function buildNodeGenerationContext(nodeId: string, nodes: CanvasNodeData
 }
 
 export function buildNodeGenerationInputs(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[], maskResources?: CanvasMaskResources): NodeGenerationInput[] {
-    return getOrderedUpstreamNodes(nodeId, nodes, connections).flatMap((node): NodeGenerationInput[] => {
+    const nodeById = new Map(nodes.map(node => [node.id, node]));
+    return generationInputsFromSources(orderedSources(nodeId, nodeById, indexCanvasConnections(connections)), maskResources);
+}
+
+export function generationInputsFromSources(sources: CanvasNodeData[], maskResources?: CanvasMaskResources): NodeGenerationInput[] {
+    return sources.flatMap((node): NodeGenerationInput[] => {
         if (node.type === CanvasNodeType.Video)
             return [{ nodeId: node.id, type: "video", title: node.title, video: { nodeId: node.id, mediaId: node.metadata?.mediaId, duration: node.metadata?.duration, storageKey: node.metadata?.storageKey, url: node.metadata?.content } }];
         const image = readReferenceImage(node, maskResources);
@@ -87,12 +92,33 @@ function readReferenceImage(node: CanvasNodeData, maskResources?: CanvasMaskReso
     };
 }
 
-function getOrderedUpstreamNodes(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]) {
-    const target = nodes.find((node) => node.id === nodeId);
-    const upstreamNodes = connections
-        .filter((connection) => connection.toNodeId === nodeId)
-        .map((connection) => nodes.find((node) => node.id === connection.fromNodeId))
-        .filter((node): node is CanvasNodeData => Boolean(node));
-    const order = target?.metadata?.inputOrder || [];
-    return [...order.map((id) => upstreamNodes.find((node) => node.id === id)).filter((node): node is CanvasNodeData => Boolean(node)), ...upstreamNodes.filter((node) => !order.includes(node.id))];
+export function indexCanvasConnections(connections: readonly CanvasConnection[]) {
+    const incident = new Map<string, CanvasConnection[]>();
+    for (const edge of connections) {
+        for (const id of [edge.fromNodeId, edge.toNodeId]) {
+            const edges = incident.get(id);
+            if (edges) edges.push(edge);
+            else incident.set(id, [edge]);
+            if (edge.fromNodeId === edge.toNodeId) break;
+        }
+    }
+    return incident;
+}
+
+export function orderedSources(id: string, nodes: ReadonlyMap<string, CanvasNodeData>, incident: ReadonlyMap<string, CanvasConnection[]>) {
+    const sources: CanvasNodeData[] = [];
+    for (const edge of incident.get(id) ?? []) {
+        const source = edge.toNodeId === id && nodes.get(edge.fromNodeId);
+        if (source) sources.push(source);
+    }
+    const order = nodes.get(id)?.metadata?.inputOrder;
+    if (!order?.length) return sources;
+    const remaining = new Map(sources.map(node => [node.id, node]));
+    const ordered: CanvasNodeData[] = [];
+    for (const key of order) {
+        const source = remaining.get(key);
+        if (source) ordered.push(source);
+    }
+    for (const key of order) remaining.delete(key);
+    return [...ordered, ...sources.filter(node => remaining.has(node.id))];
 }

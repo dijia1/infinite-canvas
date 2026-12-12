@@ -70,10 +70,11 @@ export async function apiGet<T>(url: string, params?: ApiParams, options?: { tim
     });
 }
 
-export async function apiPost<T>(url: string, body?: unknown, timeout?: number) {
+export async function apiPost<T>(url: string, body?: unknown, timeout?: number, signal?: AbortSignal) {
     return apiRequest<T>({
         url,
         method: "POST",
+        signal,
         timeout,
         data: body,
         headers: jsonRequestHeaders(body),

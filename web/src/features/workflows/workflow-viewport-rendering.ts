@@ -101,6 +101,7 @@ export function workflowVisualRenderDetail(
 
 export function selectWorkflowViewportScene({
     nodes,
+    nodeById = new Map(nodes.map((node) => [node.id, node])),
     connections,
     outputLinks,
     viewport,
@@ -109,6 +110,7 @@ export function selectWorkflowViewportScene({
     interactiveConnectionIds,
 }: {
     nodes: readonly CanvasNodeData[];
+    nodeById?: ReadonlyMap<string, CanvasNodeData>;
     connections: readonly CanvasConnection[];
     outputLinks: readonly WorkflowOutputLink[];
     viewport: ViewportTransform;
@@ -116,7 +118,6 @@ export function selectWorkflowViewportScene({
     retainedNodeIds: ReadonlySet<string>;
     interactiveConnectionIds: ReadonlySet<string>;
 }): WorkflowViewportScene {
-    const nodeById = new Map(nodes.map((node) => [node.id, node]));
     const visibleNodeIds = new Set<string>();
     for (const node of nodes) {
         if (retainedNodeIds.has(node.id) || (viewportSize.width > 0 && viewportSize.height > 0 && isCanvasNodeNearViewport(node, viewport, viewportSize))) {

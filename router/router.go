@@ -54,6 +54,8 @@ func New() *gin.Engine {
 	registerShared(http.MethodPost, "/members", handler.InviteSharedCanvasViewers)
 	registerShared(http.MethodDelete, "/members/:id", handler.RemoveSharedCanvasViewer)
 	registerShared(http.MethodGet, "/media-access", handler.SharedCanvasGraphMediaAccess)
+	registerShared(http.MethodPost, "/media-access", handler.SharedCanvasGraphMediaAccess)
+	registerShared(http.MethodGet, "/favorite-ids", handler.CanvasMaterialFavoriteIDs)
 	registerShared(http.MethodGet, "/materials", handler.CanvasMaterials)
 	registerShared(http.MethodGet, "/materials/:id/access", handler.CanvasMaterialAccess)
 	registerShared(http.MethodGet, "/materials/:id/content", handler.CanvasMaterialContent)

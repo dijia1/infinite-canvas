@@ -56,6 +56,9 @@ func TestCanvasMaterialFavoritesKeepSharedMediaAfterRemovingNodes(t *testing.T) 
 	ok("POST", path+"/members", owner, fmt.Sprintf(`{"recipientUserUids":[%q]}`, watcher))
 	ok("PUT", favoritePath, watcher, "{}")
 	ok("PUT", favoritePath, owner, "{}")
+	if ids := ok("GET", path+"/favorite-ids", watcher, ""); string(ids) != fmt.Sprintf(`[%q]`, mediaID) {
+		t.Fatal("unexpected favorite IDs")
+	}
 	ok("DELETE", path+"/materials/public:/favorite", watcher, "")
 	var state repository.SharedCanvasState
 	if err := json.Unmarshal(ok("GET", path+"/revision", watcher, ""), &state); err != nil || state.MaterialFavorites == "" || !state.MaterialFavoritesEnabled || state.Revision != 1 {
@@ -83,6 +86,7 @@ func TestCanvasMaterialFavoritesKeepSharedMediaAfterRemovingNodes(t *testing.T) 
 		t.Fatalf("favorite exposed to cleanup: %v, %v", claimed, err)
 	}
 	ok("DELETE", path+"/members/"+watcher, owner, "")
+	requireCanvasMaterialResponse(t, "GET", path+"/favorite-ids", watcher, "", http.StatusNotFound)
 	requireCanvasMaterialResponse(t, "GET", path+"/materials?view=favorites", watcher, "", http.StatusNotFound)
 	requireCanvasMaterialResponse(t, "GET", mediaPath+"/content?download=1", watcher, "", http.StatusNotFound)
 	requireCanvasMaterialResponse(t, "DELETE", favoritePath, watcher, "", http.StatusNotFound)

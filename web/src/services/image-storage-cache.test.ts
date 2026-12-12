@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { createVideoResourceManager } from "@/features/canvas/media/video-resource-manager";
 import { VideoMediaRequestError } from "./api/video-media";
-import { createImagePreview, createImageStorageOperations, imageStorageKeyForMedia, imageThumbnailStorageKey, imageToDataUrl, mediaIdFromImageStorageKey, type ImageCacheStore } from "./image-storage.ts";
+import { prepareImageStores, createImagePreview, createImageStorageOperations, imageStorageKeyForMedia, imageThumbnailStorageKey, imageToDataUrl, mediaIdFromImageStorageKey, type ImageCacheStore } from "./image-storage.ts";
 
 class MemoryStore implements ImageCacheStore {
     readonly values = new Map<string, unknown>();
@@ -1161,4 +1161,22 @@ test("retention added after cleanup enumeration is checked again before deletion
     store.iterate = async iterator => { const result = await iterate(iterator); retained.add("image:late-retained"); return result; };
     await operations.cleanupUnusedImages({});
     assert.ok(await store.getItem("image:late-retained"));
+});
+
+test("cold image reads and index writes wait for both IndexedDB stores to open in order", async () => {
+    const events: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const files = Object.assign(new MemoryStore(), { async ready() { events.push("files"); } });
+    const index = Object.assign(new MemoryStore(), { async ready() { events.push("index"); await gate; } });
+    const { store, cacheIndexStore } = prepareImageStores(files, index);
+    const operations = Promise.all([store.setItem("a", 1), store.getItem("b"), cacheIndexStore.setItem("c", 2)]);
+    await Promise.resolve();
+    assert.deepEqual(events, ["files", "index"]);
+    assert.equal(files.values.size, 0);
+    assert.equal(index.values.size, 0);
+    release();
+    assert.deepEqual(await operations, [1, null, 2]);
+    assert.equal(await store.getItem("a"), 1);
+    assert.deepEqual(events, ["files", "index"]);
 });

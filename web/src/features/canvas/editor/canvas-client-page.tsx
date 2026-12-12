@@ -24,13 +24,13 @@ import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, use
 import type { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, SetStateAction } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ImageIcon, Images, List, Settings2, UserPlus, Video } from "lucide-react";
-import { DownloadProgress, useImageDownloads, useVideoDownloads } from "@/components/image-download-progress";
+import { DownloadProgress } from "@/components/image-download-progress";
 
 import { getImageGenerationTask, getImageGenerationTaskByClientRequest, resumeImageGenerationTask, requestEdit, requestGeneration, uploadUserImage } from "@/services/api/image";
 import { importCanvasPublicImages } from "@/services/api/canvas-projects";
 import { canApplyPublicImageMigration, hasPublicImageMigrationCandidates, normalizePublicImageReferences } from "../utils/canvas-public-image-migration";
 import { fetchPublicImageAccess, importPublicImage } from "@/services/api/public-images";
-import { downloadVideo } from "@/services/video-download";
+import { useCanvasDownloads } from "./use-canvas-downloads";
 import { requestVideoGeneration } from "@/services/api/video";
 import { modelInputError } from "@/lib/model-references";
 import { resolveSelectedModel } from "@/lib/model-selection";
@@ -38,7 +38,6 @@ import { defaultConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-
 import {
     deleteStoredImages,
     getImageBlob,
-    getRemoteImageAccess,
     imageStorageKeyForMedia,
     imageToDataUrl,
     loadMediaImage,
@@ -61,7 +60,7 @@ import { cropDataUrl } from "../utils/canvas-image-data";
 import { buildGenerationConfig, getInputSummary, replaceNodeWithUploadedVideo, resetInterruptedGeneration, snapshotConfigNodeProviderSelection, withoutLegacyModel } from "../utils/canvas-generation-utils";
 import { hiddenBatchNodeIds } from "../utils/canvas-graph-utils";
 import { isCanvasConnectionNearViewport, shouldRenderCanvasConnection } from "../utils/canvas-connection-visibility";
-import { canvasImageDownloadTargets, canvasVideoDownloadSelection, selectedDownloadableImageNodes } from "../utils/canvas-download-utils";
+import { canvasVideoDownloadSelection, selectedDownloadableImageNodes } from "../utils/canvas-download-utils";
 import { collectDroppedImageFiles, collectDroppedMediaFiles, importDroppedImageFiles, layoutDroppedImageGrid } from "../utils/canvas-file-drop";
 import { createPublicImageImportController } from "../utils/canvas-public-image-import";
 import { fitNodeSize, nodeSizeFromRatio, videoNodeSize, fitVideoNode } from "../utils/canvas-node-size";
@@ -85,7 +84,7 @@ import { CanvasNodeHoverToolbar } from "../components/canvas-node-hover-toolbar"
 import { InfiniteCanvas, type InfiniteCanvasHandle } from "../components/infinite-canvas";
 import { Minimap } from "../components/canvas-mini-map";
 import { CanvasNode } from "../components/canvas-node";
-import { VideoResourceProvider, useExternalVideoNodes } from "../components/canvas-video-content";
+import { VideoResourceProvider, useRetainedVideoNodes } from "../components/canvas-video-content";
 import { CanvasNodePromptPanel } from "../components/canvas-node-prompt-panel";
 import { CanvasNodeResultPanel } from "../components/canvas-node-result-panel";
 import { CanvasVideoResultPanel } from "../components/canvas-video-result-panel";
@@ -106,7 +105,8 @@ import { useCanvasInteractions } from "../hooks/use-canvas-interactions";
 import { useCanvasGeneration } from "../hooks/use-canvas-generation";
 import { useCanvasConfigInputs } from "./use-canvas-config-inputs";
 import { useCanvasBatchLayout, useCanvasConnectionRendering } from "./use-canvas-derived-scene";
-import { buildCanvasMediaTargets, useCanvasImageResources } from "../media/use-canvas-image-resources";
+import { useCanvasSceneMedia } from "./use-canvas-scene-media";
+import { indexCanvasConnections } from "../components/canvas-node-generation";
 import { createCanvasLocalImageUploadController, type LocalImageUploadIntent } from "../media/canvas-local-image-upload-controller";
 import { isLocalImageUploadNode } from "../utils/canvas-local-image-upload";
 import type { CanvasClipboardGraph } from "../utils/canvas-node-clipboard";
@@ -232,8 +232,6 @@ function InfiniteCanvasPage() {
     const canonicalGeneration = useCanvasStore((state) => state.canonicalGeneration);
     const syncScope = useCanvasStore((state) => state.syncScope);
     const downloadScope = JSON.stringify([syncScope, projectId]);
-    const imageDownloads = useImageDownloads(downloadScope);
-    const videoBatchDownloads = useVideoDownloads(downloadScope);
     const createProject = useCanvasStore((state) => state.createProject);
     const renameProject = useCanvasStore((state) => state.renameProject);
     const [deleteProjectIds, setDeleteProjectIds] = useState<string[]>([]);
@@ -985,23 +983,25 @@ function InfiniteCanvasPage() {
 
     // The canvas can move between displays without ResizeObserver delivering before the next pan commit.
     // Read the element's current size when culling runs so the fallback cannot truncate a larger viewport.
-    const canvasViewportSize = getCanvasViewportSize(containerRef.current, size);
-    const externalVideoNodeIds = useExternalVideoNodes();
+    const { width, height } = getCanvasViewportSize(containerRef.current, size);
+    const canvasViewportSize = useMemo(() => ({ width, height }), [width, height]);
+    const retainedVideos = useRetainedVideoNodes(containerRef);
     const { hiddenNodeIds, hiddenConnectionNodeIds } = useMemo(() => hiddenBatchNodeIds(nodes, collapsingBatchIds), [nodes, collapsingBatchIds]);
-    const visibleNodes = useMemo(
-        () => nodes.filter((node) => externalVideoNodeIds.has(node.id) || (!hiddenNodeIds.has(node.id) && isCanvasNodeNearViewport(node, viewport, canvasViewportSize))),
-        [canvasViewportSize, hiddenNodeIds, nodes, viewport.k, viewport.x, viewport.y, externalVideoNodeIds],
-    );
-    const visibleNodeIds = useMemo(() => new Set(visibleNodes.map((node) => node.id)), [visibleNodes]);
-    const onScreenNodes = useMemo(
-        () => nodes.filter((node) => !hiddenNodeIds.has(node.id) && isCanvasNodeNearViewport(node, viewport, canvasViewportSize, 0)),
-        [canvasViewportSize, hiddenNodeIds, nodes, viewport.k, viewport.x, viewport.y],
-    );
+    const { visibleNodes, onScreenNodes, mediaPrefetchNodes } = useMemo(() => {
+        const visibleNodes: CanvasNodeData[] = [];
+        const onScreenNodes: CanvasNodeData[] = [];
+        const mediaPrefetchNodes: CanvasNodeData[] = [];
+        for (const node of nodes) {
+            const hidden = hiddenNodeIds.has(node.id);
+            if (retainedVideos.has(node.id) || (!hidden && (selectedNodeIds.has(node.id) || isCanvasNodeNearViewport(node, viewport, canvasViewportSize)))) visibleNodes.push(node);
+            if (hidden || !isCanvasNodeNearViewport(node, viewport, canvasViewportSize, CANVAS_MEDIA_PREFETCH_PADDING)) continue;
+            mediaPrefetchNodes.push(node);
+            if (isCanvasNodeNearViewport(node, viewport, canvasViewportSize, 0)) onScreenNodes.push(node);
+        }
+        return { visibleNodes, onScreenNodes, mediaPrefetchNodes };
+    }, [canvasViewportSize, hiddenNodeIds, nodes, viewport, retainedVideos, selectedNodeIds]);
+    const visibleNodeIds = useMemo(() => new Set(visibleNodes.map(node => node.id)), [visibleNodes]);
     const onScreenNodeIds = useMemo(() => new Set(onScreenNodes.map(node => node.id)), [onScreenNodes]);
-    const mediaPrefetchNodes = useMemo(
-        () => nodes.filter((node) => !hiddenNodeIds.has(node.id) && isCanvasNodeNearViewport(node, viewport, canvasViewportSize, CANVAS_MEDIA_PREFETCH_PADDING)),
-        [canvasViewportSize, hiddenNodeIds, nodes, viewport.k, viewport.x, viewport.y],
-    );
 
     useEffect(() => {
         if (!projectLoaded || loadedCanonicalGeneration !== canonicalGeneration) return;
@@ -1044,6 +1044,8 @@ function InfiniteCanvasPage() {
         });
     }, [canonicalGeneration, canonicalRestore, loadedCanonicalGeneration, projectId, projectLoaded, readCanonicalIdentity, visibleNodes]);
     const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+    const incident = useMemo(() => indexCanvasConnections(connections), [connections]);
+    const nodeIds = useMemo(() => [...nodeById.keys()], [nodeById]);
     const visibleConnections = useMemo(
         () =>
             connections.filter((connection) => {
@@ -1065,20 +1067,6 @@ function InfiniteCanvasPage() {
     const videoTrimNode = videoTrimNodeId ? nodeById.get(videoTrimNodeId) : undefined;
     const angleNode = angleNodeId ? nodeById.get(angleNodeId) || null : null;
     const previewNode = previewNodeId ? nodeById.get(previewNodeId) || null : null;
-    const [configPreviewImageIds, setConfigPreviewImageIds] = useState<Record<string, string[]>>({});
-    const handleConfigPreviewImagesChange = useCallback((configId: string, imageIds: string[]) => {
-        setConfigPreviewImageIds((current) => {
-            if (JSON.stringify(current[configId] || []) === JSON.stringify(imageIds)) return current;
-            const next = { ...current };
-            if (imageIds.length) next[configId] = imageIds;
-            else delete next[configId];
-            return next;
-        });
-    }, []);
-    const configPreviewNodes = useMemo(() => {
-        const ids = new Set(Object.entries(configPreviewImageIds).flatMap(([configId, imageIds]) => nodeById.has(configId) ? imageIds : []));
-        return nodes.filter((node) => ids.has(node.id));
-    }, [configPreviewImageIds, nodeById, nodes]);
     const pinnedImageNodeIds = useMemo(() => {
         const ids = new Set(selectedNodeIds);
         [toolbarNodeId, dialogNodeId, maskNodeId, cropNodeId, angleNodeId, previewNodeId].forEach((id) => {
@@ -1086,33 +1074,8 @@ function InfiniteCanvasPage() {
         });
         return ids;
     }, [angleNodeId, cropNodeId, dialogNodeId, maskNodeId, previewNodeId, selectedNodeIds, toolbarNodeId]);
-    const canvasMediaTargets = useMemo(
-        () => buildCanvasMediaTargets({ previewNodes: configPreviewNodes, onScreenNodes, prefetchNodes: mediaPrefetchNodes, pinnedNodes: nodes.filter((node) => pinnedImageNodeIds.has(node.id)) }),
-        [configPreviewNodes, mediaPrefetchNodes, nodes, onScreenNodes, pinnedImageNodeIds],
-    );
-    const resolveCanvasMediaAccess = useCallback(async (node: CanvasNodeData) => {
-        const mediaId = node.metadata?.mediaId;
-        if (!mediaId) throw new Error("图片缺少媒体标识");
-        return node.metadata?.publicImageId ? fetchPublicImageAccess(node.metadata.publicImageId) : getRemoteImageAccess(mediaId);
-    }, []);
-    const {
-        resources: canvasImageResources,
-        retry: retryCanvasImage,
-        errors: canvasImageErrors,
-        acknowledgeRendered: acknowledgeCanvasImageRendered,
-    } = useCanvasImageResources({
-        targets: canvasMediaTargets,
-        scale: viewport.k,
-        resolveAccess: resolveCanvasMediaAccess,
-    });
-    const canvasImageSource = useCallback(
-        (node: CanvasNodeData) => {
-            if (!node.metadata?.mediaId) return node.metadata?.content;
-            const resource = canvasImageResources.get(node.id);
-            return resource?.mediaId === node.metadata.mediaId ? resource.url : undefined;
-        },
-        [canvasImageResources],
-    );
+    const { configPreviewImageIds, handleConfigPreviewImagesChange, canvasImageSource, canvasImageResources, canvasImageErrors, retryCanvasImage, acknowledgeCanvasImageRendered } =
+        useCanvasSceneMedia({ nodes, nodeById, onScreenNodes, mediaPrefetchNodes, pinnedImageNodeIds, scale: viewport.k });
     const maskImageSource = maskNode ? canvasImageSource(maskNode) : "";
     const cropImageSource = cropNode ? canvasImageSource(cropNode) : "";
     const angleImageSource = angleNode ? canvasImageSource(angleNode) : "";
@@ -1130,7 +1093,7 @@ function InfiniteCanvasPage() {
     const debugSelectedNode = activeNodeId ? nodeById.get(activeNodeId) || null : null;
     const { batchChildCountById, batchMotionById } = useCanvasBatchLayout(nodes, nodeById);
     const { relatedHighlight, canvasRenderDetail, overviewConnectionPath, renderedConnections } = useCanvasConnectionRendering({
-        connections,
+        incident,
         visibleConnections,
         nodeById,
         activeNodeId,
@@ -1141,7 +1104,7 @@ function InfiniteCanvasPage() {
     const configCompact = viewport.k < CONFIG_COMPACT_MAX_SCALE;
     const { configInputsById, focusedConfigInputBadges, configInputPanelMetaById, promptVideoReferences } = useCanvasConfigInputs({
         nodes,
-        connections,
+        incident,
         maskResources,
         nodeById,
         configPreviewImageIds,
@@ -1583,46 +1546,8 @@ function InfiniteCanvasPage() {
         setNodes((prev) => prev.map((node) => (node.id === nodeId ? applyNodeConfigPatch(node, patch) : node)));
     }, []);
 
-    const videoDownloads = useRef(new Set<string>());
-    const [videoDownloadIds, setVideoDownloadIds] = useState<ReadonlySet<string>>(new Set());
-    const downloadNodeImage = useCallback(
-        async (node: CanvasNodeData) => {
-            if (node.type === CanvasNodeType.Video) {
-                const current = nodesRef.current.find((item) => item.id === node.id);
-                if (!current) return;
-                if (current.metadata?.videoMuteRequestId || videoMute.isSwitching(node.id)) throw new Error("请等待视频声音处理完成后再下载");
-                if (videoDownloads.current.has(node.id)) return;
-                videoDownloads.current.add(node.id);
-                setVideoDownloadIds(new Set(videoDownloads.current));
-                try {
-                    await downloadVideo(current.metadata?.mediaId, current.metadata?.content, `canvas-video-${node.id}.mp4`);
-                    message.success("已发起下载");
-                } finally {
-                    videoDownloads.current.delete(node.id);
-                    setVideoDownloadIds(new Set(videoDownloads.current));
-                }
-                return;
-            }
-            if (node.type !== CanvasNodeType.Image || !node.metadata) throw new Error("没有可下载的图片");
-            await imageDownloads.queue.start(canvasImageDownloadTargets([node]));
-        },
-        [imageDownloads.queue, message, videoMute.isSwitching],
-    );
-
-    const downloadSelectedImages = useCallback(
-        (selectedImages: CanvasNodeData[]) => imageDownloads.queue.start(canvasImageDownloadTargets(selectedImages)),
-        [imageDownloads.queue],
-    );
-
-    const downloadSelectedVideos = useCallback((ids: ReadonlySet<string>) => {
-        const { targets, skipped } = canvasVideoDownloadSelection(nodesRef.current, ids,
-            (id) => videoMute.isSwitching(id) || localVideoUploadController.isPending(id));
-        if (!targets.length) {
-            void message.warning("没有可下载的视频，请等待视频就绪后重试");
-            return;
-        }
-        return videoBatchDownloads.queue.start(targets, skipped);
-    }, [localVideoUploadController, message, videoBatchDownloads.queue, videoMute.isSwitching]);
+    const { downloadNodeImage, downloadSelectedImages, downloadSelectedVideos, videoDownloadIds, imageDownloads, videoBatchDownloads } =
+        useCanvasDownloads(downloadScope, nodesRef, videoMute.isSwitching, localVideoUploadController.isPending);
 
     const cropImageNode = useCallback(async (node: CanvasNodeData, crop: ImageCropRect, source: string) => {
         if (!source) return;
@@ -2095,7 +2020,7 @@ function InfiniteCanvasPage() {
     if (!canRestoreDocument || !documentReady) return <CanvasRefreshShell />;
 
     return (
-        <VideoResourceProvider projectId={projectId} nodeIds={nodes.map(node => node.id)} onGenerateFinal={isProjectReadonly ? undefined : (nodeId,source)=>generateFinalVideo(nodeId,source)}>
+        <VideoResourceProvider projectId={projectId} nodeIds={nodeIds} onGenerateFinal={isProjectReadonly ? undefined : generateFinalVideo}>
         <main className="flex h-full min-h-0 overflow-hidden" style={{ background: theme.canvas.background, color: theme.node.text }}>
             <section className="relative min-w-0 flex-1 overflow-hidden">
                 <CanvasTopBar
@@ -2185,7 +2110,7 @@ function InfiniteCanvasPage() {
                                 key={node.id}
                                 data={node}
                                 favorite={favoriteFor(nodeMaterialID(node))}
-                                videoVisible={onScreenNodeIds.has(node.id)}
+                                videoVisible={onScreenNodeIds.has(node.id) || retainedVideos.has(node.id)}
                                 preloadVideoMetadata={node.type === CanvasNodeType.Video && selectedNodeIds.size === 1 && selectedNodeIds.has(node.id)}
                                 videoUpload={localVideoUploads.get(node.id)}
                                 onRetryVideoUpload={retryVideoUpload}
@@ -2199,7 +2124,7 @@ function InfiniteCanvasPage() {
                                 imageResultState={getImageResultState(node.id)}
                                 taskConnectionError={getTaskConnectionError(node.id)}
                                 onRetryImage={retryCanvasImage}
-                                renderDetail={canvasRenderDetail === "overview" && node.type !== CanvasNodeType.Config && !selectedNodeIds.has(node.id) && dialogNodeId !== node.id && (!localVideoUploads.has(node.id) || localVideoUploads.get(node.id)?.stage === "ready") ? "overview" : "full"}
+                                renderDetail={canvasRenderDetail === "overview" && node.type !== CanvasNodeType.Config && !retainedVideos.has(node.id) && !selectedNodeIds.has(node.id) && dialogNodeId !== node.id && (!localVideoUploads.has(node.id) || localVideoUploads.get(node.id)?.stage === "ready") ? "overview" : "full"}
                                 configCard={node.type === CanvasNodeType.Config && configCompact ? getConfigCardView(node) : undefined}
                                 inputBadgeLabel={focusedConfigInputBadges.get(node.id)?.label}
                                 panelVersion={dialogNodeId === node.id && !selectionBox ? JSON.stringify([

@@ -32,7 +32,7 @@ export function useCanvasBatchLayout(nodes: CanvasNodeData[], nodeById: Map<stri
 }
 
 export function useCanvasConnectionRendering({
-    connections,
+    incident,
     visibleConnections,
     nodeById,
     activeNodeId,
@@ -40,7 +40,7 @@ export function useCanvasConnectionRendering({
     cutConnectionState,
     viewportScale,
 }: {
-    connections: CanvasConnection[];
+    incident: ReadonlyMap<string, CanvasConnection[]>;
     visibleConnections: CanvasConnection[];
     nodeById: Map<string, CanvasNodeData>;
     activeNodeId: string | null;
@@ -55,15 +55,14 @@ export function useCanvasConnectionRendering({
         if (!activeNodeId) return { nodeIds, connectionIds };
 
         nodeIds.add(activeNodeId);
-        connections.forEach((connection) => {
-            if (connection.fromNodeId !== activeNodeId && connection.toNodeId !== activeNodeId) return;
+        incident.get(activeNodeId)?.forEach((connection) => {
             connectionIds.add(connection.id);
             nodeIds.add(connection.fromNodeId);
             nodeIds.add(connection.toNodeId);
         });
 
         return { nodeIds, connectionIds };
-    }, [activeNodeId, connections]);
+    }, [activeNodeId, incident]);
     const canvasRenderDetail = getCanvasRenderDetail(viewportScale);
     const overviewInteractiveConnectionIds = useMemo(() => {
         const ids = new Set(relatedHighlight.connectionIds);
@@ -74,13 +73,13 @@ export function useCanvasConnectionRendering({
     const overviewConnectionPaths = useMemo(() => {
         if (canvasRenderDetail !== "overview") return new Map<string, string>();
         return new Map(
-            connections.flatMap((connection) => {
+            visibleConnections.flatMap((connection) => {
                 const from = nodeById.get(connection.fromNodeId);
                 const to = nodeById.get(connection.toNodeId);
                 return from && to ? [[connection.id, getConnectionCurve(from, to).pathD] as const] : [];
             }),
         );
-    }, [canvasRenderDetail, connections, nodeById]);
+    }, [canvasRenderDetail, visibleConnections, nodeById]);
     const overviewConnectionPath = useMemo(() => {
         if (canvasRenderDetail !== "overview") return "";
         return buildConnectionPathData(

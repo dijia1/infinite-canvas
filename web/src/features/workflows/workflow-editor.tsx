@@ -47,7 +47,7 @@ import { workflowVisualNodeId, workflowVisualOutputId, applyWorkflowVisualNodes,
 import { resizeCanvasNode } from "@/lib/canvas-resize";
 import { CONFIG_NODE_MIN_SIZE } from "@/lib/canvas-config-card";
 import type { CanvasResizeCorner } from "@/components/canvas/canvas-node-primitives";
-import { ScopedVideoResourceProvider } from "@/features/canvas/components/canvas-video-content";
+import { ScopedVideoResourceProvider, useRetainedVideoNodes } from "@/features/canvas/components/canvas-video-content";
 import { CanvasNodeType, type CanvasNodeData } from "@/features/canvas/types";
 import { useCanvasImageResources } from "@/features/canvas/media/use-canvas-image-resources";
 import { getCanvasRenderDetail } from "@/features/canvas/media/canvas-media-policy";
@@ -713,8 +713,9 @@ function WorkflowEditorContent() {
         if (canvas.selectedConnectionId) ids.add(canvas.selectedConnectionId);
         return ids;
     }, [canvas.selectedConnectionId, interactions.cutConnectionState?.connectionIds]);
+    const playing = useRetainedVideoNodes(containerRef);
     const retainedVisualNodeIds = useMemo(() => {
-        const ids = new Set(canvas.selectedNodeIds);
+        const ids = new Set([...canvas.selectedNodeIds, ...playing]);
         if (interactions.connectingParams) ids.add(interactions.connectingParams.nodeId);
         for (const connection of canvas.connections) {
             if (!interactiveConnectionIds.has(connection.id)) continue;
@@ -722,16 +723,17 @@ function WorkflowEditorContent() {
             ids.add(connection.toNodeId);
         }
         return ids;
-    }, [canvas.connections, canvas.selectedNodeIds, interactions.connectingParams, interactiveConnectionIds]);
+    }, [canvas.connections, canvas.selectedNodeIds, interactions.connectingParams, interactiveConnectionIds, playing]);
     const viewportScene = useMemo(() => selectWorkflowViewportScene({
         nodes: canvas.nodes,
+        nodeById: visualNodeById,
         connections: canvas.connections,
         outputLinks,
         viewport,
         viewportSize,
         retainedNodeIds: retainedVisualNodeIds,
         interactiveConnectionIds,
-    }), [canvas.connections, canvas.nodes, interactiveConnectionIds, outputLinks, retainedVisualNodeIds, viewport, viewportSize]);
+    }), [canvas.connections, canvas.nodes, interactiveConnectionIds, outputLinks, retainedVisualNodeIds, viewport, viewportSize, visualNodeById]);
     const renderDetail = getCanvasRenderDetail(viewport.k);
     const overviewConnectionPath = useMemo(
         () => buildWorkflowPathData(viewportScene.visibleConnections, connectionPathCache, interactiveConnectionIds),
@@ -1175,7 +1177,7 @@ function WorkflowEditorContent() {
                                 onModeChange={(mode) => changeMode(node, mode)}
                                 onPreviewMedia={() => setMediaPreview({ node })}
                                 connecting={Boolean(interactions.connectingParams)}
-                                videoVisible={isCanvasNodeNearViewport({ id: node.id, type: CanvasNodeType.Video, title: "", position: node.position, width: node.width || 420, height: node.height || 236 } satisfies CanvasNodeData, viewport, viewportSize)}
+                                videoVisible={playing.has(workflowVisualNodeId(node.id)) || isCanvasNodeNearViewport({ id: node.id, type: CanvasNodeType.Video, title: "", position: node.position, width: node.width || 420, height: node.height || 236 } satisfies CanvasNodeData, viewport, viewportSize)}
                                 preloadVideoMetadata={node.type === "video_input" && canvas.selectedNodeIds.size === 1 && canvas.selectedNodeIds.has(workflowVisualNodeId(node.id))}
                                 inputs={previewInputs(node.id)}
                                 imageUrl={localImages.get(node.id)?.state === "completed" ? imageResources.resources.get(node.id)?.url || localImages.get(node.id)?.url : localImages.get(node.id)?.url || imageResources.resources.get(node.id)?.url}
@@ -1225,7 +1227,7 @@ function WorkflowEditorContent() {
                                     loadingExecution={Boolean(runs.overview?.nodeRunIds[node.id] && !detail)}
                                     executionLoadError={detailError instanceof Error ? detailError.message : !detail && runs.error instanceof Error ? runs.error.message : undefined}
                                     resourceNodeId={resourceNodeId}
-                                    videoVisible={isCanvasNodeNearViewport(
+                                    videoVisible={playing.has(workflowVisualOutputId(node.id, slot.id)) || isCanvasNodeNearViewport(
                                         { id: workflowOutputKey(node.id, slot.id), type: CanvasNodeType.Video, title: "", position: slot.position || node.position, width: slot.width || 420, height: slot.height || 236 } satisfies CanvasNodeData,
                                         viewport,
                                         viewportSize,

@@ -61,22 +61,21 @@ function normalizeCanvasMediaAccess(access: VideoMediaAccess): VideoMediaAccess 
     return { ...access, url: canvasMaterialURL(access.url), previewUrl: access.previewUrl ? canvasMaterialURL(access.previewUrl) : undefined };
 }
 
-export async function fetchCanvasGraphMedia(scope: CanvasScope, signal?: AbortSignal) {
-    const items = await apiGet<Record<string, VideoMediaAccess>>(`${canvasPath(scope)}/media-access`, undefined, { timeout: 20_000, signal });
+export const fetchCanvasFavoriteIDs = (scope: CanvasScope, signal: AbortSignal) =>
+    apiGet<string[]>(canvasPath(scope) + "/favorite-ids", undefined, { signal });
+
+export async function fetchCanvasGraphMedia(scope: CanvasScope, ids: string[], signal: AbortSignal) {
+    const items = await apiPost<Record<string, VideoMediaAccess>>(`${canvasPath(scope)}/media-access`, { ids }, 20_000, signal);
     return new Map(Object.entries(items).map(([id, access]) => [id, normalizeCanvasMediaAccess(access)]));
 }
 
-// Refresh in the foreground before the earliest signed URL expires. Local
-// storage returns a zero expiry for URLs that are authorized at request time.
-export function canvasGraphMediaRefreshDelay(items: ReadonlyMap<string, VideoMediaAccess> | undefined, updatedAt: number, now = Date.now()) {
-    let earliest = Infinity;
-    for (const access of items?.values() ?? []) {
-        const expires = Date.parse(access.expiresAt || "");
-        if (expires > 0) earliest = Math.min(earliest, expires);
-    }
-    if (!Number.isFinite(earliest)) return false;
-    const advance = Math.min(60_000, Math.max(0, earliest - updatedAt) / 2);
-    return Math.max(5_000, earliest - advance - now);
+// Local storage has no signed expiry. Compute each deadline once so
+// adding an image cannot postpone renewal for an older one.
+export function canvasMediaRefreshAt(access: VideoMediaAccess, updatedAt: number) {
+    const expires = Date.parse(access.expiresAt || "");
+    if (!(expires > 0)) return Infinity;
+    const advance = Math.min(60_000, Math.max(0, expires - updatedAt) / 2);
+    return Math.max(updatedAt + 5000, expires - advance);
 }
 
 export async function canvasMaterialAccess(scope: CanvasScope, id: string, download = false, signal?: AbortSignal, filename?: string) {

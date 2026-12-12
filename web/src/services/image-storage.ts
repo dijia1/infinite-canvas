@@ -24,7 +24,7 @@ export interface ImageCacheStore {
     getItem<T>(key: string): Promise<T | null>;
     setItem<T>(key: string, value: T): Promise<T>;
     removeItem(key: string): Promise<void>;
-    iterate<T, U>(iterator: (value: T, key: string, iterationNumber: number) => U | void): Promise<U | undefined>;
+    iterate<T, U>(iterator: (value: T, key: string, iterationNumber: number) => U | void): Promise<U | void>;
 }
 
 type ImageMeta = { width: number; height: number; mimeType: string };
@@ -87,20 +87,28 @@ const cacheBudgetEnforcementSchedules = new Set<string>();
 let scopeVersion = 1;
 let activeContext = createImageStorageContext(portalStorageScope(), scopeVersion);
 
-function createImageStore(scope: string) {
-    return localforage.createInstance({ name: "infinite-canvas", storeName: `image_files_${scope.replace(/[^a-zA-Z0-9_-]/g, "_")}` });
-}
-
-function createImageCacheIndexStore(scope: string) {
-    return localforage.createInstance({ name: "infinite-canvas", storeName: `image_cache_index_${scope.replace(/[^a-zA-Z0-9_-]/g, "_")}` });
+// Both stores share the document database. Opening the index can upgrade
+// its version and close an in-flight image transaction on a cold start.
+export function prepareImageStores(files: ImageCacheStore & { ready(): Promise<unknown> }, index: ImageCacheStore & { ready(): Promise<unknown> }) {
+    let opening: Promise<unknown> | undefined;
+    const ready = () => opening ??= files.ready().then(() => index.ready());
+    const prepared = (store: ImageCacheStore): ImageCacheStore => ({
+        async getItem<T>(key: string) { await ready(); return store.getItem<T>(key); },
+        async setItem<T>(key: string, value: T) { await ready(); return store.setItem(key, value); },
+        async removeItem(key) { await ready(); return store.removeItem(key); },
+        async iterate(iterator) { await ready(); return store.iterate(iterator); },
+    });
+    return { store: prepared(files), cacheIndexStore: prepared(index) };
 }
 
 function createImageStorageContext(scope: string, version: number) {
+    const suffix = scope.replace(/[^a-zA-Z0-9_-]/g, "_");
+    const files = localforage.createInstance({ name: "infinite-canvas", storeName: "image_files_" + suffix });
+    const index = localforage.createInstance({ name: "infinite-canvas", storeName: "image_cache_index_" + suffix });
     return {
         scope,
         scopeVersion: version,
-        store: createImageStore(scope) as ImageCacheStore,
-        cacheIndexStore: createImageCacheIndexStore(scope) as ImageCacheStore,
+        ...prepareImageStores(files, index),
         objectUrls: new Map<string, string>(),
     };
 }

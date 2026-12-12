@@ -11,8 +11,9 @@ import type { AiConfig } from "@/lib/ai-config";
 import { reconcileVideoConfig, type VideoModelStatus } from "@/lib/video-config";
 import type { AICapability } from "@/stores/use-config-store";
 import type { ReferenceImage } from "@/types/image";
-import { VideoQueryTransientError, VideoRequestRejectedError, validateVideoGeneration, getVideoTask, getVideoTaskByClientRequest, resumeVideoTask, type VideoGenerationTask, type VideoGenerationSource } from "@/services/api/video";
-import { ImageQueryTransientError, ImageRequestRejectedError, type ImageGenerationTask } from "@/services/api/image";
+import { createTaskObservations, queryTask, waitForTask } from "./canvas-task-observation";
+import { VideoRequestRejectedError, validateVideoGeneration, getVideoTask, getVideoTaskByClientRequest, resumeVideoTask, type VideoGenerationTask, type VideoGenerationSource } from "@/services/api/video";
+import { ImageRequestRejectedError, type ImageGenerationTask } from "@/services/api/image";
 import { imageMetadata, type StoredCanvasImage } from "@/services/canvas-image-hydration";
 import type { UploadedFile } from "@/services/file-storage";
 import { videoDurationError } from "@/lib/model-references";
@@ -140,48 +141,9 @@ export function createCanvasGenerationController(initialOptions: CanvasGeneratio
         options.onImageResultStateChange?.();
     };
     const activeVideoTaskNodeIds = new Set<string>();
-    const taskOperations = new Set<{ controller: AbortController; scope: string | undefined; nodeId: string }>();
-    const beginTaskOperation = (nodeId: string) => {
-        const operation = { controller: new AbortController(), scope: options.getSessionScope?.() ?? options.sessionScope, nodeId };
-        taskOperations.add(operation);
-        return operation;
-    };
-    const stopTaskObservations = (all = false) => {
-        const scope = options.getSessionScope?.() ?? options.sessionScope;
-        for (const operation of taskOperations) {
-            if (all || operation.scope !== scope || !options.nodesRef.current.some((node) => node.id === operation.nodeId)) {
-                operation.controller.abort();
-                taskOperations.delete(operation);
-            }
-        }
-    };
-    const waitForTask = (signal: AbortSignal, delay: number) =>
-        new Promise<void>((resolve, reject) => {
-            const abort = () => {
-                clearTimeout(timer);
-                reject(new DOMException("Aborted", "AbortError"));
-            };
-            const timer = setTimeout(() => {
-                signal.removeEventListener("abort", abort);
-                resolve();
-            }, delay);
-            signal.addEventListener("abort", abort, { once: true });
-            if (signal.aborted) {
-                signal.removeEventListener("abort", abort);
-                abort();
-            }
-        });
-    const queryTask = async <T,>(query: () => Promise<T>, signal: AbortSignal, retryDelay = 12_000): Promise<T> => {
-        for (let retry = 0; ; retry++) {
-            if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-            try {
-                return await query();
-            } catch (error) {
-                if (!(error instanceof VideoQueryTransientError || error instanceof ImageQueryTransientError) || retry >= 3 || signal.aborted) throw error;
-                await waitForTask(signal, retryDelay * (retry + 1));
-            }
-        }
-    };
+    const { beginTaskOperation, finishTaskOperation, stopTaskObservations } = createTaskObservations(
+        sessionScope, id => options.nodesRef.current.some(node => node.id === id),
+    );
     const activeImageTaskNodeIds = new Set<string>();
     // Browser result loading is local UI state, not a provider task status.
     const imageResultStates = new Map<string, { identity: TaskIdentity; task: ImageGenerationTask; status: "loading" | "error" }>();
@@ -331,7 +293,7 @@ export function createCanvasGenerationController(initialOptions: CanvasGeneratio
             const errorDetails = error instanceof Error ? error.message : "图片生成失败";
             options.setNodes((previous) => !taskCurrent(identity, previous, observedTask) ? previous : previous.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_ERROR, errorDetails } } : node)));
         } finally {
-            taskOperations.delete(operation);
+            finishTaskOperation(operation);
             activeImageTaskNodeIds.delete(observationKey);
         }
     };
@@ -427,7 +389,7 @@ export function createCanvasGenerationController(initialOptions: CanvasGeneratio
             if (current())
                 options.setNodes((previous) => !current(previous, observedTask) ? previous : previous.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_ERROR, errorDetails: error instanceof Error ? error.message : "读取视频任务失败" } } : node)));
         } finally {
-            taskOperations.delete(operation);
+            finishTaskOperation(operation);
             activeVideoTaskNodeIds.delete(observationKey);
         }
     };
@@ -467,7 +429,7 @@ export function createCanvasGenerationController(initialOptions: CanvasGeneratio
                 setTaskConnectionError(identity, errorDetails);
                 throw error;
             } finally {
-                taskOperations.delete(operation);
+                finishTaskOperation(operation);
             }
         }
         if (!taskCurrent(identity, options.nodesRef.current, task)) return;
@@ -791,7 +753,7 @@ export function createCanvasGenerationController(initialOptions: CanvasGeneratio
                         else options.message.error(error instanceof Error ? error.message : "恢复查询失败");
                     }
                     return;
-                } finally { taskOperations.delete(operation); }
+                } finally { finishTaskOperation(operation); }
             }
             const replacement: GenerationTaskReplacement | undefined = taskId ? { replaceTaskId: taskId, ...(confirmed ? { confirmUncertain: true } : {}) } : undefined;
             if (node.type === CanvasNodeType.Text) {

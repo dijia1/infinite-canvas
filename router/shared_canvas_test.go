@@ -66,6 +66,7 @@ func TestSharedCanvasRoutesAndMaterials(t *testing.T) {
 		t.Fatalf("publication exposed uninvited canvas: %s", data)
 	}
 	reject("GET", path, watcher, "", 404)
+	reject("POST", path+"/media-access", watcher, `{"ids":[]}`, 404)
 	reject("GET", path+"/media-access", watcher, "", 404)
 	reject("GET", path+"/materials/"+ownerMedia+"/access", watcher, "", 404)
 	ok("POST", path+"/members", owner, fmt.Sprintf(`{"recipientUserUids":[%q]}`, watcher))
@@ -137,6 +138,16 @@ func TestSharedCanvasRoutesAndMaterials(t *testing.T) {
 	if err := json.Unmarshal(batch, &graphMedia); err != nil || len(graphMedia) != 1 || graphMedia[watcherMedia].ContentType != "image/png" || graphMedia[watcherMedia].URL == "" || graphMedia[watcherMedia].PreviewURL == "" {
 		t.Fatalf("graph media batch = %s, err=%v", batch, err)
 	}
+	subset := fmt.Sprintf(`{"ids":[%q,%q,%q,"public:missing"]}`, watcherMedia, ownerMedia, watcherMedia)
+	var filtered map[string]service.MediaAccess
+	if err := json.Unmarshal(ok("POST", path+"/media-access", watcher, subset), &filtered); err != nil || len(filtered) != 1 || filtered[watcherMedia].URL == "" {
+		t.Fatal("incremental access must return only current references")
+	}
+	if string(ok("POST", path+"/media-access", watcher, `{"ids":[]}`)) != "{}" {
+		t.Fatal("empty selection returned assets")
+	}
+	reject("POST", path+"/media-access", watcher, "{}", 400)
+	reject("POST", path+"/media-access", other, subset, 404)
 	reject("GET", path+"/media-access", other, "", 404)
 	if err := json.Unmarshal(ok("GET", path+"/revision", watcher, ""), &state); err != nil || state.Revision != 2 || !state.Shared {
 		t.Fatalf("viewer revision after owner's save = %+v, err=%v", state, err)
@@ -154,6 +165,7 @@ func TestSharedCanvasRoutesAndMaterials(t *testing.T) {
 	reject("GET", path+"/materials/"+second+"/access", watcher, "", 404)
 	ok("DELETE", path+"/members/"+watcher, owner, "")
 	reject("GET", path+"/revision", watcher, "", 404)
+	reject("POST", path+"/media-access", watcher, subset, 404)
 	reject("GET", path+"/media-access", watcher, "", 404)
 	reject("GET", path+"/materials/"+ownerMedia+"/access", watcher, "", 404)
 	ok("POST", path+"/members", owner, fmt.Sprintf(`{"recipientUserUids":[%q]}`, watcher))

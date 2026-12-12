@@ -40,6 +40,26 @@ type CanvasMaterialView struct {
 
 var ErrCanvasMaterialFavoritesDisabled = errors.New("画布收藏暂未开放")
 
+// Card stars do not need the drawer's filenames, metadata or signed URLs.
+func CanvasMaterialFavoriteIDs(scope repository.CanvasScope) ([]string, error) {
+	if _, err := SharedCanvasRevision(scope); err != nil {
+		return nil, err
+	}
+	favorites, err := repository.ListCanvasMaterialFavorites(scope)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(favorites))
+	for _, item := range favorites {
+		if item.PublicID != "" {
+			ids = append(ids, "public:"+item.PublicID)
+		} else {
+			ids = append(ids, item.MediaID)
+		}
+	}
+	return ids, nil
+}
+
 func AddCanvasMaterialFavorite(ctx context.Context, scope repository.CanvasScope, id string) error {
 	if !config.Cfg.CanvasMaterialFavoritesEnabled {
 		return ErrCanvasMaterialFavoritesDisabled
@@ -237,7 +257,7 @@ func ListCanvasMaterials(ctx context.Context, scope repository.CanvasScope, favo
 
 // CanvasGraphMediaAccess signs the current document's media with a single
 // scope check and document read. Sidebar-only uploads use their own access flow.
-func CanvasGraphMediaAccess(ctx context.Context, scope repository.CanvasScope) (map[string]MediaAccess, error) {
+func CanvasGraphMediaAccess(ctx context.Context, scope repository.CanvasScope, requested []string) (map[string]MediaAccess, error) {
 	started := time.Now()
 	project, err := GetSharedCanvas(scope)
 	if err != nil {
@@ -248,6 +268,24 @@ func CanvasGraphMediaAccess(ctx context.Context, scope repository.CanvasScope) (
 	refs, public, err := repository.CanvasVisibleMaterialIDs(project.Document)
 	if err != nil {
 		return nil, err
+	}
+	// Only the legacy GET asks for everything. Intersect before loading
+	// metadata so a viewer cannot request other assets owned by the author.
+	if requested != nil {
+		wanted := make(map[string]bool, len(requested))
+		for _, id := range requested {
+			wanted[id] = true
+		}
+		for id := range refs {
+			if !wanted[id] {
+				delete(refs, id)
+			}
+		}
+		for id := range public {
+			if !wanted["public:"+id] {
+				delete(public, id)
+			}
+		}
 	}
 	ids, publicIDs := canvasMediaIDLists(refs, public)
 	media, publicImages, err := repository.ListCanvasMaterialMedia(scope, ids, publicIDs)

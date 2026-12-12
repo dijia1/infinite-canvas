@@ -1,8 +1,8 @@
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 
 import { imageInputLabel } from "@/lib/generation-input-order";
 
-import { buildNodeGenerationInputs, type NodeGenerationInput } from "../components/canvas-node-generation";
+import { generationInputsFromSources, orderedSources, type NodeGenerationInput } from "../components/canvas-node-generation";
 import type { CanvasMaskResources } from "../image-mask/mask-resources";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "../types";
 import { getInputSummary } from "../utils/canvas-generation-utils";
@@ -18,7 +18,7 @@ type ConfigInputBadge = {
 // node that is being previewed, edited or pointed at.
 export function useCanvasConfigInputs({
     nodes,
-    connections,
+    incident,
     maskResources,
     nodeById,
     configPreviewImageIds,
@@ -26,7 +26,7 @@ export function useCanvasConfigInputs({
     activeNodeId,
 }: {
     nodes: CanvasNodeData[];
-    connections: CanvasConnection[];
+    incident: ReadonlyMap<string, CanvasConnection[]>;
     maskResources: CanvasMaskResources;
     nodeById: Map<string, CanvasNodeData>;
     configPreviewImageIds: Record<string, string[]>;
@@ -43,20 +43,17 @@ export function useCanvasConfigInputs({
         return null;
     }, [activeNodeId, dialogNodeId, nodeById, configPreviewImageIds]);
 
-    const configInputsById = useMemo(() => {
-        const map = new Map<string, NodeGenerationInput[]>();
-        nodes.forEach((node) => {
-            if (node.type !== CanvasNodeType.Config) return;
-            map.set(node.id, buildNodeGenerationInputs(node.id, nodes, connections, maskResources));
-        });
-        return map;
-    }, [connections, nodes, maskResources]);
+    const previous = useRef<ReturnType<typeof deriveConfigInputs>>(undefined);
+    const derived = useMemo(() => deriveConfigInputs(nodes, nodeById, incident, maskResources, previous.current),
+        [nodes, nodeById, incident, maskResources]);
+    useLayoutEffect(() => { previous.current = derived; }, [derived]);
+    const { configInputsById, configInputPanelMetaById } = derived;
     const promptVideoReferences = useMemo(() => {
         if (!dialogNodeId || nodeById.get(dialogNodeId)?.type !== CanvasNodeType.Video) return;
-        return buildNodeGenerationInputs(dialogNodeId, nodes, connections).flatMap(({ video }) =>
-            video ? [{ mediaId: video.mediaId, duration: video.duration }] : [],
-        );
-    }, [dialogNodeId, nodeById, nodes, connections]);
+        return orderedSources(dialogNodeId, nodeById, incident)
+            .filter(node => node.type === CanvasNodeType.Video)
+            .map(node => ({ mediaId: node.metadata?.mediaId, duration: node.metadata?.duration }));
+    }, [dialogNodeId, nodeById, incident]);
     const focusedConfigInputBadges = useMemo(() => {
         const map = new Map<string, ConfigInputBadge>();
         if (!focusedConfigNodeId) return map;
@@ -76,19 +73,57 @@ export function useCanvasConfigInputs({
         });
         return map;
     }, [configInputsById, focusedConfigNodeId]);
-    const configInputPanelMetaById = useMemo(() => {
-        const map = new Map<string, { summary: { textCount: number; imageCount: number }; version: string }>();
-        configInputsById.forEach((inputs, nodeId) => {
-            const summary = getInputSummary(inputs);
-            const version = inputs.map((input) => {
-                const key = `${input.type}:${input.nodeId}:${input.title}`;
-                if (input.type === "video") return `${key}:${input.video?.mediaId ?? ""}:${input.video?.duration ?? ""}`;
-                if (input.type === "image") return `${key}:${input.image?.storageKey || `inline:${input.image?.dataUrl?.length || 0}`}`;
-                return `${key}:${input.text || ""}`;
-            }).join("|");
-            map.set(nodeId, { summary, version });
-        });
-        return map;
-    }, [configInputsById]);
     return { configInputsById, focusedConfigInputBadges, configInputPanelMetaById, promptVideoReferences };
+}
+
+type InputPanel = { summary: ReturnType<typeof getInputSummary>; version: string; revision: number };
+type DerivedInputs = {
+    sources: Map<string, CanvasNodeData[]>;
+    masks: CanvasMaskResources;
+    configInputsById: Map<string, NodeGenerationInput[]>;
+    configInputPanelMetaById: Map<string, InputPanel>;
+};
+
+function inputVersion(inputs: NodeGenerationInput[]) {
+    return inputs.map(input => {
+        const key = `${input.type}:${input.nodeId}:${input.title}`;
+        if (input.type === "video") return `${key}:${input.video?.mediaId ?? ""}:${input.video?.duration ?? ""}`;
+        if (input.type === "image") return `${key}:${input.image?.mediaId ?? ""}:${input.image?.storageKey ?? ""}:${input.image?.dataUrl?.length ?? 0}`;
+        return `${key}:${input.text || ""}`;
+    }).join("|");
+}
+
+// Only input data and order matter. Dragging/resizing a source preserves its
+// metadata and must not rebuild its consumers' references or cost previews.
+export function deriveConfigInputs(nodes: CanvasNodeData[], nodeById: ReadonlyMap<string, CanvasNodeData>, incident: ReadonlyMap<string, CanvasConnection[]>, masks: CanvasMaskResources, previous?: DerivedInputs): DerivedInputs {
+    const sources = new Map<string, CanvasNodeData[]>();
+    const configInputsById = new Map<string, NodeGenerationInput[]>();
+    const configInputPanelMetaById = new Map<string, InputPanel>();
+    let changed = false;
+    for (const { id, type } of nodes) {
+        if (type !== CanvasNodeType.Config) continue;
+        const upstream = orderedSources(id, nodeById, incident);
+        const last = previous?.sources.get(id);
+        if (previous && last && last.length === upstream.length && upstream.every((source, index) => {
+            const old = last[index];
+            const mask = source.metadata?.maskId;
+            return source.id === old.id && source.type === old.type && source.title === old.title && source.metadata === old.metadata
+                && (!mask || previous.masks[mask] === masks[mask]);
+        })) {
+            sources.set(id, last);
+            configInputsById.set(id, previous.configInputsById.get(id)!);
+            configInputPanelMetaById.set(id, previous.configInputPanelMetaById.get(id)!);
+            continue;
+        }
+        changed = true;
+        const inputs = generationInputsFromSources(upstream, masks);
+        sources.set(id, upstream);
+        configInputsById.set(id, inputs);
+        // Equal-length inline images and mask edits can have the same display
+        // signature. Invalidate the panel without serializing their payloads.
+        const revision = (previous?.configInputPanelMetaById.get(id)?.revision ?? 0) + 1;
+        configInputPanelMetaById.set(id, { summary: getInputSummary(inputs), revision, version: revision + ":" + inputVersion(inputs) });
+    }
+    if (!changed && previous && previous.sources.size === sources.size) return previous;
+    return { sources, masks, configInputsById, configInputPanelMetaById };
 }

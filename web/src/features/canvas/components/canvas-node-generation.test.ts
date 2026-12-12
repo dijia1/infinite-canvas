@@ -5,7 +5,8 @@ import ts from "typescript";
 import { sourceBehavior } from "@/test-utils/source-behavior";
 import { imageInputLabel } from "@/lib/generation-input-order";
 import { CanvasNodeType, type CanvasNodeData } from "../types";
-import { hydrateNodeGenerationContext, buildNodeGenerationInputs, buildNodeGenerationContext } from "./canvas-node-generation.ts";
+import { deriveConfigInputs } from "../editor/use-canvas-config-inputs";
+import { indexCanvasConnections, hydrateNodeGenerationContext, buildNodeGenerationInputs, buildNodeGenerationContext } from "./canvas-node-generation.ts";
 
 test("keeps all stable media references out of the browser original-image hydration path", async () => {
     let originalLoads = 0;
@@ -61,9 +62,7 @@ test("editor preview resolves persisted mask resources before showing numbered i
         { id: "image", type: CanvasNodeType.Image, title: "image", position: { x: 0, y: 0 }, width: 100, height: 100, metadata: { mediaId: "media", maskId: "mask-image" } },
         { id: "config", type: CanvasNodeType.Config, title: "config", position: { x: 0, y: 0 }, width: 360, height: 274, metadata: {} },
     ];
-    const previews = sourceBehavior(new URL("../editor/use-canvas-config-inputs.ts", import.meta.url), {
-        useMemo: (read: () => unknown) => read(), nodes, connections: [{ id: "link", fromNodeId: "image", toNodeId: "config" }],
-        maskResources: { "mask-image": mask }, CanvasNodeType, buildNodeGenerationInputs,
-    }).named("configInputsById");
-    assert.deepEqual(previews.get("config")[0].image.mask, mask);
+    const incident = indexCanvasConnections([{ id: "link", fromNodeId: "image", toNodeId: "config" }]);
+    const { configInputsById: previews } = deriveConfigInputs(nodes, new Map(nodes.map(node => [node.id, node])), incident, { "mask-image": mask });
+    assert.deepEqual(previews.get("config")![0].image!.mask, mask);
 });
