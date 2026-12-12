@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -91,6 +92,55 @@ func (registry *Registry) Type(id string) (ProviderType, bool) {
 }
 
 var providers = NewRegistry()
+
+// MustRegister is the entry point for built-in providers. Test doubles can
+// still register a partial implementation for a single worker stage.
+func MustRegister(item ProviderType) {
+	if err := validateProviderType(item); err != nil {
+		panic(fmt.Errorf("register provider %q: %w", item.ID, err))
+	}
+	if err := Register(item); err != nil {
+		panic(fmt.Errorf("register provider %q: %w", item.ID, err))
+	}
+}
+
+func validateProviderType(item ProviderType) error {
+	if item.New == nil {
+		return errors.New("缺少供应商构造函数")
+	}
+	fields := make(map[string]bool)
+	for _, field := range item.ConfigFields {
+		if strings.TrimSpace(field.Key) == "" || fields[field.Key] || (field.Type != "text" && field.Type != "password") {
+			return fmt.Errorf("无效或重复的供应商配置字段 %q", field.Key)
+		}
+		fields[field.Key] = true
+	}
+	seen := make(map[Capability]bool)
+	for _, capability := range item.Capabilities {
+		switch capability {
+		case CapabilityImageGenerate, CapabilityImageEdit, CapabilityVideoGenerate:
+		default:
+			return fmt.Errorf("未知能力 %q", capability)
+		}
+		if seen[capability] {
+			return fmt.Errorf("重复声明能力 %q", capability)
+		}
+		seen[capability] = true
+	}
+	if seen[CapabilityImageEdit] && !seen[CapabilityImageGenerate] {
+		return errors.New("改图能力需要声明生图能力")
+	}
+	if seen[CapabilityImageGenerate] != (item.ImageRequestSchema != nil) || seen[CapabilityImageGenerate] != (item.CanonicalizeImageTaskRequest != nil) {
+		return errors.New("图片能力、参数定义和请求规范化函数必须同时声明")
+	}
+	if seen[CapabilityImageEdit] && item.ImageRequestSchema.MaxReferenceImages < 1 {
+		return errors.New("改图能力缺少参考图数量定义")
+	}
+	if seen[CapabilityVideoGenerate] != (item.VideoRequestSchema != nil) {
+		return errors.New("视频能力和参数定义必须同时声明")
+	}
+	return nil
+}
 
 func Register(item ProviderType) error    { return providers.Register(item) }
 func Types() []ProviderType               { return providers.Types() }

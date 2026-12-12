@@ -21,7 +21,7 @@ func Settings(w http.ResponseWriter, r *http.Request) {
 }
 
 func AdminSettings(w http.ResponseWriter, r *http.Request) {
-	settings, err := service.AdminSettings()
+	settings, err := service.ReadAdminSettings()
 	if err != nil {
 		FailError(w, err)
 		return
@@ -30,12 +30,12 @@ func AdminSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func AdminSaveSettings(w http.ResponseWriter, r *http.Request) {
-	var settings model.Settings
+	var settings service.AdminSettingsDocument
 	if err := decodeJSONBody(w, r, &settings, maxSettingsRequestBytes, false); err != nil {
 		writeJSONRequestError(w, err, "系统设置请求无效")
 		return
 	}
-	result, err := service.SaveSettings(settings)
+	result, err := service.SaveAdminSettings(settings)
 	if err != nil {
 		var conflict *repository.SettingsRevisionConflictError
 		if errors.As(err, &conflict) {

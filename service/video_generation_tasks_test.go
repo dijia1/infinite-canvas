@@ -17,6 +17,17 @@ import (
 	"time"
 )
 
+func configureVideoReferenceStorage(t *testing.T, endpoint string) {
+	t.Helper()
+	previous := config.Cfg
+	t.Cleanup(func() { config.Cfg = previous })
+	config.Cfg.MediaStorage = "oss"
+	config.Cfg.OSSRegion, config.Cfg.OSSBucket = "cn-test", "test"
+	config.Cfg.OSSInternalEndpoint, config.Cfg.OSSPublicEndpoint = endpoint, endpoint
+	config.Cfg.OSSAccessKeyID, config.Cfg.OSSAccessKeySecret = "fake", "fake"
+	config.Cfg.OSSSignedURLTTL = "15m"
+}
+
 func TestVideoReferencesUseSavedDurationWithoutDownloading(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -24,13 +35,7 @@ func TestVideoReferencesUseSavedDurationWithoutDownloading(t *testing.T) {
 		http.Error(w, "video download forbidden", http.StatusBadRequest)
 	}))
 	defer server.Close()
-	previous := config.Cfg
-	t.Cleanup(func() { config.Cfg = previous })
-	config.Cfg.MediaStorage = "oss"
-	config.Cfg.OSSRegion, config.Cfg.OSSBucket = "cn-test", "test"
-	config.Cfg.OSSInternalEndpoint, config.Cfg.OSSPublicEndpoint = server.URL, server.URL
-	config.Cfg.OSSAccessKeyID, config.Cfg.OSSAccessKeySecret = "fake", "fake"
-	config.Cfg.OSSSignedURLTTL = "15m"
+	configureVideoReferenceStorage(t, server.URL)
 	mini, ok := ai.Type("apimart-video-seedance-2-0-mini")
 	if !ok {
 		t.Fatal("APIMart Mini is missing")
@@ -74,13 +79,64 @@ func TestVideoReferencesUseSavedDurationWithoutDownloading(t *testing.T) {
 				t.Fatalf("resolve references: %+v %v", result, err)
 			}
 			if test.schema != nil {
-				_, err := workflowVideoReferenceSeconds(graph, "generation", test.schema)
+				media, err := repository.GetMediaWithVisibility(input.VideoMediaIDs)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = workflowVideoReferenceSeconds(graph, "generation", test.schema, media)
 				if (test.wantError == "" && err != nil) || (test.wantError != "" && (err == nil || !strings.Contains(err.Error(), test.wantError))) {
 					t.Fatalf("workflow expected %q, got %v", test.wantError, err)
 				}
 			}
 		})
 	}
+	t.Run("preserves-order-and-rechecks-access", func(t *testing.T) {
+		user := PortalUser{UID: newID("video-owner")}
+		save := func(owner, kind, suffix string) string {
+			id := newID("reference")
+			if _, err := repository.SaveMedia(model.Media{ID: id, OwnerUID: owner, ObjectKey: id + suffix, ContentType: kind, Duration: 3, Width: 720, Height: 1280, Bytes: 4096}); err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}
+		shared := save(newID("another"), "image/png", ".png")
+		mine := save(user.UID, "image/png", ".png")
+		clip := save(user.UID, "video/mp4", ".mp4")
+		db, err := repository.DB()
+		if err != nil {
+			t.Fatal(err)
+		}
+		public := model.PublicImage{ID: newID("public"), MediaID: shared, UploaderUID: user.UID, Title: "reference", CreatedAt: now()}
+		if err := db.Create(&public).Error; err != nil {
+			t.Fatal(err)
+		}
+		request := CreateVideoTaskRequest{ImageMediaIDs: []string{shared, mine, shared}, VideoMediaIDs: []string{clip, clip}}
+		refs, err := loadVideoReferences(user.UID, request, nil)
+		if err != nil || len(refs.media) != 3 || !refs.seconds.Equal(decimal.NewFromInt(6)) {
+			t.Fatalf("metadata: count=%d seconds=%v err=%v", len(refs.media), refs.seconds, err)
+		}
+		result, err := resolveVideoTaskInputs(context.Background(), user, request, nil)
+		if err != nil || len(result.ImageURLs) != 3 || !strings.Contains(result.ImageURLs[0], shared) || !strings.Contains(result.ImageURLs[1], mine) || result.ImageURLs[0] != result.ImageURLs[2] || len(result.VideoURLs) != 2 || result.VideoURLs[0] != result.VideoURLs[1] {
+			t.Fatalf("ordered signed references were not preserved: %v", err)
+		}
+		if err := db.Delete(&public).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := resolveVideoTaskInputs(context.Background(), user, request, nil); err == nil || !strings.Contains(err.Error(), "无权") {
+			t.Fatalf("revoked public reference: %v", err)
+		}
+		request.ImageMediaIDs = []string{clip}
+		if _, err := loadVideoReferences(user.UID, request, nil); err == nil || !strings.Contains(err.Error(), "类型") {
+			t.Fatalf("invalid reference type: %v", err)
+		}
+		request.ImageMediaIDs = []string{mine}
+		if err := db.Model(&model.Media{}).Where("id = ?", mine).Update("cleanup_status", model.MediaCleanupDeleting).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := resolveVideoTaskInputs(context.Background(), user, request, nil); err == nil || !strings.Contains(err.Error(), "删除") {
+			t.Fatalf("cleanup reference: %v", err)
+		}
+	})
 	if requests.Load() != 0 {
 		t.Fatalf("reference resolution made %d OSS requests", requests.Load())
 	}
@@ -339,6 +395,53 @@ func TestVideoWorkerPollSchedulesTwelveSecondsWithoutSleep(t *testing.T) {
 		t.Fatalf("%+v calls=%d", got, calls)
 	}
 }
+func TestVideoWorkerAmbiguousSubmissionDoesNotRetry(t *testing.T) {
+	configureVideoReferenceStorage(t, "https://oss.example.invalid")
+	for _, tc := range []struct{ name, id, status string }{
+		{"receipt wins over contradictory error", "accepted", model.VideoTaskRunning},
+		{"uncertain wins over retry flag", "", model.VideoTaskUncertain},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			item, current := seedWorkerVideo(t, model.VideoTaskQueued, workerVideoProvider{
+				calls: &calls, task: ai.VideoTask{ID: tc.id}, err: &ai.VideoSubmissionError{Uncertain: true, RetryableBeforeSend: true},
+			})
+			item.ProviderTaskID = ""
+			item.RequestJSON = `{"prompt":"sample","seconds":5}`
+			db, err := repository.DB()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Model(&item).Updates(map[string]any{"provider_task_id": "", "request_json": item.RequestJSON}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := processVideoTaskStep(context.Background(), item, current); err != nil {
+				t.Fatal(err)
+			}
+			got := readWorkerVideo(t, item)
+			if calls != 1 || got.Status != tc.status || got.ProviderTaskID != tc.id {
+				t.Fatalf("after submission status=%s calls=%d", got.Status, calls)
+			}
+		})
+	}
+}
+
+func TestVideoWorkerRecoversExistingIDWithoutSubmittingAgain(t *testing.T) {
+	for _, status := range []string{model.VideoTaskQueued, model.VideoTaskSubmitting} {
+		t.Run(status, func(t *testing.T) {
+			calls := 0
+			item, current := seedWorkerVideo(t, status, workerVideoProvider{calls: &calls})
+			if err := processVideoTaskStep(context.Background(), item, current); err != nil {
+				t.Fatal(err)
+			}
+			got := readWorkerVideo(t, item)
+			if calls != 0 || got.Status != model.VideoTaskRunning || got.ProviderTaskID != item.ProviderTaskID || got.ClaimID != "" {
+				t.Fatalf("recovery status=%s calls=%d id retained=%v", got.Status, calls, got.ProviderTaskID == item.ProviderTaskID)
+			}
+		})
+	}
+}
+
 func TestVideoWorkerCrashDuringSubmissionNeverResubmits(t *testing.T) {
 	calls := 0
 	item, current := seedWorkerVideo(t, "submitting", workerVideoProvider{calls: &calls})

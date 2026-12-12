@@ -15,7 +15,7 @@ import (
 )
 
 func apimartVideoTestProvider(transport roundTripperFunc) *apimartVideoProvider {
-	return &apimartVideoProvider{apiKey: "apimart-fixture-key", client: &http.Client{Transport: transport}, model: apimartSeedance25Model, schema: &apimartSeedance25Schema}
+	return &apimartVideoProvider{apiKey: "apimart-fixture-key", client: &http.Client{Transport: transport}, apimartVideoDefinition: apimartSeedance25}
 }
 
 func TestAPIMartSeedance25Request(t *testing.T) {
@@ -198,8 +198,8 @@ func TestAPIMartDraftModesRejectUnsupportedRequestsBeforeSending(t *testing.T) {
 			t.Fatalf("accepted %+v", request)
 		}
 	}
-	for _, schema := range []*ai.VideoRequestSchema{&apimartSeedance20MiniSchema, &apimartMagi2Schema} {
-		provider.schema = schema
+	for _, definition := range []apimartVideoDefinition{apimartMini, apimartMagi2} {
+		provider.apimartVideoDefinition = definition
 		for _, mode := range []string{"draft", "final"} {
 			if _, err := provider.CreateVideo(context.Background(), ai.VideoRequest{Mode: mode, Resolution: "1080p", DraftTaskID: "task_draft"}); err == nil {
 				t.Fatalf("accepted %s on model without draft capability", mode)

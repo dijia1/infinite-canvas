@@ -12,7 +12,7 @@ import { useAdminStore } from "@/stores/use-admin-store";
 
 const emptySettings: AdminSettings = { revision: 0, ai: { providers: [], imageProviderId: "", videoProviderId: "" } };
 
-type ProviderFormValues = Omit<AdminAIProvider, "config"> & { config: string; fields?: Record<string, string> };
+type ProviderFormValues = Omit<AdminAIProvider, "config"> & { fields?: Record<string, string> };
 
 export default function AdminSettingsPage() {
     const hasAdmin = useAdminStore((state) => Boolean(state.user));
@@ -26,6 +26,10 @@ export default function AdminSettingsPage() {
     const [drawerOpen, setDrawerOpen] = useState(false);
     const [form] = Form.useForm<ProviderFormValues>();
     const selectedType = Form.useWatch("type", form);
+    const enabled = Form.useWatch("enabled", form);
+    const secretActions = Form.useWatch("secretActions", form);
+    const editing = settings.ai.providers.find((item) => item.id === editingId);
+    const configuredSecrets = editing && editing.type === selectedType ? editing.configuredSecrets || [] : [];
     const priceKey = activeTab === "video" ? "videoPrices" : "imagePrices";
     const resolutionKey = activeTab === "video" ? "defaultVideoResolution" : "defaultImageResolution";
     const ratioKey = activeTab === "video" ? "defaultVideoAspectRatio" : "defaultImageAspectRatio";
@@ -69,24 +73,15 @@ export default function AdminSettingsPage() {
                       imagePrices: provider.imagePrices || [],
                       videoPrices: provider.videoPrices || [],
                       aspectRatios: provider.aspectRatios || [],
-                      config: JSON.stringify(provider.config, null, 2),
+                      secretActions: provider.secretActions || keepSecrets(provider.configuredSecrets),
                       fields: Object.fromEntries(Object.entries(provider.config).map(([key, value]) => [key, String(value ?? "")])),
                   }
-                : { id: nanoid(), name: "", type: scopedTypes[0]?.id || "", enabled: true, imagePrices: [], videoPrices: [], aspectRatios: [], config: "{}", fields: {} },
+                : { id: nanoid(), name: "", type: scopedTypes[0]?.id || "", enabled: true, imagePrices: [], videoPrices: [], aspectRatios: [], secretActions: {}, fields: {} },
         );
         setDrawerOpen(true);
     };
-    const saveProvider = async () => {
-        const { fields, ...values } = await form.validateFields();
-        let config: Record<string, unknown> = Object.fromEntries(configFields.map((field) => [field.key, fields?.[field.key] || ""]));
-        if (configFields.length === 0) {
-            try {
-                config = JSON.parse(values.config) as Record<string, unknown>;
-            } catch {
-                message.error("供应商参数必须是有效 JSON");
-                return;
-            }
-        }
+    const saveProvider = ({ fields, secretActions: actions, ...values }: ProviderFormValues) => {
+        const credentials = providerFormConfig(configFields, configuredSecrets, fields, actions);
         const configuredPrices = (values[priceKey] || []).map((item) => ({ resolution: item.resolution.trim(), amount: item.amount.trim() }));
         const resolutionKeys = new Set<string>();
         for (const item of configuredPrices) {
@@ -103,9 +98,18 @@ export default function AdminSettingsPage() {
             imagePrices: activeTab === "image" ? configuredPrices : [],
             videoPrices: activeTab === "video" ? configuredPrices : [],
             aspectRatios: supportsAspectRatios(types, values.type) ? [...new Set((values.aspectRatios || []).map((value) => value.trim()))] : [],
-            config,
+            configuredSecrets,
+            ...credentials,
         };
-        setSettings((current) => ({ ...current, ai: { ...current.ai, providers: editingId ? current.ai.providers.map((item) => (item.id === editingId ? provider : item)) : [...current.ai.providers, provider] } }));
+        setSettings((current) => ({
+            ...current,
+            ai: {
+                ...current.ai,
+                providers: editingId ? current.ai.providers.map((item) => (item.id === editingId ? provider : item)) : [...current.ai.providers, provider],
+                imageProviderId: !provider.enabled && current.ai.imageProviderId === provider.id ? "" : current.ai.imageProviderId,
+                videoProviderId: !provider.enabled && current.ai.videoProviderId === provider.id ? "" : current.ai.videoProviderId,
+            },
+        }));
         setDrawerOpen(false);
     };
     const removeProvider = (id: string) => {
@@ -120,6 +124,11 @@ export default function AdminSettingsPage() {
         }));
     };
     const clearRemovedDefaults = (changed: Partial<ProviderFormValues>, values: ProviderFormValues) => {
+        if (changed.enabled) {
+            for (const key of configuredSecrets) {
+                if (values.secretActions?.[key] === "clear") form.setFieldValue(["secretActions", key], "keep");
+            }
+        }
         if (changed[priceKey] && values[resolutionKey] && !values[priceKey]?.some((item) => item?.resolution?.trim() === values[resolutionKey])) {
             form.setFieldValue(resolutionKey, undefined);
         }
@@ -215,13 +224,14 @@ export default function AdminSettingsPage() {
                 width={520}
                 open={drawerOpen}
                 onClose={() => setDrawerOpen(false)}
+                afterOpenChange={(open) => { if (!open) form.resetFields(); }}
                 extra={
-                    <Button type="primary" onClick={() => void saveProvider()}>
+                    <Button type="primary" onClick={() => form.submit()}>
                         确认
                     </Button>
                 }
             >
-                <Form form={form} layout="vertical" onValuesChange={clearRemovedDefaults}>
+                <Form form={form} layout="vertical" onValuesChange={clearRemovedDefaults} onFinish={saveProvider}>
                     <Form.Item name="id" hidden>
                         <Input />
                     </Form.Item>
@@ -229,7 +239,14 @@ export default function AdminSettingsPage() {
                         <Input placeholder="例如：豆包生产环境" />
                     </Form.Item>
                     <Form.Item label="供应商类型" name="type" rules={[{ required: true, message: "请选择供应商类型" }]}>
-                        <Select options={scopedTypes.map((item) => ({ value: item.id, label: item.name }))} onChange={() => form.setFieldsValue({ imagePrices: [], videoPrices: [], aspectRatios: [], defaultImageResolution: undefined, defaultImageAspectRatio: undefined, defaultVideoResolution: undefined, defaultVideoAspectRatio: undefined, fields: {}, config: "{}" })} />
+                        <Select
+                            options={scopedTypes.map((item) => ({ value: item.id, label: item.name }))}
+                            onChange={(type) => {
+                                form.setFieldsValue({ imagePrices: [], videoPrices: [], aspectRatios: [], defaultImageResolution: undefined, defaultImageAspectRatio: undefined, defaultVideoResolution: undefined, defaultVideoAspectRatio: undefined });
+                                form.setFieldValue("fields", {});
+                                form.setFieldValue("secretActions", keepSecrets(editing?.type === type ? editing?.configuredSecrets : undefined));
+                            }}
+                        />
                     </Form.Item>
                     <Form.Item label="启用" name="enabled" valuePropName="checked">
                         <Switch />
@@ -325,21 +342,59 @@ export default function AdminSettingsPage() {
                             )}
                         </div>
                     )}
-                    {configFields.length > 0 ? (
-                        configFields.map((field) => (
-                            <Form.Item key={field.key} label={field.label} name={["fields", field.key]} rules={field.required ? [{ required: true, message: `请输入${field.label}` }] : undefined}>
-                                {field.type === "password" ? <Input.Password placeholder={field.placeholder} autoComplete="off" /> : <Input placeholder={field.placeholder} autoComplete="off" />}
-                            </Form.Item>
-                        ))
-                    ) : (
-                        <Form.Item label="供应商参数（JSON）" name="config" rules={[{ required: true, message: "请输入供应商参数" }]}>
-                            <Input.TextArea rows={12} spellCheck={false} placeholder={'{\n  "apiKey": "..."\n}'} />
-                        </Form.Item>
-                    )}
+                    {configFields.map((field) => {
+                        const password = field.type === "password";
+                        const configured = password && configuredSecrets.includes(field.key);
+                        const replace = secretActions?.[field.key] === "replace";
+                        const required = field.required && (!password || enabled || replace);
+                        return (
+                            <div key={selectedType + field.key}>
+                                {configured && (
+                                    <Form.Item label={field.label} name={["secretActions", field.key]}>
+                                        <Select options={[
+                                            { value: "keep", label: "保留已配置密钥" },
+                                            { value: "replace", label: "更换密钥" },
+                                            { value: "clear", label: enabled ? "清除密钥（需先停用）" : "清除密钥", disabled: enabled },
+                                        ]} />
+                                    </Form.Item>
+                                )}
+                                {(!configured || replace) && (
+                                    <Form.Item label={configured ? "新密钥" : field.label} name={["fields", field.key]} preserve={false}
+                                        rules={required ? [{ required: true, whitespace: true, message: "请输入" + field.label }] : undefined}>
+                                        {password ? <Input.Password placeholder={field.placeholder} autoComplete="new-password" /> : <Input placeholder={field.placeholder} autoComplete="off" />}
+                                    </Form.Item>
+                                )}
+                            </div>
+                        );
+                    })}
                 </Form>
             </Drawer>
         </div>
     );
+}
+
+function keepSecrets(keys: string[] = []): AdminAIProvider["secretActions"] {
+    return Object.fromEntries(keys.map(key => [key, "keep" as const]));
+}
+
+function providerFormConfig(
+    definitions: AdminAIProviderType["configFields"],
+    configured: string[],
+    fields: Record<string, string> = {},
+    actions: AdminAIProvider["secretActions"] = {},
+) {
+    const config: Record<string, string> = {};
+    const secretActions: NonNullable<AdminAIProvider["secretActions"]> = {};
+    for (const { key, type } of definitions) {
+        const value = fields[key]?.trim() || "";
+        if (type === "password") {
+            const action = configured.includes(key) ? actions[key] || "keep" : value ? "replace" : "keep";
+            secretActions[key] = action;
+            if (action !== "replace") continue;
+        }
+        config[key] = value;
+    }
+    return { config, secretActions };
 }
 
 function configuredOptions(values: Array<string | undefined>) {

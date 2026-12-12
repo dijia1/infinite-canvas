@@ -30,7 +30,9 @@ func GetSettings() (model.Settings, error) {
 	result := model.Settings{}
 	for _, item := range items {
 		if item.Key == model.SettingKeyAI {
-			_ = json.Unmarshal(item.Value, &result.AI)
+			if err := json.Unmarshal(item.Value, &result.AI); err != nil {
+				return model.Settings{}, err
+			}
 			result.Revision = item.Revision
 		}
 	}
@@ -43,7 +45,10 @@ func SaveSettings(settings model.Settings, now string) (model.Settings, error) {
 	if err != nil {
 		return model.Settings{}, err
 	}
-	value, _ := json.Marshal(settings.AI)
+	value, err := json.Marshal(settings.AI)
+	if err != nil {
+		return model.Settings{}, err
+	}
 	err = db.Transaction(func(transaction *gorm.DB) error {
 		if settings.Revision == 0 {
 			item := model.Setting{Key: model.SettingKeyAI, Value: value, Revision: 1, CreatedAt: now, UpdatedAt: now}

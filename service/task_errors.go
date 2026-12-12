@@ -91,6 +91,9 @@ func refreshedGenerationCredentials(providerID, providerType, saved string) (str
 	if !found {
 		return "", safeMessageError{message: "原供应商不可用"}
 	}
+	if missingProviderCredential(info, provider.Config) {
+		return "", safeMessageError{message: "原供应商密钥已清除，请重新配置后再恢复查询"}
+	}
 	var original, current map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(saved), &original); err != nil {
 		return "", safeMessageError{message: "原任务配置无效"}

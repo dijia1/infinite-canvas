@@ -59,7 +59,7 @@ func init() {
 		if placeholder == "" {
 			placeholder = "doubao-seedance-2.0"
 		}
-		_ = ai.Register(ai.ProviderType{ID: definition.ID, Name: definition.Name, Capabilities: []ai.Capability{ai.CapabilityVideoGenerate}, ConfigFields: []ai.ConfigField{
+		ai.MustRegister(ai.ProviderType{ID: definition.ID, Name: definition.Name, Capabilities: []ai.Capability{ai.CapabilityVideoGenerate}, ConfigFields: []ai.ConfigField{
 			{Key: "apiKey", Label: "API Key", Type: "password", Required: true},
 			{Key: "model", Label: "模型名称", Type: "text", Placeholder: placeholder, Required: true},
 		}, VideoRequestSchema: &definition.Schema, New: func(raw json.RawMessage) (ai.Provider, error) {

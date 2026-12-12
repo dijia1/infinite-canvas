@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"strings"
 	"time"
 )
 
@@ -62,28 +63,16 @@ func CreateVideoGenerationTask(item model.VideoGenerationTask, operation model.O
 
 		// Only the unique-key winner locks and validates media before the task
 		// and operation become visible at commit.
-		var media []model.Media
 		if len(inputs) > 0 {
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id IN ?", inputs).Order("id").Find(&media).Error; err != nil {
+			locked := tx.Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "media"}})
+			byID, err := getMediaWithVisibility(locked, inputs)
+			if err != nil {
 				return err
-			}
-			byID := map[string]model.Media{}
-			for _, m := range media {
-				byID[m.ID] = m
 			}
 			for _, id := range inputs {
 				m, ok := byID[id]
-				if !ok || m.CleanupStatus != model.MediaCleanupActive {
+				if !ok || m.CleanupStatus != model.MediaCleanupActive || (m.OwnerUID != item.OwnerUID && (!m.Public || !strings.HasPrefix(m.ContentType, "image/"))) {
 					return ErrCanvasMediaUnavailable
-				}
-				if m.OwnerUID != item.OwnerUID {
-					var count int64
-					if err := tx.Model(&model.PublicImage{}).Where("media_id = ?", id).Count(&count).Error; err != nil {
-						return err
-					}
-					if count == 0 {
-						return ErrCanvasMediaUnavailable
-					}
 				}
 			}
 		}

@@ -144,7 +144,20 @@ func TestResumeRefreshesOnlyAuthenticationForOriginalTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Delete(&task) })
-	if _, err := ResumeImageGenerationTask(WithPortalUser(context.Background(), PortalUser{UID: task.OwnerUID}), task.ID); err != nil {
+	ctx := WithPortalUser(context.Background(), PortalUser{UID: task.OwnerUID})
+	replacement := settings.AI.Providers[0].Config
+	settings.AI.Providers[0].Config = json.RawMessage(`{"apiKey":"","model":"new-model"}`)
+	if _, err := saveGenerationSettingsForTest(t, settings); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResumeImageGenerationTask(ctx, task.ID); err == nil || err.Error() != "原供应商密钥已清除，请重新配置后再恢复查询" {
+		t.Fatalf("resume with cleared credentials: %v", err)
+	}
+	settings.AI.Providers[0].Config = replacement
+	if _, err := saveGenerationSettingsForTest(t, settings); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResumeImageGenerationTask(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
 	stored, _, _ := repository.GetImageGenerationTask(task.ID)

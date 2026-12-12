@@ -63,7 +63,7 @@ func runImageTaskPreparer(ctx, execution context.Context, concurrency int) {
 				}
 			}
 		}
-		if !waitForImageTask(ctx, time.Second) {
+		if !waitForWorker(ctx, time.Second) {
 			return
 		}
 	}

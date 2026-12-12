@@ -171,7 +171,7 @@ func validateSettings(settings model.AISettings) error {
 		if err := validateProviderVideoSettings(provider, typeInfo); err != nil {
 			return err
 		}
-		if typeInfo.New != nil {
+		if typeInfo.New != nil && (provider.Enabled || !missingProviderCredential(typeInfo, provider.Config)) {
 			if _, err := typeInfo.New(provider.Config); err != nil {
 				return err
 			}

@@ -61,7 +61,7 @@ type canvasSharePlan struct {
 	preview  CanvasSharePreview
 	document map[string]any
 	nodes    []canvasShareNode
-	sources  map[string]repository.CanvasShareMedia
+	sources  map[string]repository.MediaWithVisibility
 }
 
 func PreviewCanvasShare(ctx context.Context, user PortalUser, id string, revision int) (CanvasSharePreview, error) {
@@ -110,7 +110,7 @@ func planCanvasShare(source model.CanvasProject, owner string) (canvasSharePlan,
 	for _, id := range public {
 		mediaIDs = append(mediaIDs, id)
 	}
-	plan.sources, err = repository.GetCanvasShareMedia(mediaIDs)
+	plan.sources, err = repository.GetMediaWithVisibility(mediaIDs)
 	if err != nil {
 		return canvasSharePlan{}, err
 	}

@@ -43,7 +43,7 @@ var doubaoSeedreamImageRequestSchema = ai.ImageRequestSchema{
 }
 
 func init() {
-	_ = ai.Register(ai.ProviderType{
+	ai.MustRegister(ai.ProviderType{
 		ID:                           "doubao-seedream-5-pro",
 		Name:                         "Doubao Seedream 5.0 Pro",
 		Capabilities:                 []ai.Capability{ai.CapabilityImageGenerate, ai.CapabilityImageEdit},

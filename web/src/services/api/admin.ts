@@ -26,6 +26,8 @@ export type AdminAIProvider = {
     defaultVideoResolution?: string;
     defaultVideoAspectRatio?: string;
     config: Record<string, unknown>;
+    configuredSecrets?: string[];
+    secretActions?: Record<string, "keep" | "replace" | "clear">;
 };
 
 export type AdminAIProviderType = {

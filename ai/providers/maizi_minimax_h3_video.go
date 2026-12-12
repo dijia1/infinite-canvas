@@ -23,7 +23,7 @@ type maiziMiniMaxH3VideoProvider struct {
 }
 
 func init() {
-	_ = ai.Register(ai.ProviderType{
+	ai.MustRegister(ai.ProviderType{
 		ID: "maizi-video-minimax-h3", Name: "MaiziAI MiniMax H3", Capabilities: []ai.Capability{ai.CapabilityVideoGenerate},
 		ConfigFields: []ai.ConfigField{
 			{Key: "apiKey", Label: "API Key", Type: "password", Required: true},

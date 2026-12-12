@@ -131,7 +131,7 @@ func TestWorkflowPlannedReferenceDurations(t *testing.T) {
 		Connections: []model.WorkflowConnection{{SourceNodeID: "video", TargetNodeID: "target"}, {SourceNodeID: "video", TargetNodeID: "target"}},
 	}
 	schema := &ai.VideoRequestSchema{MinReferenceVideoDuration: 2, MaxReferenceVideoDuration: 10}
-	planned, err := workflowVideoReferenceSeconds(graph, "target", schema)
+	planned, err := workflowVideoReferenceSeconds(graph, "target", schema, nil)
 	if err != nil || !planned.Equal(decimal.NewFromInt(10)) {
 		t.Fatalf("planned reference seconds = %s, error = %v", planned, err)
 	}
@@ -145,7 +145,7 @@ func TestWorkflowPlannedReferenceDurations(t *testing.T) {
 		t.Fatalf("expected planned reference duration to exceed amount limit, got %v", err)
 	}
 	seconds = 6
-	if _, err := workflowVideoReferenceSeconds(graph, "target", schema); err == nil || !strings.Contains(err.Error(), "不能超过 10 秒") {
+	if _, err := workflowVideoReferenceSeconds(graph, "target", schema, nil); err == nil || !strings.Contains(err.Error(), "不能超过 10 秒") {
 		t.Fatal(err)
 	}
 	if _, err := videoReferenceSeconds(schema, []float64{5, 5.1}); err == nil {

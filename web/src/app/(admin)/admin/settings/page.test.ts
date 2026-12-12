@@ -242,3 +242,18 @@ test("a successful save replaces the base revision with the server response", as
     assert.deepEqual(page.successes, ["AI 配置已保存"]);
     assert.deepEqual(page.errors, []);
 });
+
+test("only a replacement sends the current provider's secret", () => {
+    const config = sourceBehavior(pageURL).named("providerFormConfig");
+    const definitions = [{ key: "apiKey", type: "password" }, { key: "model", type: "text" }];
+    const fields = { apiKey: " fixture ", model: " test ", other: "unrelated" };
+    for (const action of ["keep", "clear"]) {
+        assert.deepEqual(config(definitions, ["apiKey"], fields, { apiKey: action }), {
+            config: { model: "test" }, secretActions: { apiKey: action },
+        });
+    }
+    const replacement = { config: { apiKey: "fixture", model: "test" }, secretActions: { apiKey: "replace" } };
+    assert.deepEqual(config(definitions, ["apiKey"], fields, { apiKey: "replace" }), replacement);
+    assert.deepEqual(config(definitions, [], fields), replacement);
+    assert.deepEqual(config(definitions, [], { model: "test" }), { config: { model: "test" }, secretActions: { apiKey: "keep" } });
+});

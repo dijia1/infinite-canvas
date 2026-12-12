@@ -150,7 +150,7 @@ func StartVideoMuteWorker(parent context.Context) (func(), error) {
 			if processNextVideoMuteTask(ctx) {
 				continue
 			}
-			if !waitForImageTask(ctx, time.Second) {
+			if !waitForWorker(ctx, time.Second) {
 				return
 			}
 		}

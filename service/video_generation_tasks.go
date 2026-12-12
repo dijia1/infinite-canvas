@@ -174,11 +174,15 @@ func CreateVideoGenerationTask(ctx context.Context, request CreateVideoTaskReque
 		return VideoTaskView{}, err
 	}
 	schema := providerType.VideoRequestSchema
-	resolved, err := resolveVideoTaskInputs(ctx, user, request, schema)
-	if err != nil {
-		return VideoTaskView{}, err
+	var referenceSeconds decimal.Decimal
+	if request.Mode != "final" {
+		refs, err := loadVideoReferences(user.UID, request, schema)
+		if err != nil {
+			return VideoTaskView{}, err
+		}
+		referenceSeconds = refs.seconds
 	}
-	amount, err := videoTaskAmount(provider, request, schema, resolved.referenceSeconds)
+	amount, err := videoTaskAmount(provider, request, schema, referenceSeconds)
 	if err != nil {
 		return VideoTaskView{}, err
 	}
@@ -188,7 +192,7 @@ func CreateVideoGenerationTask(ctx context.Context, request CreateVideoTaskReque
 	}
 	current := time.Now().UTC()
 	body, _ := json.Marshal(request)
-	inputs := append(append([]string{}, request.ImageMediaIDs...), request.VideoMediaIDs...)
+	inputs := request.inputIDs()
 	inputJSON, _ := json.Marshal(inputs)
 	item := model.VideoGenerationTask{ID: newID("video-task"), OwnerUID: user.UID, ClientRequestID: request.ClientRequestID, RequestHash: requestHash, Status: model.VideoTaskQueued, ProviderID: provider.ID, ProviderName: provider.Name, ProviderType: provider.Type, ProviderConfig: string(provider.Config), RequestJSON: string(body), InputMediaIDsJSON: string(inputJSON), ResultMediaIDsJSON: "[]", ResultURLsJSON: "[]", Amount: amount, OperationLogID: newID("operation"), CreatedAt: current, UpdatedAt: current, NextPollAt: current, Deadline: current.Add(timeout)}
 	operation := model.OperationLog{ID: item.OperationLogID, ActorUID: user.UID, ActorName: PortalDisplayName(user), ActorRoles: user.Roles, Action: "video_generate", Status: model.OperationStatusSubmitted, TargetType: "video_generation", TargetID: item.ID, Prompt: request.Prompt, RequestSummary: string(body), CreatedAt: current}
@@ -299,68 +303,85 @@ func videoGenerationTaskView(ctx context.Context, user PortalUser, item model.Vi
 	return view, nil
 }
 
-type resolvedVideoTaskInputs struct {
-	ai.VideoRequest
-	referenceSeconds decimal.Decimal
+func (request CreateVideoTaskRequest) inputIDs() []string {
+	return append(append([]string{}, request.ImageMediaIDs...), request.VideoMediaIDs...)
 }
 
-func resolveVideoTaskInputs(ctx context.Context, user PortalUser, request CreateVideoTaskRequest, schema *ai.VideoRequestSchema) (resolvedVideoTaskInputs, error) {
-	if request.Mode == "final" {
-		resolved, source, err := resolveDraftVideoRequest(user, request)
-		if err != nil {
-			return resolvedVideoTaskInputs{}, err
-		}
-		return resolvedVideoTaskInputs{VideoRequest: ai.VideoRequest{Mode: "final", DraftTaskID: source.ProviderTaskID, Seconds: strconv.Itoa(resolved.Seconds), Size: resolved.Size, Resolution: "1080p"}}, nil
-	}
+type videoReferences struct {
+	store   *ossImageStore
+	media   map[string]repository.MediaWithVisibility
+	seconds decimal.Decimal
+}
+
+// Admission checks the metadata and price without allocating expiring URLs.
+// The worker repeats the visibility check after queueing and signs only then.
+func loadVideoReferences(owner string, request CreateVideoTaskRequest, schema *ai.VideoRequestSchema) (videoReferences, error) {
+	var refs videoReferences
 	store, err := newImageStore()
 	if err != nil {
-		return resolvedVideoTaskInputs{}, err
+		return refs, err
 	}
-	result := resolvedVideoTaskInputs{VideoRequest: ai.VideoRequest{
-		Mode: request.Mode, Prompt: request.Prompt, Seconds: strconv.Itoa(request.Seconds),
-		Size: request.Size, Resolution: request.Resolution, GenerateAudio: request.GenerateAudio,
-	}}
-	if _, ok := store.(*ossImageStore); !ok {
-		return result, safeMessageError{message: "视频生成需要 OSS 存储"}
+	var ok bool
+	if refs.store, ok = store.(*ossImageStore); !ok {
+		return refs, safeMessageError{message: "视频生成需要 OSS 存储"}
+	}
+	refs.media, err = repository.GetMediaWithVisibility(request.inputIDs())
+	if err != nil {
+		return refs, err
 	}
 	var durations []float64
-	for group, ids := range [][]string{request.ImageMediaIDs, request.VideoMediaIDs} {
-		for _, id := range ids {
-			item, found, err := repository.GetMedia(id)
-			if err != nil {
-				return result, err
-			}
+	for group, groupIDs := range [][]string{request.ImageMediaIDs, request.VideoMediaIDs} {
+		for _, id := range groupIDs {
+			item, found := refs.media[id]
 			if !found || item.CleanupStatus != model.MediaCleanupActive {
-				return result, safeMessageError{message: "参考素材不存在或正在删除"}
+				return refs, safeMessageError{message: "参考素材不存在或正在删除"}
 			}
-			if item.OwnerUID != user.UID {
-				_, public, err := repository.GetPublicImageByMediaID(id)
-				if err != nil {
-					return result, err
-				}
-				if !public || group == 1 {
-					return result, safeMessageError{message: "无权使用参考素材"}
-				}
+			if item.OwnerUID != owner && (!item.Public || group == 1) {
+				return refs, safeMessageError{message: "无权使用参考素材"}
 			}
 			if group == 0 && !strings.HasPrefix(item.ContentType, "image/") || group == 1 && item.ContentType != "video/mp4" {
-				return result, safeMessageError{message: "参考素材类型不匹配"}
+				return refs, safeMessageError{message: "参考素材类型不匹配"}
 			}
 			if group == 1 {
 				durations = append(durations, item.Duration)
 			}
-			url, err := videoReferenceURL(ctx, store, item.ObjectKey)
-			if err != nil {
-				return result, err
-			}
-			if group == 0 {
-				result.ImageURLs = append(result.ImageURLs, url)
-			} else {
-				result.VideoURLs = append(result.VideoURLs, url)
-			}
 		}
 	}
-	result.referenceSeconds, err = videoReferenceSeconds(schema, durations)
-	return result, err
+	refs.seconds, err = videoReferenceSeconds(schema, durations)
+	return refs, err
+}
+
+func resolveVideoTaskInputs(ctx context.Context, user PortalUser, request CreateVideoTaskRequest, schema *ai.VideoRequestSchema) (ai.VideoRequest, error) {
+	if request.Mode == "final" {
+		resolved, source, err := resolveDraftVideoRequest(user, request)
+		if err != nil {
+			return ai.VideoRequest{}, err
+		}
+		return ai.VideoRequest{Mode: "final", DraftTaskID: source.ProviderTaskID, Seconds: strconv.Itoa(resolved.Seconds), Size: resolved.Size, Resolution: "1080p"}, nil
+	}
+	refs, err := loadVideoReferences(user.UID, request, schema)
+	if err != nil {
+		return ai.VideoRequest{}, err
+	}
+	result := ai.VideoRequest{
+		Mode: request.Mode, Prompt: request.Prompt, Seconds: strconv.Itoa(request.Seconds),
+		Size: request.Size, Resolution: request.Resolution, GenerateAudio: request.GenerateAudio,
+	}
+	signed := make(map[string]string, len(refs.media))
+	for id, item := range refs.media {
+		url, err := videoReferenceURL(ctx, refs.store, item.ObjectKey)
+		if err != nil {
+			return ai.VideoRequest{}, err
+		}
+		signed[id] = url
+	}
+	for _, id := range request.ImageMediaIDs {
+		result.ImageURLs = append(result.ImageURLs, signed[id])
+	}
+	for _, id := range request.VideoMediaIDs {
+		result.VideoURLs = append(result.VideoURLs, signed[id])
+	}
+	return result, nil
 }
 
 func GetVideoGenerationTaskByClient(ctx context.Context, client string) (VideoTaskView, error) {

@@ -44,7 +44,7 @@ func registerMaiziImageModel(definition *maiziImageModel) {
 	if definition.FixedModel == "" {
 		fields = append(fields, ai.ConfigField{Key: "model", Label: "模型名称", Type: "text", Placeholder: definition.ModelPlaceholder, Required: true})
 	}
-	_ = ai.Register(ai.ProviderType{
+	ai.MustRegister(ai.ProviderType{
 		ID: definition.ID, Name: definition.Name,
 		Capabilities:       []ai.Capability{ai.CapabilityImageGenerate, ai.CapabilityImageEdit},
 		ImageRequestSchema: definition.Schema, CanonicalizeImageTaskRequest: definition.Canonicalize,

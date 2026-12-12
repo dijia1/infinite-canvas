@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -23,48 +22,25 @@ const videoPollInterval = 12 * time.Second
 var videoSubmitRetryDelays = [...]time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second}
 
 func videoTaskTimeout() (time.Duration, error) {
-	value := strings.TrimSpace(config.Cfg.AIVideoTaskTimeout)
-	if value == "" {
-		return 30 * time.Minute, nil
-	}
-	d, err := time.ParseDuration(value)
-	if err != nil || d <= 0 {
-		return 0, errors.New("AI_VIDEO_TASK_TIMEOUT 必须是正时长")
-	}
-	return d, nil
+	return generationTimeout("AI_VIDEO_TASK_TIMEOUT", config.Cfg.AIVideoTaskTimeout, defaultGenerationWait)
 }
+
+// A video claim covers a single step, bounded below the repository's two-minute lease.
 func StartVideoTaskWorker(parent context.Context) (func(), error) {
 	if _, err := videoTaskTimeout(); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(parent)
-	var wg sync.WaitGroup
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for ctx.Err() == nil && !workersStopping() {
-				item, found, err := repository.ClaimNextVideoGenerationTask(time.Now().UTC())
-				if err != nil {
-					log.Printf("video task claim failed: %v", err)
-				}
-				if found && err == nil {
-					stepCtx, stop := context.WithTimeout(parent, 90*time.Second)
-					err = processVideoTaskStep(stepCtx, item, time.Now().UTC())
-					stop()
-					if err != nil {
-						log.Printf("video task step failed id=%s: %v", item.ID, err)
-					}
-					continue
-				}
-				if !waitForImageTask(ctx, time.Second) {
-					return
-				}
+	return startGenerationPool(parent, "video", 2, 90*time.Second, time.Second,
+		repository.ClaimNextVideoGenerationTask,
+		func(ctx context.Context, item model.VideoGenerationTask) error {
+			if err := processVideoTaskStep(ctx, item, time.Now().UTC()); err != nil {
+				return fmt.Errorf("task %s: %w", item.ID, err)
 			}
-		}()
-	}
-	return func() { cancel(); wg.Wait() }, nil
+			return nil
+		},
+	), nil
 }
+
 func processVideoTaskStep(ctx context.Context, item model.VideoGenerationTask, current time.Time) error {
 	release := func(updates map[string]any) error {
 		if updates["attempts"] == 0 {
@@ -79,6 +55,10 @@ func processVideoTaskStep(ctx context.Context, item model.VideoGenerationTask, c
 			updates["next_poll_at"] = current.Add(videoPollInterval)
 		}
 		return repository.UpdateClaimedVideoTask(item, updates)
+	}
+	// A recorded receipt wins over a stale local stage after recovery.
+	if item.ProviderTaskID != "" && (item.Status == model.VideoTaskSubmitting || item.Status == model.VideoTaskQueued) {
+		return release(map[string]any{"status": model.VideoTaskRunning, "attempts": 0, "next_poll_at": current})
 	}
 	// Submission ambiguity takes precedence over an elapsed waiting deadline.
 	if item.Status == model.VideoTaskSubmitting && item.ProviderTaskID == "" {
@@ -127,7 +107,7 @@ func processVideoTaskStep(ctx context.Context, item model.VideoGenerationTask, c
 			return err
 		}
 		started := time.Now()
-		task, err := provider.CreateVideo(ctx, upstream.VideoRequest)
+		task, err := provider.CreateVideo(ctx, upstream)
 		finished := time.Now()
 		var submission *ai.VideoSubmissionError
 		stage, response := "accepted", task.SubmissionResponse
@@ -145,8 +125,11 @@ func processVideoTaskStep(ctx context.Context, item model.VideoGenerationTask, c
 		}
 		log.Printf("video task submission id=%s attempt=%d stage=%s duration_ms=%d http_status=%d request_id=%q",
 			item.ID, attempt, stage, finished.Sub(started).Milliseconds(), response.HTTPStatus, response.RequestID)
+		if upstreamID != "" {
+			return release(map[string]any{"status": model.VideoTaskRunning, "provider_task_id": upstreamID, "attempts": 0})
+		}
 		if err != nil {
-			if submission != nil && submission.RetryableBeforeSend {
+			if submission != nil && submission.RetryableBeforeSend && !submission.Uncertain {
 				if attempt <= len(videoSubmitRetryDelays) {
 					retryAt := finished.UTC().Add(videoSubmitRetryDelays[attempt-1])
 					if retryAt.Before(item.Deadline) {
@@ -160,10 +143,7 @@ func processVideoTaskStep(ctx context.Context, item model.VideoGenerationTask, c
 			}
 			return release(map[string]any{"status": model.VideoTaskUncertain, "error": "提交结果不确定，请核对供应商任务，系统不会自动重复生成"})
 		}
-		if upstreamID == "" {
-			return release(map[string]any{"status": model.VideoTaskUncertain, "error": "供应商未返回任务 ID，请核对任务"})
-		}
-		return release(map[string]any{"status": model.VideoTaskRunning, "provider_task_id": upstreamID, "attempts": 0})
+		return release(map[string]any{"status": model.VideoTaskUncertain, "error": "供应商未返回任务 ID，请核对任务"})
 	}
 	if item.Status == model.VideoTaskRunning {
 		task, err := provider.GetVideo(ctx, item.ProviderTaskID)
@@ -222,11 +202,12 @@ func retryVideoTask(item model.VideoGenerationTask, current time.Time, message s
 		stage = "save"
 	}
 	attempts := item.Attempts + 1
-	if attempts >= 5 {
+	delay, pause := generationRetry(attempts)
+	if pause {
 		status = model.VideoTaskPaused
 		message += "，请继续检查"
 	}
-	return repository.UpdateClaimedVideoTask(item, map[string]any{"status": status, "attempts": attempts, "error": message, "error_kind": ai.TaskIssueTransient, "error_stage": stage, "lease_until": nil, "claim_id": "", "next_poll_at": current.Add(videoPollInterval * time.Duration(attempts))})
+	return repository.UpdateClaimedVideoTask(item, map[string]any{"status": status, "attempts": attempts, "error": message, "error_kind": ai.TaskIssueTransient, "error_stage": stage, "lease_until": nil, "claim_id": "", "next_poll_at": current.Add(delay)})
 }
 func failVideoTask(item model.VideoGenerationTask, message string) error {
 	if message == "" {

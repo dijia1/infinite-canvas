@@ -96,12 +96,9 @@ func (store *ossImageStore) putVideoFile(ctx context.Context, key string, file *
 	}
 	return store.HeadVersion(ctx, key, oss.ToString(result.VersionId), oss.ToString(result.ETag))
 }
-func videoReferenceURL(ctx context.Context, store imageStore, key string) (string, error) {
-	target, ok := store.(*ossImageStore)
-	if !ok {
-		return "", safeMessageError{message: "视频生成需要 OSS 存储"}
-	}
-	copy := *target
+
+func videoReferenceURL(ctx context.Context, store *ossImageStore, key string) (string, error) {
+	copy := *store
 	copy.ttl = 2 * time.Hour
 	url, _, err := copy.SignedURL(ctx, key, "")
 	return url, err

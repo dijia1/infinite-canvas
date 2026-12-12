@@ -86,7 +86,7 @@ func TestAPIMartHappyWanRejectsUnavailableOptions(t *testing.T) {
 		t.Fatal("invalid HappyWan request was sent upstream")
 		return nil, nil
 	})
-	provider.model, provider.schema = apimartHappyWanModel, &apimartHappyWanSchema
+	provider.apimartVideoDefinition = apimartHappyWan
 	for _, tc := range []struct {
 		name string
 		edit func(*ai.VideoRequest)

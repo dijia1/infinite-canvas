@@ -8,186 +8,47 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/basketikun/infinite-canvas/ai"
 )
 
 const apimartVideoBaseURL = "https://api.apimart.ai/v1"
-const apimartSeedance20MiniModel = "seedance-2.0-mini"
-const apimartSeedance25Model = "seedance-2.5"
-const apimartMagi2Model = "magi-2"
-const apimartHappyWanModel = "happywan"
-
-var apimartSeedance20MiniSchema = ai.VideoRequestSchema{
-	Resolutions:       []ai.ImageRequestFieldOption{{Value: "480p", Label: "480p"}, {Value: "720p", Label: "720p"}},
-	AspectRatios:      []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive"},
-	DefaultResolution: "480p", DefaultAspectRatio: "9:16",
-	MinDuration: 4, MaxDuration: 15, DefaultDuration: 5,
-	MaxReferenceImages: 9, MaxReferenceVideos: 3,
-	ReferenceVideoTotalDuration: &ai.VideoReferenceDurationRange{MinExclusive: 1.8, MaxExclusive: 15.2},
-	SupportsAudio:               true, DefaultGenerateAudio: true,
-}
-
-var apimartSeedance25Schema = ai.VideoRequestSchema{
-	Resolutions:       []ai.ImageRequestFieldOption{{Value: "480p", Label: "480p"}, {Value: "720p", Label: "720p"}, {Value: "1080p", Label: "1080p"}},
-	AspectRatios:      []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive"},
-	DefaultResolution: "720p", DefaultAspectRatio: "16:9",
-	MinDuration: 4, MaxDuration: 30, DefaultDuration: 5,
-	MaxReferenceImages: 30, MaxReferenceVideos: 10, MinReferenceVideoDuration: 2, MaxReferenceVideoDuration: 30,
-	SupportsAudio: true, DefaultGenerateAudio: true, SupportsDraft: true, FinalOnlyResolution: "1080p",
-}
-
-var apimartMagi2Schema = ai.VideoRequestSchema{
-	Resolutions:       []ai.ImageRequestFieldOption{{Value: "1080p", Label: "1080p"}},
-	AspectRatios:      []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"},
-	DefaultResolution: "1080p", DefaultAspectRatio: "9:16",
-	MinDuration: 4, MaxDuration: 30, DefaultDuration: 5,
-	MaxReferenceImages: 10, MaxReferenceVideos: 5, MinReferenceVideoDuration: 2, MaxReferenceVideoDuration: 30,
-	SupportsAudio: true, DefaultGenerateAudio: true,
-}
-
-var apimartHappyWanSchema = ai.VideoRequestSchema{
-	Resolutions:       []ai.ImageRequestFieldOption{{Value: "480p", Label: "480p"}, {Value: "720p", Label: "720p"}, {Value: "1080p", Label: "1080p"}},
-	AspectRatios:      []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive"},
-	DefaultResolution: "720p", DefaultAspectRatio: "16:9",
-	// Longer outputs need a live check against the app's video storage limit.
-	MinDuration: 2, MaxDuration: 30, DefaultDuration: 5,
-	MaxReferenceImages: 40, MaxReferenceVideos: 10, MaxReferenceMedia: 40,
-	MinReferenceVideoDuration: 2, MaxReferenceVideoDuration: 45,
-	BillReferenceVideoDuration: true, SupportsAudio: true, DefaultGenerateAudio: true,
-}
 
 type apimartVideoProvider struct {
+	apimartVideoDefinition
 	apiKey string
 	client *http.Client
-	model  string
-	schema *ai.VideoRequestSchema
 }
 
 func init() {
-	registerAPIMartVideo("apimart-video-seedance-2-0-mini", "Seedance 2.0 Mini（APIMart）", apimartSeedance20MiniModel, &apimartSeedance20MiniSchema)
-	registerAPIMartVideo("apimart-video-seedance-2-5", "Seedance 2.5（APIMart）", apimartSeedance25Model, &apimartSeedance25Schema)
-	registerAPIMartVideo("apimart-video-magi-2", "MAGI-2（APIMart）", apimartMagi2Model, &apimartMagi2Schema)
-	registerAPIMartVideo("apimart-video-happywan", "HappyWan（APIMart）", apimartHappyWanModel, &apimartHappyWanSchema)
-}
-
-func registerAPIMartVideo(id, name, model string, schema *ai.VideoRequestSchema) {
-	_ = ai.Register(ai.ProviderType{
-		ID: id, Name: name,
-		Capabilities: []ai.Capability{ai.CapabilityVideoGenerate}, VideoRequestSchema: schema,
-		ConfigFields: []ai.ConfigField{{Key: "apiKey", Label: "API Key", Type: "password", Required: true}},
-		New: func(raw json.RawMessage) (ai.Provider, error) {
-			var config struct {
-				APIKey string `json:"apiKey"`
-			}
-			if err := json.Unmarshal(raw, &config); err != nil {
-				return nil, fmt.Errorf("APIMart 视频供应商配置无效")
-			}
-			key := strings.TrimSpace(config.APIKey)
-			if key == "" {
-				return nil, fmt.Errorf("请填写 APIMart API Key")
-			}
-			return &apimartVideoProvider{apiKey: key, client: newVideoHTTPClient(), model: model, schema: schema}, nil
-		},
-	})
+	for _, definition := range []apimartVideoDefinition{apimartMini, apimartSeedance25, apimartMagi2, apimartHappyWan} {
+		ai.MustRegister(ai.ProviderType{
+			ID: definition.id, Name: definition.name,
+			Capabilities: []ai.Capability{ai.CapabilityVideoGenerate}, VideoRequestSchema: definition.schema,
+			ConfigFields: []ai.ConfigField{{Key: "apiKey", Label: "API Key", Type: "password", Required: true}},
+			New: func(raw json.RawMessage) (ai.Provider, error) {
+				var config struct {
+					APIKey string `json:"apiKey"`
+				}
+				if err := json.Unmarshal(raw, &config); err != nil {
+					return nil, fmt.Errorf("APIMart 视频供应商配置无效")
+				}
+				key := strings.TrimSpace(config.APIKey)
+				if key == "" {
+					return nil, fmt.Errorf("请填写 APIMart API Key")
+				}
+				return &apimartVideoProvider{apiKey: key, client: newVideoHTTPClient(), apimartVideoDefinition: definition}, nil
+			},
+		})
+	}
 }
 
 func (p *apimartVideoProvider) CreateVideo(ctx context.Context, request ai.VideoRequest) (ai.VideoTask, error) {
-	schema := p.schema
-	if request.Mode != "" && !schema.SupportsDraft {
-		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "当前模型只支持普通视频生成"}
+	body, err := p.requestBody(request)
+	if err != nil {
+		return ai.VideoTask{}, err
 	}
-	switch request.Mode {
-	case "final":
-		if request.Resolution != "1080p" || !videoRequestID.MatchString(request.DraftTaskID) {
-			return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "正式片需要有效的 APIMart 样片任务和 1080p 分辨率"}
-		}
-		// APIMart inherits generation parameters from the draft. Including any
-		// of those fields in the final request causes a synchronous rejection.
-		body, _ := json.Marshal(map[string]string{
-			"model": p.model, "draft_task_id": request.DraftTaskID, "resolution": "1080p", "output_format": "mp4",
-		})
-		return p.submitVideo(ctx, body, "")
-	case "draft":
-		if request.Resolution != "480p" {
-			return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "样片必须使用 480p"}
-		}
-	case "":
-		if schema.IsFinalOnlyResolution(request.Resolution) {
-			return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "1080p 仅用于从样片生成正式片"}
-		}
-	default:
-		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "视频生成模式无效"}
-	}
-	if request.DraftTaskID != "" {
-		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "只有正式片可以引用样片任务"}
-	}
-	duration, err := strconv.Atoi(request.Seconds)
-	if err != nil || duration < schema.MinDuration || duration > schema.MaxDuration {
-		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: fmt.Sprintf("视频时长必须为 %d 至 %d 秒整数", schema.MinDuration, schema.MaxDuration)}
-	}
-	if !schema.AllowsAspectRatio(request.Size) || !schema.AllowsResolution(request.Resolution) || strings.TrimSpace(request.Prompt) == "" {
-		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "请填写视频提示词并选择当前模型支持的比例和分辨率"}
-	}
-	if p.model == apimartMagi2Model && utf8.RuneCountInString(request.Prompt) > 15000 {
-		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "MAGI-2 提示词最多 15000 个字符"}
-	}
-	if len(request.ImageURLs) > schema.MaxReferenceImages || len(request.VideoURLs) > schema.MaxReferenceVideos || len(request.References) > 0 {
-		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: fmt.Sprintf("最多支持 %d 张参考图和 %d 段参考视频，素材须通过远端地址传入", schema.MaxReferenceImages, schema.MaxReferenceVideos)}
-	}
-	if schema.MaxReferenceMedia > 0 && len(request.ImageURLs)+len(request.VideoURLs) > schema.MaxReferenceMedia {
-		return ai.VideoTask{}, &ai.VideoSubmissionError{Message: fmt.Sprintf("参考图片和视频合计最多 %d 个", schema.MaxReferenceMedia)}
-	}
-	for _, group := range [][]string{request.ImageURLs, request.VideoURLs} {
-		for _, address := range group {
-			u, err := url.Parse(address)
-			if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil {
-				return ai.VideoTask{}, &ai.VideoSubmissionError{Message: "参考素材地址无效"}
-			}
-		}
-	}
-	payload := struct {
-		Model          string   `json:"model"`
-		Prompt         string   `json:"prompt"`
-		Duration       int      `json:"duration"`
-		Size           string   `json:"size,omitempty"`
-		AspectRatio    string   `json:"aspect_ratio,omitempty"`
-		Resolution     string   `json:"resolution"`
-		GenerateAudio  *bool    `json:"generate_audio,omitempty"`
-		Audio          *bool    `json:"audio,omitempty"`
-		ImageURLs      []string `json:"image_urls,omitempty"`
-		VideoURLs      []string `json:"video_urls,omitempty"`
-		GenerationType string   `json:"generation_type,omitempty"`
-		ReferenceType  string   `json:"omni_reference_task_type,omitempty"`
-		OutputFormat   string   `json:"output_format,omitempty"`
-		Draft          bool     `json:"draft,omitempty"`
-	}{
-		Model: p.model, Prompt: request.Prompt, Duration: duration, Size: request.Size,
-		Resolution: request.Resolution, GenerateAudio: &request.GenerateAudio, ImageURLs: request.ImageURLs,
-		VideoURLs: request.VideoURLs, Draft: request.Mode == "draft",
-	}
-	if p.model == apimartMagi2Model {
-		payload.Size, payload.AspectRatio = "", request.Size
-	}
-	if p.model == apimartSeedance25Model {
-		payload.OutputFormat = "mp4"
-	}
-	if p.model != apimartSeedance20MiniModel && len(request.ImageURLs)+len(request.VideoURLs) > 0 {
-		payload.ReferenceType = "reference"
-	}
-	if p.model == apimartHappyWanModel {
-		payload.Size, payload.AspectRatio = "", request.Size
-		payload.Resolution = strings.ToUpper(request.Resolution)
-		payload.Audio, payload.GenerateAudio = &request.GenerateAudio, nil
-		// With only image_urls, APIMart otherwise interprets images as frames.
-		if len(request.ImageURLs) > 0 {
-			payload.GenerationType = "reference"
-		}
-	}
-	body, _ := json.Marshal(payload)
 	return p.submitVideo(ctx, body, request.Prompt)
 }
 

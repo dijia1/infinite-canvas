@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/basketikun/infinite-canvas/ai"
@@ -16,16 +15,12 @@ import (
 )
 
 const (
-	imageTaskPollInterval       = 2 * time.Second
-	imageTaskFailureRetryBase   = 12 * time.Second
-	defaultImageTaskTimeout     = 3 * time.Minute
-	defaultImageTaskWaitTimeout = 30 * time.Minute
-	imageTaskMaxPollFailures    = 5
-	imageTaskLeaseDuration      = 45 * time.Second
-	imageTaskLeaseInterval      = 10 * time.Second
-	imageTaskRetention          = 30 * 24 * time.Hour
-	imageTaskSignedURLTTL       = 2*time.Hour + 10*time.Minute
-	imageTaskMinURLLifetime     = 2 * time.Hour
+	imageTaskPollInterval   = 2 * time.Second
+	imageTaskLeaseDuration  = 45 * time.Second
+	imageTaskLeaseInterval  = 10 * time.Second
+	imageTaskRetention      = 30 * 24 * time.Hour
+	imageTaskSignedURLTTL   = 2*time.Hour + 10*time.Minute
+	imageTaskMinURLLifetime = 2 * time.Hour
 )
 
 func parseImageTaskWorkerConcurrency(value int) (int, error) {
@@ -39,27 +34,11 @@ func parseImageTaskWorkerConcurrency(value int) (int, error) {
 }
 
 func parseImageTaskTimeout(value string) (time.Duration, error) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return defaultImageTaskTimeout, nil
-	}
-	timeout, err := time.ParseDuration(value)
-	if err != nil || timeout <= 0 {
-		return 0, errors.New("AI_IMAGE_TASK_TIMEOUT 必须是大于 0 的有效时间，例如 10m")
-	}
-	return timeout, nil
+	return generationTimeout("AI_IMAGE_TASK_TIMEOUT", value, 3*time.Minute)
 }
 
 func imageTaskWaitTimeout() (time.Duration, error) {
-	value := strings.TrimSpace(config.Cfg.AIImageTaskWaitTimeout)
-	if value == "" {
-		return defaultImageTaskWaitTimeout, nil
-	}
-	timeout, err := time.ParseDuration(value)
-	if err != nil || timeout <= 0 {
-		return 0, errors.New("AI_IMAGE_TASK_WAIT_TIMEOUT 必须是大于 0 的有效时间，例如 30m")
-	}
-	return timeout, nil
+	return generationTimeout("AI_IMAGE_TASK_WAIT_TIMEOUT", config.Cfg.AIImageTaskWaitTimeout, defaultGenerationWait)
 }
 
 func imageTaskDeadline(item model.ImageGenerationTask) (time.Time, error) {
@@ -95,59 +74,19 @@ func StartImageTaskWorker(parent context.Context) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(parent)
-	var waitGroup sync.WaitGroup
-	waitGroup.Add(1)
-	go func() {
-		defer waitGroup.Done()
-		runImageTaskPreparer(ctx, parent, concurrency)
-	}()
-	for index := 0; index < concurrency; index++ {
-		waitGroup.Add(1)
-		go func(workerID int) {
-			defer waitGroup.Done()
-			runImageTaskWorker(ctx, parent, workerID, timeout)
-		}(index + 1)
+	claim := func(current time.Time) (model.ImageGenerationTask, bool, error) {
+		return repository.ClaimNextImageGenerationTask(current, imageTaskLeaseDuration)
 	}
-	waitGroup.Add(1)
-	go func() {
-		defer waitGroup.Done()
-		runImageTaskRetention(ctx, parent)
-	}()
-	var stopOnce sync.Once
-	return func() {
-		stopOnce.Do(func() {
-			cancel()
-			waitGroup.Wait()
-		})
-	}, nil
-}
-
-func runImageTaskWorker(ctx, execution context.Context, workerID int, timeout time.Duration) {
-	for {
-		if ctx.Err() != nil || workersStopping() {
-			return
-		}
-		item, claimed, err := repository.ClaimNextImageGenerationTask(time.Now().UTC(), imageTaskLeaseDuration)
-		if err != nil {
-			log.Printf("image task worker %d claim failed: %v", workerID, err)
-			if !waitForImageTask(ctx, time.Second) {
-				return
-			}
-			continue
-		}
-		if !claimed {
-			if !waitForImageTask(ctx, 500*time.Millisecond) {
-				return
-			}
-			continue
-		}
-		workerContext, cancel := context.WithTimeout(execution, timeout)
-		stopLease := startImageTaskLeaseHeartbeat(workerContext, item)
-		executeImageTask(workerContext, item)
-		stopLease()
-		cancel()
+	execute := func(ctx context.Context, item model.ImageGenerationTask) error {
+		stopLease := startImageTaskLeaseHeartbeat(ctx, item)
+		defer stopLease()
+		executeImageTask(ctx, item)
+		return nil
 	}
+	return startGenerationPool(parent, "image", concurrency, timeout, 500*time.Millisecond, claim, execute,
+		func(ctx context.Context) { runImageTaskPreparer(ctx, parent, concurrency) },
+		func(ctx context.Context) { runImageTaskRetention(ctx, parent) },
+	), nil
 }
 
 func startImageTaskLeaseHeartbeat(ctx context.Context, item model.ImageGenerationTask) func() {
@@ -182,17 +121,6 @@ func maintainImageTaskLease(ctx context.Context, interval time.Duration, renew f
 				return
 			}
 		}
-	}
-}
-
-func waitForImageTask(ctx context.Context, duration time.Duration) bool {
-	timer := time.NewTimer(duration)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
 	}
 }
 
@@ -370,7 +298,7 @@ func executeImageTask(ctx context.Context, item model.ImageGenerationTask) {
 		}
 		item.PollFailures = 0
 		item.ErrorKind, item.ErrorStage = "", ""
-		if !waitForImageTask(ctx, imageTaskPollInterval) {
+		if !waitForWorker(ctx, imageTaskPollInterval) {
 			releaseImageTask(item, "图片任务等待中断，系统将继续查询原任务", false)
 			return
 		}
@@ -565,14 +493,15 @@ func releaseImageTask(item model.ImageGenerationTask, message string, failure bo
 		pauseImageTask(item, "图片任务等待超时，可继续检查原任务")
 		return
 	}
-	if item.PollFailures >= imageTaskMaxPollFailures {
+	delay, pause := generationRetry(item.PollFailures)
+	if !failure {
+		// A shutdown preserves the retry budget without adding backoff.
+		delay = imageTaskPollInterval
+	}
+	if pause {
 		reason, _, _ := strings.Cut(message, "，系统将")
 		pauseImageTask(item, reason+"，已暂停，可继续检查原任务")
 		return
-	}
-	delay := imageTaskPollInterval
-	if failure {
-		delay = imageTaskFailureRetryBase * time.Duration(item.PollFailures)
 	}
 	if err := repository.UpdateClaimedImageGenerationTask(item, map[string]any{
 		"status": model.ImageTaskRunning, "error_message": message, "error_kind": item.ErrorKind, "error_stage": item.ErrorStage, "claim_id": "", "lease_until": current.Add(delay), "poll_failures": item.PollFailures, "updated_at": current.Format(time.RFC3339Nano),

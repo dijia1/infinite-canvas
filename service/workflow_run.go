@@ -486,7 +486,11 @@ func validateWorkflowRunInputs(ctx context.Context, user PortalUser, graph model
 	if err := validateWorkflowMediaIDsDistinct(graph); err != nil {
 		return err
 	}
-	if err := validateWorkflowInputMedia(user, graph); err != nil {
+	media, err := repository.GetMediaWithVisibility(workflowGraphMediaIDs(graph))
+	if err != nil {
+		return err
+	}
+	if err := validateWorkflowInputMedia(user, graph, media); err != nil {
 		return err
 	}
 	validationOutputs := []model.WorkflowOutputExecution{}
@@ -514,7 +518,7 @@ func validateWorkflowRunInputs(ctx context.Context, user PortalUser, graph model
 		case model.WorkflowNodeImageGeneration:
 			err = validateWorkflowImageNode(settings.AI, node, resolved)
 		case model.WorkflowNodeVideoGeneration:
-			err = validateWorkflowVideoNode(ctx, settings.AI, graph, node, resolved)
+			err = validateWorkflowVideoNode(ctx, settings.AI, graph, node, resolved, media)
 		}
 		if err != nil {
 			return err
@@ -553,26 +557,17 @@ func validateWorkflowMediaIDsDistinct(graph model.WorkflowGraph) error {
 	return nil
 }
 
-func validateWorkflowInputMedia(user PortalUser, graph model.WorkflowGraph) error {
+func validateWorkflowInputMedia(user PortalUser, graph model.WorkflowGraph, inputs map[string]repository.MediaWithVisibility) error {
 	for _, node := range graph.Nodes {
 		if (node.Type != model.WorkflowNodeImageInput && node.Type != model.WorkflowNodeVideoInput) || node.MediaID == "" {
 			continue
 		}
-		media, found, err := repository.GetMedia(node.MediaID)
-		if err != nil {
-			return err
-		}
+		media, found := inputs[node.MediaID]
 		if !found || media.CleanupStatus != model.MediaCleanupActive {
 			return workflowValidationError{message: "流程输入素材不存在或正在删除"}
 		}
-		if media.OwnerUID != user.UID {
-			_, public, err := repository.GetPublicImageByMediaID(node.MediaID)
-			if err != nil {
-				return err
-			}
-			if !public || node.Type == model.WorkflowNodeVideoInput {
-				return workflowValidationError{message: "无权使用流程输入素材"}
-			}
+		if media.OwnerUID != user.UID && (!media.Public || node.Type == model.WorkflowNodeVideoInput) {
+			return workflowValidationError{message: "无权使用流程输入素材"}
 		}
 		if node.Type == model.WorkflowNodeImageInput && !strings.HasPrefix(media.ContentType, "image/") || node.Type == model.WorkflowNodeVideoInput && media.ContentType != "video/mp4" {
 			return workflowValidationError{message: "流程输入素材类型不匹配"}
@@ -619,7 +614,7 @@ func validateWorkflowImageNode(settings model.AISettings, node model.WorkflowNod
 	return nil
 }
 
-func validateWorkflowVideoNode(ctx context.Context, settings model.AISettings, graph model.WorkflowGraph, node model.WorkflowNode, resolved workflowResolvedInputs) error {
+func validateWorkflowVideoNode(ctx context.Context, settings model.AISettings, graph model.WorkflowGraph, node model.WorkflowNode, resolved workflowResolvedInputs, media map[string]repository.MediaWithVisibility) error {
 	store, err := newImageStore()
 	if err != nil {
 		return err
@@ -659,7 +654,7 @@ func validateWorkflowVideoNode(ctx context.Context, settings model.AISettings, g
 		return workflowRunValidationError(err, "视频生成节点参数无效")
 	}
 	schema := configuredVideoRequestSchema(provider, typeInfo)
-	seconds, err := workflowVideoReferenceSeconds(graph, node.ID, schema)
+	seconds, err := workflowVideoReferenceSeconds(graph, node.ID, schema, media)
 	if err != nil {
 		return err
 	}
@@ -680,7 +675,7 @@ func workflowRunValidationError(err error, fallback string) error {
 	return workflowValidationError{message: fallback}
 }
 
-func workflowVideoReferenceSeconds(graph model.WorkflowGraph, targetNodeID string, schema *ai.VideoRequestSchema) (decimal.Decimal, error) {
+func workflowVideoReferenceSeconds(graph model.WorkflowGraph, targetNodeID string, schema *ai.VideoRequestSchema, inputs map[string]repository.MediaWithVisibility) (decimal.Decimal, error) {
 	nodes := map[string]model.WorkflowNode{}
 	for _, node := range graph.Nodes {
 		nodes[node.ID] = node
@@ -691,26 +686,15 @@ func workflowVideoReferenceSeconds(graph model.WorkflowGraph, targetNodeID strin
 			continue
 		}
 		source := nodes[connection.SourceNodeID]
-		var duration float64
 		switch source.Type {
 		case model.WorkflowNodeVideoInput:
-			media, found, err := repository.GetMedia(source.MediaID)
-			if err != nil {
-				return decimal.Zero, err
-			}
-			if !found {
-				return decimal.Zero, workflowValidationError{message: "视频输入素材不存在"}
-			}
-			duration = media.Duration
+			durations = append(durations, inputs[source.MediaID].Duration)
 		case model.WorkflowNodeVideoGeneration:
 			if source.Config == nil || source.Config.Seconds == nil {
 				return decimal.Zero, workflowValidationError{message: "上游视频节点参数无效"}
 			}
-			duration = float64(*source.Config.Seconds)
-		default:
-			continue
+			durations = append(durations, float64(*source.Config.Seconds))
 		}
-		durations = append(durations, duration)
 	}
 	seconds, err := videoReferenceSeconds(schema, durations)
 	return seconds, workflowRunValidationError(err, "参考视频时长无效")

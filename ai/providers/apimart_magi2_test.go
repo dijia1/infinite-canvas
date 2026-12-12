@@ -83,7 +83,7 @@ func TestAPIMartMagi2RejectsInvalidRequestsBeforeSubmit(t *testing.T) {
 		t.Fatal("invalid MAGI-2 request reached APIMart")
 		return nil, nil
 	})
-	provider.model, provider.schema = apimartMagi2Model, &apimartMagi2Schema
+	provider.apimartVideoDefinition = apimartMagi2
 	for _, tc := range []struct {
 		name string
 		edit func(*ai.VideoRequest)

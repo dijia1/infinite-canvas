@@ -1,72 +1,25 @@
-# 系统配置数据结构
+# AI 供应商设置
 
-系统配置保存在 `settings` 表中，目前只使用两行：
+`settings` 表中 `key = ai` 的记录保存全部供应商实例、默认图片和视频模型 ID。版本号在同一行的 `revision` 列。服务内部和已有任务快照仍使用原来的配置格式。无需迁移。
 
-| key | 说明 |
-| --- | --- |
-| `public` | 公开配置，前端可以读取 |
-| `private` | 私有配置，只给后端和管理员使用 |
+## 读取
 
-## public.value
+- `GET /api/settings` 返回可用模型、能力、参数选项及默认值，供画布和工作流使用。
+- `GET /api/admin/ai/provider-types` 返回注册类型。每个 `configFields` 字段声明为 `text` 或 `password`。
+- `GET /api/admin/settings` 和保存成功的响应均使用 `service.AdminSettingsDocument`。顶层包含 `revision` 和 `ai`。后者包含 `providers`、`imageProviderId`、`videoProviderId`。每个实例保留名称、类型、定价、排序、默认选项等业务字段。`config` 只返回声明过的文本参数，`configuredSecrets` 仅列出已配置的密钥字段名。未注册类型和未知字段均不会回传原始配置。
 
-```json
-{
-  "modelChannel": {
-    "availableModels": ["gpt-5.5", "gpt-image-2"],
-    "defaultModel": "gpt-image-2",
-    "defaultImageModel": "gpt-image-2",
-    "defaultVideoModel": "grok-imagine-video",
-    "defaultTextModel": "gpt-5.5",
-    "systemPrompt": ""
-  }
-}
-```
+## 保存
 
-| 字段 | 类型 | 说明 |
+在编辑抽屉点「确认」只修改当前页面的草稿。点击「保存配置」才会通过 `POST /api/admin/settings` 提交完整配置和读取时的版本号。停用默认供应商会同时取消该默认选择。
+
+| 操作 | 实例上的 `secretActions.apiKey` | `config.apiKey` |
 | --- | --- | --- |
-| `availableModels` | string[] | 管理员发布给公开端选择的模型 |
-| `defaultModel` | string | 通用默认模型 |
-| `defaultImageModel` | string | 默认图片模型 |
-| `defaultVideoModel` | string | 默认视频模型 |
-| `defaultTextModel` | string | 默认文本模型 |
-| `systemPrompt` | string | 后端渠道统一使用的系统提示词 |
+| 保留 | `keep` | 不传。只复用同一实例 ID、同一类型的原密钥 |
+| 新增或更换 | `replace` | 必须填写非空新值 |
+| 清除 | `clear` | 不传。必须先停用实例 |
 
-公开端只使用后端 `/api/v1/*` 云端代理，不保存或填写渠道 API Key。图片、视频和文本模型只能从 `availableModels` 中选择。
+服务端以持久化配置为准，忽略客户端提交的 `configuredSecrets`。旧客户端未传操作时，非空值表示更换，空值或省略表示保留。启用实例时仍须具备所有必填密钥。旧版页面若要求重新输入密钥，刷新加载新版页面后即可选择保留。
 
-## private.value
+保存成功后版本加一。读取后发生并发修改时，服务端返回 HTTP 409，数据区只有 `currentRevision`。重新读取配置后再编辑，避免用旧页面覆盖新密钥。
 
-```json
-{
-  "channels": [
-    {
-      "protocol": "openai",
-      "name": "默认渠道",
-      "baseUrl": "https://api.example.com",
-      "apiKey": "sk-xxx",
-      "models": ["gpt-5.5", "gpt-image-2"],
-      "weight": 1,
-      "enabled": true,
-      "remark": ""
-    }
-  ]
-}
-```
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `channels` | object[] | 模型渠道列表 |
-
-`channels` 每项字段：
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `protocol` | string | 协议，当前为 `openai` |
-| `name` | string | 渠道名称 |
-| `baseUrl` | string | OpenAI 兼容接口地址 |
-| `apiKey` | string | 渠道密钥，仅管理员可写，读取时隐藏 |
-| `models` | string[] | 该渠道可用模型 |
-| `weight` | number | 同一模型命中多个渠道时的随机权重 |
-| `enabled` | boolean | 是否启用 |
-| `remark` | string | 备注 |
-
-后端调用模型时，会从已启用、已配置 `baseUrl` 和 `apiKey`、且 `models` 包含目标模型的渠道中选择一个。
+清除只修改供应商当前配置，不改写历史任务快照，也不会撤销上游账号的密钥。已清除密钥的实例需要先重新配置，才能手动恢复原任务查询。恢复时只更新身份凭据，保留原任务的模型和参数。

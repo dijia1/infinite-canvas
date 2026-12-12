@@ -37,7 +37,7 @@ func insertCanvasShareMedia(tx *gorm.DB, project model.CanvasProject, senderUID 
 	if err := lockMediaObjectKeys(tx, keys...); err != nil {
 		return err
 	}
-	current, err := getCanvasShareMedia(tx.Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "media"}}), ids)
+	current, err := getMediaWithVisibility(tx.Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "media"}}), ids)
 	if err != nil {
 		return err
 	}
