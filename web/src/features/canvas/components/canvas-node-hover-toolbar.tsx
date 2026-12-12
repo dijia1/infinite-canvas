@@ -3,7 +3,7 @@
 import { hasCanvasImage } from "./canvas-node-actions";
 
 import { CanvasNodeToolbarShell, CanvasNodeToolbarAction as ToolbarAction } from "@/components/canvas/canvas-node-toolbar-shell";
-import { Brush, Download, Image as ImageIcon, LoaderCircle, Maximize2, Minus, Pencil, Plus, RefreshCw, Scissors, Trash2, Upload, Video, Volume2, VolumeX } from "lucide-react";
+import { Brush, Download, Image as ImageIcon, Maximize2, Minus, Pencil, Plus, RefreshCw, Scissors, Trash2, Upload, Video, Volume2, VolumeX } from "lucide-react";
 import { CanvasNodeType, type CanvasNodeData, type ViewportTransform } from "../types";
 
 type CanvasNodeHoverToolbarProps = {
@@ -86,19 +86,21 @@ export function CanvasNodeHoverToolbar({
             onPointerDown={(event) => event.stopPropagation()}
         >
             {canRetry ? <ToolbarAction title={retryingLocalUpload ? "重新上传" : "重新生成"} label="重试" icon={<RefreshCw className="size-4" />} onClick={() => onRetry(node)} /> : null}
-            {canDeleteLocalUpload ? <ToolbarAction title="删除本地图片" label="删除" icon={<Trash2 className="size-4" />} onClick={() => onDelete(node)} /> : null}
-            {hasImage || hasVideo ? <ToolbarAction disabled={(isImage && downloadBusy) || pendingVideoMute} title={hasVideo ? "下载视频" : "下载图片"} label="下载" icon={<Download className="size-4" />} onClick={() => onDownload(node)} /> : null}
+            {canDeleteLocalUpload ? <ToolbarAction title="删除本地图片" label="删除" icon={<Trash2 className="size-4" />} danger onClick={() => onDelete(node)} /> : null}
+            {hasImage || hasVideo ? <ToolbarAction loading={isImage && downloadBusy} disabled={pendingVideoMute} hint={pendingVideoMute ? "正在处理音轨" : undefined} title={hasVideo ? "下载视频" : "下载图片"} label="下载" icon={<Download className="size-4" />} onClick={() => onDownload(node)} /> : null}
             {isText ? <ToolbarAction title="编辑文本" label="编辑文字" icon={<Pencil className="size-4" />} onClick={() => onEditText(node)} /> : null}
             {isText ? <ToolbarAction title="用文本生图" label="生图" icon={<ImageIcon className="size-4" />} onClick={() => onGenerateImage(node)} /> : null}
             {isText ? <ToolbarAction title="减小字号" label="缩小" icon={<Minus className="size-4" />} onClick={() => onDecreaseFont(node)} /> : null}
             {isText ? <ToolbarAction title="增大字号" label="放大" icon={<Plus className="size-4" />} onClick={() => onIncreaseFont(node)} /> : null}
             {isImage ? <ToolbarAction title={hasImage ? "替换图片" : "上传图片"} label={hasImage ? "替换图片" : "上传图片"} icon={<Upload className="size-4" />} onClick={() => onUpload(node)} /> : null}
             {isVideo ? <ToolbarAction title={hasVideo ? "替换视频" : "上传视频"} label={hasVideo ? "替换视频" : "上传视频"} icon={<Video className="size-4" />} onClick={() => onUpload(node)} /> : null}
-            {canTrimVideo ? <ToolbarAction disabled={pendingVideoMute} title="截取视频" label="截取" icon={<Scissors className="size-4" />} onClick={() => onTrimVideo(node)} /> : null}
+            {canTrimVideo ? <ToolbarAction disabled={pendingVideoMute} hint={pendingVideoMute ? "正在处理音轨" : undefined} title="截取视频" label="截取" icon={<Scissors className="size-4" />} onClick={() => onTrimVideo(node)} /> : null}
             {canTrimVideo && node.metadata?.status !== "error" ? <ToolbarAction
-                disabled={pendingVideoMute || (videoSilent && !canRestoreSound)}
+                loading={pendingVideoMute}
+                disabled={videoSilent && !canRestoreSound}
+                hint={videoSilent && !canRestoreSound ? "没有可恢复的音轨" : undefined}
                 title={videoSoundLabel === "静音" ? "移除视频音轨" : videoSoundLabel} label={videoSoundLabel}
-                icon={pendingVideoMute ? <LoaderCircle className="size-4 animate-spin" /> : canRestoreSound ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
+                icon={canRestoreSound ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
                 onClick={() => onToggleVideoSound(node)}
             /> : null}
             {hasImage ? <ToolbarAction disabled={!imageReady} hint={!imageReady ? (imageError ? "图片加载失败，请重新打开画布" : "图片加载中") : undefined} title="编辑遮罩" label="遮罩" icon={<Brush className="size-4" />} onClick={() => onMask(node)} /> : null}

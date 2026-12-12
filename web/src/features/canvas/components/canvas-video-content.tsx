@@ -1,4 +1,5 @@
 "use client";
+import { CanvasMediaError } from "@/components/canvas/canvas-media-error";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createVideoResourceManager, type VideoResourceLease, type VideoResourceManager } from "../media/video-resource-manager";
 import { useCanvasStore } from "../stores/use-canvas-store";
@@ -472,14 +473,7 @@ export function CanvasVideoContent({ nodeId, mediaId, legacyURL, visible = true,
                         <span className="rounded-full bg-black/75 px-3 py-1 text-xs text-white">视频缓冲中…</span>
                     </div>
                 )}
-                {error && (
-                <div role="alert" className="absolute inset-x-2 top-2 rounded bg-black/80 p-2 text-xs text-white" onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
-                    {error}{" "}
-                    <button type="button" disabled={busy} onClick={() => void begin()} className="ml-2 underline">
-                        {busy ? "重试中…" : "重试"}
-                    </button>
-                </div>
-            )}
+                {error && <CanvasMediaError placement="top" message={error} busy={busy} onRetry={() => void begin()} />}
             </div>
             {showGenerationFooter && (generation?.mode === "draft" || generation?.mode === "final") ? (
                 <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 bg-neutral-900 px-2 py-1.5 text-xs text-white" onPointerDown={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>

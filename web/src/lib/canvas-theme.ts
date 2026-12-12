@@ -28,6 +28,8 @@ export const canvasThemes = {
             itemHover: "#e7e5df",
             activeBg: "#e7e5df",
             activeText: "#292524",
+            danger: "#c62828",
+            shadow: "0 16px 40px rgba(28,25,23,.12)",
         },
     },
     dark: {
@@ -56,6 +58,8 @@ export const canvasThemes = {
             itemHover: "#292524",
             activeBg: "#3a3631",
             activeText: "#f5f5f4",
+            danger: "#f87171",
+            shadow: "0 18px 45px rgba(0,0,0,.32)",
         },
     },
 } as const;

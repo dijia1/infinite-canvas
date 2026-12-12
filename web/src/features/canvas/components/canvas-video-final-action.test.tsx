@@ -1,3 +1,4 @@
+import { CanvasMediaError } from "@/components/canvas/canvas-media-error";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -15,6 +16,7 @@ function setup(loadAccess = async (id: string) => access(id), onGenerateFinal?: 
     const resources = { manager: createVideoResourceManager({ loadAccess }), playback: new Map(), onGenerateFinal, finalActionLabel: "创建正式片步骤" };
     const react = { ...h.hooks, useLayoutEffect: h.hooks.useEffect, createContext: () => ({}), useContext: () => resources };
     const components = sourceModule<{ CanvasVideoFinalAction: typeof CanvasVideoFinalAction; CanvasVideoContent: typeof CanvasVideoContent }>(new URL("./canvas-video-content.tsx", import.meta.url), {
+        "@/components/canvas/canvas-media-error": { CanvasMediaError },
         react,
         "../media/video-resource-manager": { createVideoResourceManager: () => resources.manager },
         "../stores/use-canvas-store": { useCanvasStore: () => undefined },

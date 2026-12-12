@@ -1,5 +1,6 @@
 "use client";
 
+import { CanvasRetryButton } from "./canvas-media-error";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -28,11 +29,7 @@ export function CanvasMediaUploadStatus({ stage, progress = 0, error, onRetry, o
                 <span className="min-w-0 truncate">{failed ? "上传失败" : stage === "verifying" ? "正在完成上传…" : "正在上传"}</span>
                 <div className="pointer-events-auto flex shrink-0 items-center gap-2" onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
                     {!failed && <span>{percent}%</span>}
-                    {failed && onRetry && (
-                        <button type="button" className="rounded border border-current/50 px-1.5 py-0.5 transition hover:bg-white/15" onClick={onRetry}>
-                            重试
-                        </button>
-                    )}
+                    {failed && onRetry && <CanvasRetryButton onRetry={onRetry} />}
                     {onCancel && (
                         <button type="button" className="rounded border border-current/50 px-1.5 py-0.5 transition hover:bg-white/15" onClick={onCancel}>
                             取消上传

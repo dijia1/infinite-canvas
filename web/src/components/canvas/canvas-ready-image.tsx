@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { RefreshCw } from "lucide-react";
+import { CanvasMediaError } from "./canvas-media-error";
 
 type Props = {
     src?: string;
@@ -79,17 +79,16 @@ export function CanvasReadyImage({ src, alt, className = "object-contain", loadi
                 />
             ))}
             {hasError ? errorFallback ?? (
-                <div role="alert" className={`absolute flex items-center justify-center gap-2 bg-stone-100/90 px-3 text-center text-xs text-stone-600 dark:bg-stone-900/90 dark:text-stone-300 ${displayed ? "inset-x-2 bottom-2 rounded py-2" : "inset-0 flex-col"}`}>
-                    <span>图片加载失败</span>
-                    <button type="button" className="inline-flex items-center gap-1 rounded border px-2 py-1" onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => {
-                        event.stopPropagation();
+                <CanvasMediaError
+                    message="图片加载失败"
+                    placement={displayed ? "bottom" : "cover"}
+                    retryLabel="重新加载"
+                    onRetry={() => {
                         setFailed(undefined);
-                        setAttempt((value) => value + 1);
+                        setAttempt(value => value + 1);
                         onRetry?.();
-                    }}>
-                        <RefreshCw className="size-3" />重新加载
-                    </button>
-                </div>
+                    }}
+                />
             ) : !displayed ? loading ?? (
                 <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-stone-100 text-stone-500 dark:bg-stone-900 dark:text-stone-400">
                     <span className="size-10 animate-spin rounded-full border-2 border-current border-t-transparent opacity-60" />

@@ -384,3 +384,11 @@
 @media (prefers-reduced-motion: reduce) {
     [data-config-form] .canvas-config-view-transition { animation: none; }
 }
+
+.canvas-tool-group + .canvas-tool-group::before {
+    content: "";
+    margin: 0 4px;
+    height: 24px;
+    width: 1px;
+    background: var(--tool-divider);
+}

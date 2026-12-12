@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import { Compass, Focus, HelpCircle } from "lucide-react";
 import { useState } from "react";
-import { Button, Modal, Tooltip } from "antd";
+import { Modal, Tooltip } from "antd";
 
+import { CanvasDock, CanvasToolButton } from "./canvas-tools";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 
@@ -20,25 +21,12 @@ export function CanvasZoomControls({ frameShortcuts = false, viewing = false, sc
     const [shortcutsOpen, setShortcutsOpen] = useState(false);
     const colorTheme = useThemeStore((state) => state.theme);
     const theme = canvasThemes[colorTheme];
-    const dockStyle = { background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.item, boxShadow: colorTheme === "dark" ? "0 18px 45px rgba(0,0,0,.32)" : "0 16px 40px rgba(28,25,23,.12)" };
-    const activeStyle = { background: theme.toolbar.activeBg, color: theme.toolbar.activeText };
 
     return (
         <div className="absolute bottom-5 left-5 z-50" onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
-            <div className="flex h-14 items-center gap-1 rounded-xl border px-2 shadow-lg backdrop-blur" style={dockStyle}>
-                <Tooltip title={isMiniMapOpen ? "关闭小地图" : "打开小地图"}>
-                    <Button
-                        type="text"
-                        className="!h-8 !w-8 !min-w-8 !p-0"
-                        style={isMiniMapOpen ? activeStyle : { color: theme.toolbar.item }}
-                        icon={<Compass className="size-4" />}
-                        onClick={onToggleMiniMap}
-                        aria-label={isMiniMapOpen ? "关闭小地图" : "打开小地图"}
-                    />
-                </Tooltip>
-                <Tooltip title="重置视图">
-                    <Button type="text" className="!h-8 !w-8 !min-w-8 !p-0" style={{ color: theme.toolbar.item }} icon={<Focus className="size-4" />} onClick={onReset} aria-label="重置视图" />
-                </Tooltip>
+            <CanvasDock label="视图控制">
+                <CanvasToolButton title={isMiniMapOpen ? "关闭小地图" : "打开小地图"} active={isMiniMapOpen} icon={<Compass className="size-4" />} onClick={onToggleMiniMap} />
+                <CanvasToolButton title="重置视图" icon={<Focus className="size-4" />} onClick={onReset} />
                 <Tooltip title="放大/缩小画布">
                     <input
                         type="range"
@@ -55,23 +43,23 @@ export function CanvasZoomControls({ frameShortcuts = false, viewing = false, sc
                 <span className="w-10 text-right text-xs tabular-nums" style={{ color: theme.node.muted }}>
                     {Math.round(scale * 100)}%
                 </span>
-                <Tooltip title="快捷键">
-                    <Button type="text" className="!h-8 !w-8 !min-w-8 !p-0" style={shortcutsOpen ? activeStyle : { color: theme.toolbar.item }} icon={<HelpCircle className="size-4" />} onClick={() => setShortcutsOpen(true)} aria-label="快捷键" />
-                </Tooltip>
-            </div>
+                <CanvasToolButton title="快捷键" active={shortcutsOpen} icon={<HelpCircle className="size-4" />} onClick={() => setShortcutsOpen(true)} />
+            </CanvasDock>
             <Modal title="快捷键" open={shortcutsOpen} onCancel={() => setShortcutsOpen(false)} footer={null} centered>
                 <div className="space-y-3 border-t pt-4 text-sm" style={{ borderColor: theme.node.stroke }}>
                     <Shortcut label={viewing ? "空白处拖动" : "中键 / 空格 + 空白处拖动"} value="平移视图" />
                     <Shortcut label="滚轮" value="缩放画布" />
-                    {!viewing ? <>
-                    <Shortcut label="空白处左键拖动" value="框选多个节点" />
-                    <Shortcut label="Ctrl + 空白处划线" value="切断连线" />
-                    <Shortcut label="Ctrl / Cmd + Z" value="撤销（Shift + Z 重做）" />
-                    <Shortcut label="Shift / Ctrl / Cmd + 点击" value="追加选择节点" />
-                    <Shortcut label="Ctrl / Cmd + C / V" value="复制 / 粘贴节点" />
-                    {frameShortcuts ? <Shortcut label="Alt + 拖动" value="移出所属包裹框" /> : null}
-                    <Shortcut label="Delete / Backspace" value="删除选中" />
-                    </> : null}
+                    {!viewing ? (
+                        <>
+                            <Shortcut label="空白处左键拖动" value="框选多个节点" />
+                            <Shortcut label="Ctrl + 空白处划线" value="切断连线" />
+                            <Shortcut label="Ctrl / Cmd + Z" value="撤销（Shift + Z 重做）" />
+                            <Shortcut label="Shift / Ctrl / Cmd + 点击" value="追加选择节点" />
+                            <Shortcut label="Ctrl / Cmd + C / V" value="复制 / 粘贴节点" />
+                            {frameShortcuts ? <Shortcut label="Alt + 拖动" value="移出所属包裹框" /> : null}
+                            <Shortcut label="Delete / Backspace" value="删除选中" />
+                        </>
+                    ) : null}
                 </div>
             </Modal>
         </div>

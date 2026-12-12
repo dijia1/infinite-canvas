@@ -3,7 +3,7 @@
 import { Image as ImageIcon, Video } from "lucide-react";
 
 import { CanvasVideoContent } from "@/features/canvas/components/canvas-video-content";
-import { CanvasReadyImage } from "@/components/canvas-ready-image";
+import { CanvasReadyImage } from "@/components/canvas/canvas-ready-image";
 
 export function WorkflowMediaPreview({
     nodeId,

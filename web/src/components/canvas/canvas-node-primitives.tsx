@@ -1,13 +1,13 @@
 "use client";
 
-import type { CSSProperties, HTMLAttributes, MouseEvent, PointerEvent } from "react";
+import type { ComponentProps, CSSProperties, HTMLAttributes, MouseEvent, PointerEvent } from "react";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 
 import type { CanvasResizeCorner } from "@/lib/canvas-resize";
 export type { CanvasResizeCorner } from "@/lib/canvas-resize";
-export const canvasResizeCorners: CanvasResizeCorner[] = ["top-left", "top-right", "bottom-left", "bottom-right"];
+const canvasResizeCorners: CanvasResizeCorner[] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 export const canvasNodeSelectionColor = "#2f80ff";
 
 // Draw inside the card so overview paint containment cannot clip the selection.
@@ -60,6 +60,10 @@ export function CanvasResizeHandle({
             onPointerDown={onPointerDown ? (event) => onPointerDown(event, corner) : undefined}
         />
     );
+}
+
+export function CanvasResizeHandles(props: Omit<ComponentProps<typeof CanvasResizeHandle>, "corner">) {
+    return canvasResizeCorners.map(corner => <CanvasResizeHandle key={corner} corner={corner} {...props} />);
 }
 
 export function CanvasConnectionHandle({

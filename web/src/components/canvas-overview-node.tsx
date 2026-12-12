@@ -2,7 +2,7 @@ import type { MouseEventHandler, PointerEventHandler, ReactNode } from "react";
 
 import type { Position } from "@/features/canvas/types";
 import { CanvasNodeSelectionOutline } from "@/components/canvas/canvas-node-primitives";
-import { CanvasReadyImage } from "./canvas-ready-image";
+import { CanvasReadyImage } from "@/components/canvas/canvas-ready-image";
 
 type CanvasOverviewNodeProps = {
     nodeId: string;

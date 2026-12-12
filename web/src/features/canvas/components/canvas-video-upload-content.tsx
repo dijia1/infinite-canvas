@@ -1,7 +1,7 @@
 "use client";
 import type { LocalVideoUploadView } from "../media/canvas-local-video-upload-controller";
 import { CanvasVideoContent } from "./canvas-video-content";
-import { CanvasMediaUploadStatus } from "./canvas-media-upload-status";
+import { CanvasMediaUploadStatus } from "@/components/canvas/canvas-media-upload-status";
 
 export function CanvasVideoUploadContent({ nodeId, upload, visible, preloadMetadata, onRetry, onCancel }: { nodeId: string; upload: LocalVideoUploadView; visible?: boolean; preloadMetadata?: boolean; onRetry: () => void; onCancel: () => void }) {
     return (

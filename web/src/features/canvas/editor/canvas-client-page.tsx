@@ -2276,6 +2276,7 @@ function InfiniteCanvasPage() {
                 ) : null}
 
                 <CanvasToolbar
+                    readOnly={isProjectReadonly}
                     homeLabel={home.label}
                     onHome={returnHome}
                     selectedCount={selectedNodeIds.size}
@@ -2293,8 +2294,8 @@ function InfiniteCanvasPage() {
                     onDelete={isProjectReadonly ? () => undefined : () => deleteNodes(new Set(selectedNodeIds))}
                     onClear={isProjectReadonly ? () => undefined : () => setClearConfirmOpen(true)}
                     onDeselect={deselectCanvas}
-                    onBackgroundModeChange={isProjectReadonly ? () => undefined : setBackgroundMode}
-                    onShowImageInfoChange={isProjectReadonly ? () => undefined : setShowImageInfo}
+                    onBackgroundModeChange={isProjectReadonly ? undefined : setBackgroundMode}
+                    onShowImageInfoChange={isProjectReadonly ? undefined : setShowImageInfo}
                 />
 
                 {isMiniMapOpen ? <Minimap nodes={deferredMiniMapNodes} viewport={viewport} viewportSize={size} onViewportChange={setViewport} /> : null}

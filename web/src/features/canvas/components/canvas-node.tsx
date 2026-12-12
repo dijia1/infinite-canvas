@@ -5,7 +5,7 @@ import type { GenerationRecoveryAction } from "@/lib/generation-task-state";
 
 import { resizeCanvasNode } from "@/lib/canvas-resize";
 import { CanvasVideoUploadContent } from "./canvas-video-upload-content";
-import { CanvasMediaUploadStatus } from "./canvas-media-upload-status";
+import { CanvasMediaUploadStatus } from "@/components/canvas/canvas-media-upload-status";
 import type { LocalVideoUploadView } from "../media/canvas-local-video-upload-controller";
 import { CanvasVideoContent } from "./canvas-video-content";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -22,9 +22,9 @@ import type { CanvasRenderDetail } from "../media/canvas-media-policy";
 import { useCanvasPerfRender } from "../utils/canvas-performance-debug";
 import { CONFIG_NODE_MIN_SIZE, type ConfigCardView } from "@/lib/canvas-config-card";
 
-import { CanvasInputBadge, CanvasNodeFrame, CanvasResizeHandle as ResizeHandle, CanvasConnectionHandle as ConnectionHandleDot, canvasNodeSelectionColor as selectionBlue, type CanvasResizeCorner as ResizeCorner } from "@/components/canvas/canvas-node-primitives";
+import { CanvasInputBadge, CanvasNodeFrame, CanvasResizeHandles, CanvasConnectionHandle as ConnectionHandleDot, canvasNodeSelectionColor as selectionBlue, type CanvasResizeCorner as ResizeCorner } from "@/components/canvas/canvas-node-primitives";
 import { CanvasOverviewNode } from "@/components/canvas-overview-node";
-import { CanvasReadyImage } from "@/components/canvas-ready-image";
+import { CanvasReadyImage } from "@/components/canvas/canvas-ready-image";
 import { CanvasCardFavoriteButton } from "./canvas-card-favorite-button";
 import type { CanvasCardFavoriteAction } from "../hooks/use-canvas-material-favorite";
 
@@ -435,10 +435,7 @@ export const CanvasNode = React.memo(function CanvasNode({
 
                 {data.type !== CanvasNodeType.Config && !hasImageContent && !hasVideoContent ? <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12" style={{ background: `linear-gradient(to top, ${theme.canvas.background}66, transparent)` }} /> : null}
 
-                <ResizeHandle corner="top-left" onMouseDown={handleResizeMouseDown} />
-                <ResizeHandle corner="top-right" onMouseDown={handleResizeMouseDown} />
-                <ResizeHandle corner="bottom-left" onMouseDown={handleResizeMouseDown} />
-                <ResizeHandle corner="bottom-right" onMouseDown={handleResizeMouseDown} />
+                <CanvasResizeHandles onMouseDown={handleResizeMouseDown} />
             </CanvasNodeFrame>
 
             {connectionHandles}

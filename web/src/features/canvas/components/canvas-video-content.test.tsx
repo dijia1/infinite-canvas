@@ -1,4 +1,5 @@
 import test from "node:test";
+import { CanvasMediaError } from "@/components/canvas/canvas-media-error";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { elements, hookHarness, oneElement, sourceModule } from "@/test-utils/source-component";
@@ -33,6 +34,7 @@ test("editable video starts from the play control and restores native controls i
     });
     const document = Object.assign(new EventTarget(), { fullscreenElement: null as EventTarget | null });
     const { CanvasVideoContent: Video } = sourceModule<{ CanvasVideoContent: typeof CanvasVideoContent }>(new URL("./canvas-video-content.tsx", import.meta.url), {
+        "@/components/canvas/canvas-media-error": { CanvasMediaError },
         react: { ...h.hooks, useLayoutEffect: h.hooks.useEffect, createContext: () => ({}), useContext: () => null },
         "../media/video-resource-manager": {},
         "../stores/use-canvas-store": {},
@@ -72,6 +74,7 @@ test("metadata read before editing permission is delivered when layout updates b
         getPoster: async () => undefined, release() {},
     }) } };
     const { CanvasVideoContent: Video } = sourceModule<{ CanvasVideoContent: typeof CanvasVideoContent }>(new URL("./canvas-video-content.tsx", import.meta.url), {
+        "@/components/canvas/canvas-media-error": { CanvasMediaError },
         react: { ...h.hooks, useLayoutEffect: h.hooks.useEffect, createContext: () => ({}), useContext: () => resources },
         "../media/video-resource-manager": { createVideoResourceManager: () => resources.manager },
         "../stores/use-canvas-store": { useCanvasStore: () => undefined },
@@ -109,6 +112,7 @@ test("missing generated-video dimensions are read from the cached poster without
         removeAttribute() {}
     }
     const { CanvasVideoContent: Video } = sourceModule<{ CanvasVideoContent: typeof CanvasVideoContent }>(new URL("./canvas-video-content.tsx", import.meta.url), {
+        "@/components/canvas/canvas-media-error": { CanvasMediaError },
         react: { ...h.hooks, useLayoutEffect: h.hooks.useEffect, createContext: () => ({}), useContext: () => resources },
         "../media/video-resource-manager": { createVideoResourceManager: () => resources.manager },
         "../stores/use-canvas-store": { useCanvasStore: () => undefined },

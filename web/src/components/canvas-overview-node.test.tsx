@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { CanvasOverviewNode } from "./canvas-overview-node";
-import { CanvasReadyImage } from "./canvas-ready-image";
+import { CanvasReadyImage } from "@/components/canvas/canvas-ready-image";
 
 const base = {
     nodeId: "node-1",

@@ -6,7 +6,7 @@ import { Alert, App, Button, Dropdown, Spin } from "antd";
 import { Download, Eye, Image, Images, Star, Video } from "lucide-react";
 import Link from "next/link";
 import { saveAs } from "file-saver";
-import { CanvasReadyImage } from "@/components/canvas-ready-image";
+import { CanvasReadyImage } from "@/components/canvas/canvas-ready-image";
 import { canvasNodeSelectionColor } from "@/components/canvas/canvas-node-primitives";
 import { appPath } from "@/lib/app-path";
 import { canvasThemes } from "@/lib/canvas-theme";

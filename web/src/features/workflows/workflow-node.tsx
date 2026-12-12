@@ -6,13 +6,13 @@ import { Maximize2, Pencil, Trash2, Upload, Video } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
-import { CanvasInputBadge, CanvasConnectionHandle, CanvasNodeFrame, CanvasResizeHandle, canvasNodeSelectionColor, canvasResizeCorners, type CanvasResizeCorner } from "@/components/canvas/canvas-node-primitives";
+import { CanvasInputBadge, CanvasConnectionHandle, CanvasNodeFrame, CanvasResizeHandles, canvasNodeSelectionColor, type CanvasResizeCorner } from "@/components/canvas/canvas-node-primitives";
 import { CanvasOverviewNode } from "@/components/canvas-overview-node";
 import { CONFIG_COMPACT_MAX_SCALE, getConfigCardView } from "@/lib/canvas-config-card";
-import { CanvasMediaUploadStatus } from "@/features/canvas/components/canvas-media-upload-status";
+import { CanvasMediaUploadStatus } from "@/components/canvas/canvas-media-upload-status";
 import { CanvasVideoUploadContent } from "@/features/canvas/components/canvas-video-upload-content";
 import type { LocalVideoUploadView } from "@/features/canvas/media/canvas-local-video-upload-controller";
-import { CanvasNodeToolbarAction, CanvasNodeToolbarIconAction, CanvasNodeToolbarShell } from "@/components/canvas/canvas-node-toolbar-shell";
+import { CanvasNodeToolbarAction, CanvasNodeToolbarShell } from "@/components/canvas/canvas-node-toolbar-shell";
 import type { CanvasRenderDetail } from "@/features/canvas/media/canvas-media-policy";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
@@ -221,7 +221,7 @@ export function WorkflowNodeCard({
                     ) : null}
                 </div>
                 {uploadStatus}
-                {!readOnly && onResizeStart ? canvasResizeCorners.map((corner) => <CanvasResizeHandle key={corner} corner={corner} onPointerDown={(event) => onResizeStart(event, node, corner)} />) : null}
+                {!readOnly && onResizeStart ? <CanvasResizeHandles onPointerDown={(event, corner) => onResizeStart(event, node, corner)} /> : null}
             </CanvasNodeFrame>
             {inputBadgeLabel ? <CanvasInputBadge label={inputBadgeLabel} /> : null}
             {!readOnly && generation ? (
@@ -263,7 +263,7 @@ export function WorkflowNodeCard({
                     {hasMedia && onPreviewMedia ? (
                         <CanvasNodeToolbarAction title={mediaType === "image" ? "查看图片详情" : "查看视频"} label={mediaType === "image" ? "查看大图" : "查看视频"} icon={<Maximize2 className="size-4" />} onClick={onPreviewMedia} />
                     ) : null}
-                    {!readOnly ? <CanvasNodeToolbarIconAction title="删除节点" icon={<Trash2 className="size-4" />} onClick={onRemove} /> : null}
+                    {!readOnly ? <CanvasNodeToolbarAction danger title="删除节点" icon={<Trash2 className="size-4" />} onClick={onRemove} /> : null}
                 </WorkflowNodeToolbar>
             ) : null}
         </div>
@@ -412,7 +412,7 @@ export function WorkflowOutputCard({
                     )}
 
                 </div>
-                {!readOnly && onResizeStart ? canvasResizeCorners.map((corner) => <CanvasResizeHandle key={corner} corner={corner} onPointerDown={(event) => onResizeStart(event, parent, corner, slot)} />) : null}
+                {!readOnly && onResizeStart ? <CanvasResizeHandles onPointerDown={(event, corner) => onResizeStart(event, parent, corner, slot)} /> : null}
             </CanvasNodeFrame>
             {inputBadgeLabel ? <CanvasInputBadge label={inputBadgeLabel} /> : null}
             {!readOnly ? (
@@ -433,7 +433,7 @@ export function WorkflowOutputCard({
                     {hasMedia && onPreviewMedia ? (
                         <CanvasNodeToolbarAction title={slot.type === "image" ? "查看图片详情" : "查看视频"} label={slot.type === "image" ? "查看大图" : "查看视频"} icon={<Maximize2 className="size-4" />} onClick={onPreviewMedia} />
                     ) : null}
-                    {!readOnly ? <CanvasNodeToolbarIconAction title="删除输出" icon={<Trash2 className="size-4" />} onClick={onRemove} /> : null}
+                    {!readOnly ? <CanvasNodeToolbarAction danger title="删除输出" icon={<Trash2 className="size-4" />} onClick={onRemove} /> : null}
                 </WorkflowNodeToolbar>
             ) : null}
         </div>

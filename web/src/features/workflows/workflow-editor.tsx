@@ -1291,6 +1291,7 @@ function WorkflowEditorContent() {
                     </div> : null}
                     {readOnly ? <div className="pointer-events-none absolute inset-x-0 bottom-24 z-40 text-center text-xs opacity-60">{lease.status === "readonly" ? "当前流程由另一标签页编辑" : "正在确认编辑权限"}</div> : null}
                     <CanvasToolbar
+                        readOnly={editBlocked}
                         homeLabel={home.label}
                         onHome={leave}
                         selectedCount={canvas.selectedNodeIds.size + (canvas.selectedConnectionId ? 1 : 0) + (frameOnlySelected ? 1 : 0)}
