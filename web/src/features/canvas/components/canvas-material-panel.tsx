@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type PointerEvent } from "react";
 import { App, Button, Dropdown, Empty, Popover, Progress, Segmented, Spin } from "antd";
-import { CircleAlert, Download, Image, Images, LoaderCircle, LocateFixed, Star, Trash2, Upload, Video, X } from "lucide-react";
+import { Check, CircleAlert, Download, Image, Images, LoaderCircle, LocateFixed, Star, Trash2, Upload, Video, X } from "lucide-react";
 import { saveAs } from "file-saver";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { canvasMaterialAccess, isCanvasAccessRevoked, removeCanvasMaterial, uploadCanvasMaterial, type CanvasMaterial, type CanvasScope } from "@/services/api/shared-canvas";
@@ -107,12 +107,10 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
         if (autoDismissDownload) queue.dismiss();
     }, [autoDismissDownload, queue]);
 
-    const toggle = (ids: string[], add: boolean) => setSelected((previous) => {
+    const selectItem = (id: string, checked: boolean) => setSelected((previous) => {
         const next = new Set(previous);
-        for (const id of ids) {
-            if (add) next.add(id);
-            else next.delete(id);
-        }
+        if (checked) next.add(id);
+        else next.delete(id);
         return next;
     });
     const downloadItems = (ids: Iterable<string>) => {
@@ -270,6 +268,7 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
                                     {group.map((item) => {
                                         const filename = item.title || item.filename;
                                         const isSelected = selected.has(item.id);
+                                        const showStar = item.favorited && !favoritesOnly;
                                         return <Dropdown key={item.id} trigger={["contextMenu"]} menu={{ items: [
                                             { key: "locate", label: "定位到画布", icon: <LocateFixed className="size-4" />, disabled: !referencedIDs.has(item.id), onClick: () => onLocate(item.id) },
                                             // Right-clicking one of several selected items acts on the whole selection.
@@ -291,22 +290,28 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
                                                 },
                                             }) }] : []),
                                         ] }}>
-                                            <button type="button" data-material-card={item.id} title={filename} aria-label={`预览 ${filename}`}
-                                                aria-pressed={isSelected}
-                                                draggable={!!onDragAsset}
-                                                className={`relative min-w-0 cursor-pointer overflow-hidden rounded-lg border border-stone-200 text-left dark:border-stone-700 ${isSelected ? "ring-2 ring-blue-500" : ""}`}
-                                                onDragStart={(event) => startDrag(item, event)}
-                                                onDragEnd={() => onDragAsset?.(null)}
-                                                onClick={(event) => event.metaKey || event.ctrlKey ? toggle([item.id], !isSelected) : setPreviewId(item.id)}>
-                                                <div className="relative flex aspect-square items-center justify-center bg-stone-100 dark:bg-stone-800">
+                                            <div data-material-card={item.id} className={`relative min-w-0 overflow-hidden rounded-lg ${isSelected ? "ring-2 ring-blue-500" : ""}`}>
+                                                <button type="button" title={filename} aria-label={`预览 ${filename}`}
+                                                    draggable={!!onDragAsset}
+                                                    className="relative flex aspect-square w-full cursor-pointer items-center justify-center rounded-lg border border-stone-200 bg-stone-100 text-left focus-visible:-outline-offset-2 dark:border-stone-700 dark:bg-stone-800"
+                                                    onDragStart={(event) => startDrag(item, event)}
+                                                    onDragEnd={() => onDragAsset?.(null)}
+                                                    onClick={(event) => event.metaKey || event.ctrlKey ? selectItem(item.id, !isSelected) : setPreviewId(item.id)}>
                                                     {type === "video" ? <Video className="size-4 text-stone-400" /> : <Image className="size-4 text-stone-400" />}
                                                     <CanvasMaterialThumbnail item={item} />
                                                     {type === "video" ? <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 text-[10px] leading-4 text-white">{item.duration > 0 ? formatMaterialDuration(item.duration) : "视频"}</span> : null}
-                                                    {item.uploader ? <span className="absolute left-1 top-1 max-w-[70%] truncate rounded bg-black/70 px-1 text-[10px] leading-4 text-white" title={item.uploader}>{item.uploader}</span> : null}
-                                                    {item.favorited && !favoritesOnly && !isSelected ? <span aria-label="已收藏" className="absolute right-1 top-1 rounded bg-black/70 p-0.5 text-amber-300"><Star className="size-3 fill-current" /></span> : null}
-                                                    {isSelected ? <span aria-hidden className="absolute right-1 top-1 grid size-4 place-items-center rounded border border-white bg-blue-600 text-xs text-white">✓</span> : null}
-                                                </div>
-                                            </button>
+                                                    {showStar || item.uploader ? <span className="absolute left-1 top-1 flex max-w-[calc(100%-1.75rem)] items-center gap-0.5 rounded bg-black/70 px-0.5 text-[10px] leading-4 text-white" title={item.uploader}>
+                                                        {showStar ? <Star aria-label="已收藏" className="h-4 w-3 shrink-0 fill-current text-amber-300" /> : null}
+                                                        {item.uploader ? <span className="truncate">{item.uploader}</span> : null}
+                                                    </span> : null}
+                                                </button>
+                                                <label className="absolute right-0 top-0 grid size-6 cursor-pointer place-items-center">
+                                                    <input type="checkbox" aria-label={`选择 ${filename}`} checked={isSelected}
+                                                        className="peer size-4 cursor-pointer appearance-none rounded border border-white bg-black/45 shadow-sm checked:bg-blue-600 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-400"
+                                                        onChange={(event) => selectItem(item.id, event.currentTarget.checked)} />
+                                                    <Check aria-hidden className="pointer-events-none absolute hidden size-3.5 text-white peer-checked:block" strokeWidth={3} />
+                                                </label>
+                                            </div>
                                         </Dropdown>;
                                     })}
                                 </div>
