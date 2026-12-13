@@ -13,6 +13,7 @@ function library() {
     const selected = new Set(items.map(item => item.id));
     const writes: string[] = [];
     const messages: string[] = [];
+    const successes: { key: string; content: string }[] = [];
     const batches: string[][] = [];
     const selection = {
         selected, clear: () => selected.clear(),
@@ -20,7 +21,7 @@ function library() {
     };
     const { useMaterialLibraryActions: useActions } = sourceModule<typeof import("./use-material-library-actions")>(source, {
         react: harness.hooks,
-        antd: { Modal: "modal", App: { useApp: () => ({ message: { success: (text: string) => messages.push(text), error: (text: string) => messages.push(text) } }) } },
+        antd: { Modal: "modal", App: { useApp: () => ({ message: { success: (notice: typeof successes[number]) => successes.push(notice), error: (text: string) => messages.push(text) } }) } },
         "./use-material-selection": { useMaterialSelection: () => selection },
         "./use-material-download-status": { useMaterialDownloadStatus: () => ({}) },
         "@/services/material-download": { createMaterialDownloadQueue: () => ({}), materialDownloadTarget },
@@ -41,7 +42,7 @@ function library() {
     const bar = () => oneElement(render().controls, "bar").props;
     const modal = () => oneElement(render().controls, "modal").props;
     const rightClick = (index: number) => render().openMenu(items[index], { preventDefault() {}, stopPropagation() {} } as React.MouseEvent);
-    return { options, render, bar, modal, rightClick, selected, writes, messages, batches };
+    return { options, render, bar, modal, rightClick, selected, writes, messages, successes, batches };
 }
 
 test("multi-selection requires a single confirmation and keeps only failed items selected", async () => {
@@ -59,6 +60,7 @@ test("multi-selection requires a single confirmation and keeps only failed items
     assert.deepEqual(ui.batches, [["delete", "0", "2", "3"]]);
     assert.deepEqual([...ui.selected], ["1", "4"]);
     assert.deepEqual(ui.messages, ["已删除 3 项，2 项仍在使用"]);
+    assert.deepEqual(ui.successes, []);
 });
 
 test("right-click uses all selected items only when the clicked item belongs to the selection", async () => {
@@ -80,6 +82,9 @@ test("right-click uses all selected items only when the clicked item belongs to 
     assert.deepEqual(ui.writes, ["0", "1/dest", "2/dest", "3/dest", "4/dest"]);
     assert.equal(ui.bar().count, 0);
     assert.deepEqual(ui.batches, [["delete", "0"], ["move", "1", "2", "3", "4"]]);
+    assert.deepEqual(ui.successes.map(item => item.content), ["已删除 1 项", "已移动 4 项"]);
+    assert.ok(ui.successes[0].key);
+    assert.equal(ui.successes[1].key, ui.successes[0].key);
 });
 
 test("loss of management capability dismisses pending confirmation and leaves only download", () => {

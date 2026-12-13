@@ -15,6 +15,7 @@ import { uploadVideoMedia } from "@/services/api/video-media";
 import { createCanvasLocalVideoUploadController, videoUploadSourceIdentity, type LocalVideoUploadView } from "../media/canvas-local-video-upload-controller";
 
 import { CanvasConnectionCreateMenu } from "@/components/canvas-connection-create-menu";
+import { EditorOccupiedNotice } from "@/components/canvas/editor-sync-status";
 import { CanvasTopBar } from "./canvas-top-bar";
 import { useCanvasVideoNodeEditing, videoMetadata } from "./use-canvas-video-node-editing";
 import { useEditorNavigation } from "@/components/layout/editor-navigation";
@@ -2008,9 +2009,8 @@ function InfiniteCanvasPage() {
 
     if (projectOpen.status === "error" || (projectOccupied && !projectOpen.preview)) return (
         <main className="flex h-full flex-col items-center justify-center gap-3 bg-background text-foreground">
-            <p role={projectOccupied ? "status" : "alert"} className="text-sm text-muted-foreground">
-                {projectOpen.status === "error" ? projectOpen.message : "另一标签页正在编辑"}
-            </p>
+            {projectOpen.status === "error" ? <p role="alert" className="text-sm text-muted-foreground">{projectOpen.message}</p>
+                : <EditorOccupiedNotice subject="画布" inline />}
             <div className="flex gap-2">
                 <Button onClick={retryProjectOpen}>重新加载</Button>
                 <Button onClick={() => router.push(appPath("/canvas"))}>返回主页</Button>
@@ -2201,8 +2201,9 @@ function InfiniteCanvasPage() {
                             ]}
                         />
                     ) : null}
-                    {isProjectReadonly ? <div className="absolute inset-0 z-[200] cursor-not-allowed" aria-label={projectOccupied ? "当前画布由另一标签页编辑" : "画布暂不可编辑"} onContextMenu={(event) => event.preventDefault()} /> : null}
+                    {isProjectReadonly ? <div className="absolute inset-0 z-[200] cursor-not-allowed" aria-label="画布暂不可编辑" onContextMenu={(event) => event.preventDefault()} /> : null}
                 </InfiniteCanvas>
+                {projectOccupied && <EditorOccupiedNotice subject="画布" />}
 
                 {!isProjectReadonly ? (
                     <CanvasNodeHoverToolbar

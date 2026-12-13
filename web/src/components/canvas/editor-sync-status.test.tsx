@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { EditorSyncStatus } from "./editor-sync-status";
+import { EditorOccupiedNotice, EditorSyncStatus } from "./editor-sync-status";
+
+test("occupied editors announce read-only status for the correct document", () => {
+    for (const subject of ["画布", "流程"] as const) {
+        const markup = renderToStaticMarkup(<EditorOccupiedNotice subject={subject} />);
+        assert.match(markup, /role="status"/);
+        assert.ok(markup.includes(`当前${subject}由另一标签页编辑`));
+        assert.match(markup, /只读/);
+    }
+});
 
 test("saved and saving states use compact accessible icons and version tooltip", () => {
     const saved = renderToStaticMarkup(<EditorSyncStatus kind="saved" label="已保存" detail="流程版本 v73" />);

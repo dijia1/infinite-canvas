@@ -24,6 +24,11 @@ type Options<T extends LibraryItem> = {
     onApplied: (action: MaterialAction, succeeded: ReadonlySet<string>) => Promise<void>;
 };
 
+// Replace only the previous success, leaving failures and progress messages visible.
+export function showMaterialSuccess(message: ReturnType<typeof App.useApp>["message"], content: string) {
+    message.success({ key: "material-library-success", content });
+}
+
 export function isSelectableMaterial(item: LibraryItem) {
     if (!("kind" in item)) return true;
     const state = item.metadata?.uploadState;
@@ -82,7 +87,7 @@ export function useMaterialLibraryActions<T extends LibraryItem>({ scope, items,
                 const failures = Array.from(reasons, ([reason, count]) => `${count} 项${reason}`);
                 message.error([summary, ...failures].join("，"), 6);
             } else {
-                message.success(summary);
+                showMaterialSuccess(message, summary);
             }
             if (succeeded.size) await onApplied(dialog.action, succeeded);
         } finally {

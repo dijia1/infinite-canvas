@@ -3,7 +3,7 @@
 import { createWorkflowFinalStep } from "./workflow-drafts";
 import { useWorkflowDraft } from "./use-workflow-draft";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { App, Button, Drawer, Empty, Modal, Spin } from "antd";
 import { Download, Image as ImageIcon, List, Play, RefreshCw, Square, Video } from "lucide-react";
 import { nanoid } from "nanoid";
@@ -16,7 +16,7 @@ import { CanvasFrame } from "@/components/canvas-frame";
 import { useCanvasFrameResize } from "@/components/use-canvas-frame-resize";
 import { autoAssignWorkflowFrameMembers, createWorkflowFrame, deleteWorkflowFrame, expandWorkflowFrames, renameWorkflowFrame } from "./workflow-frames";
 import { useWorkflowFrameGestures } from "./use-workflow-frames";
-import { EditorSyncStatus } from "@/components/canvas/editor-sync-status";
+import { EditorOccupiedNotice, EditorSyncStatus } from "@/components/canvas/editor-sync-status";
 import { useEditorNavigation } from "@/components/layout/editor-navigation";
 import { useNavigationRoute } from "@/components/layout/use-navigation-route";
 import { useWorkflowDownloads } from "./use-workflow-downloads";
@@ -57,7 +57,7 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import { useEditorActions } from "@/components/canvas/editor-actions";
 import { ApiRequestError } from "@/services/api/request";
 import { fetchWorkflow, fetchWorkflowVideos, updateWorkflow } from "@/services/api/workflows";
-import { portalSessionQuery } from "@/services/api/session";
+import { portalSessionQuery, type PortalSession } from "@/services/api/session";
 import { getImageBlob, getRemoteImageAccess } from "@/services/image-storage";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { usePrivateCatalog } from "@/features/canvas/hooks/use-private-catalog";
@@ -82,20 +82,23 @@ type Viewport = { x: number; y: number; k: number };
 
 export function WorkflowEditor() {
     const route = useParams<{ id: string | string[] }>();
-    const session = useQuery(portalSessionQuery);
-    return <WorkflowEditorContent key={JSON.stringify([route.id, session.data?.user.uid])} />;
+    const workflowId = Array.isArray(route.id) ? route.id[0] : route.id;
+    const session = useQuery({ ...portalSessionQuery, refetchOnMount: "always" });
+    // The component key and the lease must use the same session snapshot. A second
+    // subscription could claim the lock just before the keyed editor remounts.
+    return <WorkflowEditorContent key={JSON.stringify([workflowId, session.data?.user.uid])} workflowId={workflowId} session={session} />;
 }
 
-function WorkflowEditorContent() {
-    const route = useParams<{ id: string | string[] }>();
-    const workflowId = Array.isArray(route.id) ? route.id[0] : route.id;
+function WorkflowEditorContent({ workflowId, session }: {
+    workflowId: string;
+    session: UseQueryResult<PortalSession>;
+}) {
     const router = useRouter();
     const editorNavigation = useEditorNavigation();
     const { home } = useNavigationRoute();
     const [imageMenu, setImageMenu] = useState<WorkflowImageMenu | null>(null);
     const queryClient = useQueryClient();
     const { message, modal } = App.useApp();
-    const session = useQuery({ ...portalSessionQuery, refetchOnMount: "always" });
     const draftOwnerUID = session.data?.user.uid;
     const downloads = useWorkflowDownloads(JSON.stringify([draftOwnerUID, workflowId]));
     const downloadBusy = downloads.busy;
@@ -166,7 +169,7 @@ function WorkflowEditorContent() {
 
     const [runDetailOpen, setRunDetailOpen] = useState(false);
 
-    const workflow = useQuery({ queryKey: workflowDetailQueryKey(workflowId), queryFn: () => fetchWorkflow(workflowId!), enabled: Boolean(workflowId), refetchOnMount: "always", refetchOnWindowFocus: false, refetchOnReconnect: false });
+    const workflow = useQuery({ queryKey: workflowDetailQueryKey(workflowId), queryFn: () => fetchWorkflow(workflowId), enabled: Boolean(workflowId), refetchOnMount: "always", refetchOnWindowFocus: false, refetchOnReconnect: false });
     const lease = useWorkflowEditorLease(draftOwnerUID, workflow.data ? workflowId : undefined, async (signal?: AbortSignal) => refreshForLease.current(signal));
     const readOnly = !lease.editable || draftRecoveryPending;
     const editBlocked = readOnly;
@@ -1075,7 +1078,7 @@ function WorkflowEditorContent() {
                     }}
                     status={<EditorSyncStatus
                         kind={readOnly ? "blocked" : saveState.status === "conflict" ? "conflict" : saveState.status === "error" ? "error" : saveState.status === "saving" || dirty ? "saving" : "saved"}
-                        label={readOnly ? lease.status === "readonly" ? "另一标签页正在编辑" : lease.status === "error" ? "编辑权限检查失败" : "正在获取编辑权限" : saveState.status === "conflict" ? "版本冲突" : saveState.status === "error" ? "保存失败" : saveState.status === "saving" || dirty ? "保存中" : "已保存"}
+                        label={readOnly ? lease.status === "readonly" ? "只读" : lease.status === "error" ? "编辑权限检查失败" : "正在获取编辑权限" : saveState.status === "conflict" ? "版本冲突" : saveState.status === "error" ? "保存失败" : saveState.status === "saving" || dirty ? "保存中" : "已保存"}
                         detail={`流程版本 v${revision}`}
                         action={!readOnly && (saveState.status === "conflict" || saveState.status === "error") ? { label: saveState.status === "conflict" ? "处理冲突" : "重试", onClick: () => void retrySave() } : undefined}
                     />}
@@ -1304,7 +1307,7 @@ function WorkflowEditorContent() {
                     {localImages.progress ? <div role="status" aria-live="polite" className="pointer-events-none absolute left-1/2 top-3 z-[70] -translate-x-1/2 rounded-md border px-3 py-1.5 text-xs" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}>
                         正在导入图片 {localImages.progress.completed}/{localImages.progress.total}
                     </div> : null}
-                    {readOnly ? <div className="pointer-events-none absolute inset-x-0 bottom-24 z-40 text-center text-xs opacity-60">{lease.status === "readonly" ? "当前流程由另一标签页编辑" : "正在确认编辑权限"}</div> : null}
+                    {lease.status === "readonly" && <EditorOccupiedNotice subject="流程" />}
                     <CanvasToolbar
                         actions={editorItems}
                         backgroundMode={backgroundMode}

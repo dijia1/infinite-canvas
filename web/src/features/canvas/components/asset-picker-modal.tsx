@@ -13,7 +13,7 @@ import { type Asset, type ImageAsset, type MediaAsset, type PrivateAssetFolder, 
 import { uploadVideoMedia } from "@/services/api/video-media";
 import { MaterialVideoCard, type MaterialVideoPreview } from "./material-video-card";
 import { MaterialCard, type MaterialSelection } from "./material-card";
-import { isSelectableMaterial, useMaterialLibraryActions } from "../hooks/use-material-library-actions";
+import { isSelectableMaterial, showMaterialSuccess, useMaterialLibraryActions } from "../hooks/use-material-library-actions";
 import { usePrivateCatalog } from "../hooks/use-private-catalog";
 import type { MaterialViewProps } from "./material-drawer";
 import { MaterialDrawerToolbar } from "./material-drawer-toolbar";
@@ -131,7 +131,7 @@ export function MyAssetsPanel({ open, header, footer, thumbnailStage }: Material
                     data: { dataUrl: image.url, storageKey: image.storageKey, width: image.width, height: image.height, bytes: image.bytes, mimeType: image.mimeType },
                     metadata: { mediaSource: "upload", uploadState: "pending" },
                 });
-                if (await uploadStoredImage(assetId, image, file)) message.success("图片已加入我的素材");
+                if (await uploadStoredImage(assetId, image, file)) showMaterialSuccess(message, "图片已加入我的素材");
             } catch (error) {
                 if (assetId) updateAsset(assetId, { metadata: { uploadState: "failed", uploadError: uploadErrorMessage(error) } });
                 message.error(error instanceof Error ? error.message : `${source === "剪贴板" ? "粘贴" : "上传"}图片失败`);
@@ -149,7 +149,7 @@ export function MyAssetsPanel({ open, header, footer, thumbnailStage }: Material
             const remote = await uploadVideoMedia(file, { intent: "library" });
             if (currentFolderId) await updatePrivateImage(remote.mediaId, { folderId: currentFolderId });
             await refreshFromServer();
-            message.success("视频已加入我的素材");
+            showMaterialSuccess(message, "视频已加入我的素材");
         } catch (error) {
             message.error(error instanceof Error ? error.message : "视频上传失败");
         } finally {
@@ -170,7 +170,7 @@ export function MyAssetsPanel({ open, header, footer, thumbnailStage }: Material
             updateAsset(asset.id, { metadata: { uploadState: "pending" } });
             try {
                 if (await uploadStoredImage(asset.id, { url: asset.coverUrl || asset.data.dataUrl, storageKey: asset.data.storageKey, width: asset.data.width, height: asset.data.height, bytes: asset.data.bytes, mimeType: asset.data.mimeType }, file)) {
-                    message.success("图片上传成功");
+                    showMaterialSuccess(message, "图片上传成功");
                 }
             } catch (error) {
                 updateAsset(asset.id, { metadata: { uploadState: "failed", uploadError: uploadErrorMessage(error) } });
@@ -252,15 +252,15 @@ export function MyAssetsPanel({ open, header, footer, thumbnailStage }: Material
             if (editor?.kind === "folder") {
                 await createPrivateFolder({ title: value, parentId: currentFolderId });
                 await refreshFromServer();
-                message.success("文件夹已创建");
+                showMaterialSuccess(message, "文件夹已创建");
             } else if (editor?.kind === "folderRename") {
                 await renamePrivateFolder(editor.folder.id, value);
                 await refreshFromServer();
-                message.success("文件夹已重命名");
+                showMaterialSuccess(message, "文件夹已重命名");
             } else if (editor?.kind === "rename") {
                 await updateRemoteAsset(editor.asset, { title: value });
                 renameMediaAsset(editor.asset.id, value);
-                message.success("素材已重命名");
+                showMaterialSuccess(message, "素材已重命名");
             }
             setEditor(undefined);
         } catch (error) {
@@ -276,7 +276,7 @@ export function MyAssetsPanel({ open, header, footer, thumbnailStage }: Material
         if (!asset) return;
         try {
             await moveImageToFolder(asset, folderId);
-            message.success("素材已移动");
+            showMaterialSuccess(message, "素材已移动");
         } catch (error) {
             message.error(error instanceof Error ? error.message : "移动素材失败");
         }
@@ -413,7 +413,7 @@ export function MyAssetsPanel({ open, header, footer, thumbnailStage }: Material
                                             await deletePrivateFolder(folder.id);
                                             await refreshFromServer();
                                             if (currentFolderId === folder.id) setCurrentFolderId(folder.parentId);
-                                            message.success("文件夹已删除");
+                                            showMaterialSuccess(message, "文件夹已删除");
                                         } catch (error) {
                                             message.error(error instanceof Error ? error.message : "删除文件夹失败");
                                         }

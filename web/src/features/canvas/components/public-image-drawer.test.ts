@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import ts from "typescript";
 import { sourceBehavior } from "@/test-utils/source-behavior";
+import { showMaterialSuccess } from "../hooks/use-material-library-actions";
 
 const drawerURL = new URL("./public-image-drawer.tsx", import.meta.url);
 const capabilityURL = new URL("./use-public-asset-management-capability.ts", import.meta.url);
@@ -12,6 +13,7 @@ for (const allowed of [false, true]) {
         let invalidations = 0;
         const write = async (...args: unknown[]) => { writes.push(args); };
         const bindings = {
+            showMaterialSuccess,
             canManagePublicAssets: allowed,
             currentFolderId: "parent",
             editorValue: " new title ",
@@ -62,6 +64,7 @@ for (const allowed of [false, true]) {
         const folders: unknown[] = [];
         const confirmations: Array<{ onOk: () => Promise<void> }> = [];
         const source = sourceBehavior(drawerURL, {
+            showMaterialSuccess,
             canManagePublicAssets: allowed,
             folderContextMenu: { folder: { id: "folder-1", parentId: "parent" } },
             currentFolderId: "folder-1",

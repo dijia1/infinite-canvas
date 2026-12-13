@@ -1,8 +1,25 @@
 "use client";
 
 import { Button, Tag } from "antd";
-import { Check, CloudOff, LoaderCircle, TriangleAlert } from "lucide-react";
+import { Check, CloudOff, LoaderCircle, LockKeyhole, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
+import { canvasThemes } from "@/lib/canvas-theme";
+import { useThemeStore } from "@/stores/use-theme-store";
+
+export function EditorOccupiedNotice({ subject, inline = false }: { subject: "画布" | "流程"; inline?: boolean }) {
+    const theme = canvasThemes[useThemeStore(state => state.theme)];
+    const notice = (
+        <div role="status" aria-atomic="true" className="pointer-events-none flex items-center gap-4 rounded-2xl border px-6 py-5"
+            style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text, boxShadow: theme.toolbar.shadow }}>
+            <LockKeyhole className="size-6" aria-hidden="true" />
+            <div>
+                <div className="text-xl font-semibold">当前{subject}由另一标签页编辑</div>
+                <div className="mt-1 text-sm" style={{ color: theme.node.label }}>此页只读，请切回原标签页继续编辑。</div>
+            </div>
+        </div>
+    );
+    return inline ? notice : <div className="pointer-events-none absolute inset-0 z-40 grid place-items-center">{notice}</div>;
+}
 
 export type EditorSyncKind = "saved" | "saving" | "offline" | "error" | "conflict" | "blocked";
 const appearance = {

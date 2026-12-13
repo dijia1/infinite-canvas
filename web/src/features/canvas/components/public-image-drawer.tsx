@@ -18,7 +18,7 @@ import {
     uploadAdminPublicImage,
     type PublicImage,
 } from "@/services/api/public-images";
-import { useMaterialLibraryActions } from "../hooks/use-material-library-actions";
+import { showMaterialSuccess, useMaterialLibraryActions } from "../hooks/use-material-library-actions";
 import { MaterialCard, type MaterialSelection } from "./material-card";
 import type { MaterialViewProps } from "./material-drawer";
 import { MaterialDrawerToolbar } from "./material-drawer-toolbar";
@@ -65,7 +65,7 @@ export function PublicImagePanel({ open, header, footer, thumbnailStage }: Mater
         mutationFn: (file: File) => uploadAdminPublicImage(file, file.name, currentFolderId),
         onSuccess: async () => {
             await invalidatePublicLibrary();
-            message.success("公共图片已上传");
+            showMaterialSuccess(message, "公共图片已上传");
         },
         onError: (error) => message.error(error instanceof Error ? error.message : "没有公共素材管理权限"),
     });
@@ -112,7 +112,7 @@ export function PublicImagePanel({ open, header, footer, thumbnailStage }: Mater
             else await updateAdminPublicImage(editor.image.id, { title: value });
             await invalidatePublicLibrary();
             setEditor(undefined);
-            message.success(editor.kind === "folder" ? "文件夹已创建" : editor.kind === "folderRename" ? "文件夹已重命名" : "图片已重命名");
+            showMaterialSuccess(message, editor.kind === "folder" ? "文件夹已创建" : editor.kind === "folderRename" ? "文件夹已重命名" : "图片已重命名");
         } catch (error) {
             message.error(error instanceof Error ? error.message : "保存失败");
         }
@@ -126,7 +126,7 @@ export function PublicImagePanel({ open, header, footer, thumbnailStage }: Mater
         try {
             await updateAdminPublicImage(payload.id, { folderId });
             await invalidatePublicLibrary();
-            message.success("图片已移动");
+            showMaterialSuccess(message, "图片已移动");
         } catch (error) {
             message.error(error instanceof Error ? error.message : "移动公共图片失败");
         }
@@ -291,7 +291,7 @@ export function PublicImagePanel({ open, header, footer, thumbnailStage }: Mater
                                                 await deleteAdminPublicImageFolder(folder.id);
                                                 if (currentFolderId === folder.id) setCurrentFolderId(folder.parentId);
                                                 await invalidatePublicLibrary();
-                                                message.success("文件夹已删除");
+                                                showMaterialSuccess(message, "文件夹已删除");
                                             } catch (error) {
                                                 message.error(error instanceof Error ? error.message : "删除文件夹失败");
                                             }
