@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import axios from "axios";
 import type { AxiosResponse } from "axios";
-import { useAssetStore } from "./use-asset-store.ts";
+import { observePrivateCatalog, useAssetStore } from "./use-asset-store.ts";
 import { createCanvasLocalImageUploadController } from "../features/canvas/media/canvas-local-image-upload-controller.ts";
 
 function deferred<T>() {
@@ -15,7 +15,7 @@ function deferred<T>() {
 async function flush() {
     for (let i = 0; i < 60; i++) await Promise.resolve();
 }
-async function harness(run: (h: { tick: () => void; requests: { url: string; resolve: (id: string) => void }[]; writes: string[]; blockCache: () => () => void }) => Promise<void>) {
+async function harness(run: (h: { tick: () => void; requests: { url: string; resolve: (id: string) => void }[]; writes: string[]; blockCache: () => () => void }) => Promise<void>, observed = true) {
     const options = useAssetStore.persist.getOptions();
     const adapter = axios.defaults.adapter;
     const timeout = globalThis.setTimeout;
@@ -57,6 +57,7 @@ async function harness(run: (h: { tick: () => void; requests: { url: string; res
             removeItem: async () => undefined,
         },
     });
+    const stop = observed ? observePrivateCatalog() : undefined;
     try {
         await run({
             tick: () => {
@@ -73,6 +74,7 @@ async function harness(run: (h: { tick: () => void; requests: { url: string; res
             },
         });
     } finally {
+        stop?.();
         axios.defaults.adapter = adapter;
         globalThis.setTimeout = timeout;
         globalThis.clearTimeout = clear;
@@ -80,6 +82,48 @@ async function harness(run: (h: { tick: () => void; requests: { url: string; res
         useAssetStore.setState({ assets: [], folders: [] });
     }
 }
+
+test("login and background notifications leave the private catalog local until opened", async () =>
+    harness(async h => {
+        const store = useAssetStore.getState();
+        const hydration = store.hydrate("A");
+        await flush();
+        h.tick();
+        assert.equal(h.requests.length, 0);
+        await hydration;
+        const generated = store.refreshFromServer();
+        h.tick();
+        assert.equal(h.requests.length, 0);
+        await generated;
+        assert.deepEqual(h.writes, []);
+        const stop = observePrivateCatalog();
+        try {
+            const open = store.refreshFromServer();
+            h.tick();
+            assert.equal(h.requests.length, 3);
+            h.requests.forEach(request => request.resolve("current"));
+            await open;
+            assert.equal(useAssetStore.getState().folders[0]?.id, "current");
+        } finally {
+            stop();
+        }
+    }, false));
+
+test("a delayed catalog response keeps new pending and failed local images but drops stale server entries", async () =>
+    harness(async h => {
+        const refresh = useAssetStore.getState().refreshFromServer();
+        h.tick();
+        for (const uploadState of ["pending", "failed", "uploaded"]) {
+            useAssetStore.getState().addAsset({
+                kind: "image", title: uploadState, coverUrl: "", tags: [],
+                data: { storageKey: uploadState, dataUrl: "", width: 1, height: 1, bytes: 10, mimeType: "image/png" },
+                metadata: { uploadState },
+            });
+        }
+        h.requests.forEach(request => request.resolve("fresh"));
+        await refresh;
+        assert.deepEqual(useAssetStore.getState().assets.map(asset => asset.title), ["failed", "pending"]);
+    }));
 
 test("hydrate remote response is invalidated by a later refresh and callers await trailing", async () =>
     harness(async (h) => {

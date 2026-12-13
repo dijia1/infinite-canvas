@@ -39,6 +39,10 @@ async function hydrateStoredAsset<T extends StoredAsset>(asset: T, dependencies:
     if (asset.kind !== "image") return asset;
 
     const imageAsset = asset as T & StoredImageAsset;
+    // The upload belonged to the previous page. Let the user retry from the cached file.
+    if (imageAsset.metadata?.uploadState === "pending" && !imageAsset.metadata.mediaId) {
+        asset = { ...asset, metadata: { ...imageAsset.metadata, uploadState: "failed", uploadError: "上传已中断，点击重试" } };
+    }
     const data = imageAsset.data;
     if (!data) return asset;
 

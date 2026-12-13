@@ -10,6 +10,9 @@ export function createAssetRefreshScheduler<T>(options: { load: () => Promise<T>
         });
     const newSession = () => ({ generation: 0, running: false, ready: true, cancelTimer: undefined as (() => void) | undefined, waiters: [] as Waiter[] });
     let session = newSession();
+    // The library and workflow image picker can both be open. Their lifetimes
+    // are independent of the user scope being hydrated.
+    let readers = 0;
     type Session = ReturnType<typeof newSession>;
 
     function settle(current: Session, generation: number, failure?: { error: unknown }) {
@@ -26,6 +29,8 @@ export function createAssetRefreshScheduler<T>(options: { load: () => Promise<T>
     }
     async function run(current: Session) {
         if (current !== session || !current.ready) return;
+        // The last view may have closed during the debounce or a previous load.
+        if (!readers) return settle(current, current.generation);
         current.running = true;
         const generation = current.generation;
         const isCurrent = () => current === session && generation === current.generation;
@@ -33,7 +38,9 @@ export function createAssetRefreshScheduler<T>(options: { load: () => Promise<T>
             const value = await options.load();
             // A notification arriving during this round requires a fresh snapshot.
             if (isCurrent()) {
-                await options.commit(value, isCurrent);
+                // Once hidden, uploads no longer schedule trailing reads. A late
+                // snapshot could evict the newly uploaded file from the cache.
+                if (readers) await options.commit(value, isCurrent);
                 settle(current, generation);
             }
         } catch (error) {
@@ -44,7 +51,12 @@ export function createAssetRefreshScheduler<T>(options: { load: () => Promise<T>
         }
     }
     return {
+        observe: () => {
+            readers++;
+            return () => { readers--; };
+        },
         refresh: () => {
+            if (!readers) return Promise.resolve();
             const current = session;
             const generation = ++current.generation;
             const promise = new Promise<void>((resolve, reject) => current.waiters.push({ generation, resolve, reject }));

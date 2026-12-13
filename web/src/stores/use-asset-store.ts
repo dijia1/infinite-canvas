@@ -138,11 +138,17 @@ const catalogRefresh = createAssetRefreshScheduler({
     commit: async (next, isCurrent) => {
         if (!isCurrent()) return;
         const previous = useAssetStore.getState().assets;
-        useAssetStore.setState(next);
+        // Server snapshots cannot contain local uploads that are still in progress or awaiting retry.
+        const uploads = previous.filter(asset => asset.kind === "image"
+            && !asset.metadata?.mediaId
+            && (asset.metadata?.uploadState === "pending" || asset.metadata?.uploadState === "failed"));
+        useAssetStore.setState(uploads.length ? { ...next, assets: [...uploads, ...next.assets] } : next);
         // Subscribers can synchronously switch scope or request another refresh.
         if (isCurrent()) await discardMissingPrivateMediaCache(previous, next.assets);
     },
 });
+
+export const observePrivateCatalog = catalogRefresh.observe;
 
 export const useAssetStore = create<AssetStore>()(
     persist(

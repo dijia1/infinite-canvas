@@ -60,6 +60,7 @@ import { fetchWorkflow, fetchWorkflowVideos, updateWorkflow } from "@/services/a
 import { portalSessionQuery } from "@/services/api/session";
 import { getImageBlob, getRemoteImageAccess } from "@/services/image-storage";
 import { useAssetStore } from "@/stores/use-asset-store";
+import { usePrivateCatalog } from "@/features/canvas/hooks/use-private-catalog";
 import { reconcileProviderConfig, useConfigStore } from "@/stores/use-config-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { reconcileVideoConfig } from "@/lib/video-config";
@@ -102,7 +103,6 @@ function WorkflowEditorContent() {
     const aiStatus = useConfigStore((state) => state.status);
     const globalConfig = useConfigStore((state) => state.config);
     const assets = useAssetStore((state) => state.assets);
-    const refreshAssets = useAssetStore((state) => state.refreshFromServer);
     const containerRef = useRef<HTMLDivElement>(null);
     const canvasRef = useRef<InfiniteCanvasHandle>(null);
     const imageInputRef = useRef<HTMLInputElement>(null);
@@ -160,6 +160,7 @@ function WorkflowEditorContent() {
     }, [autosave]);
     const [mediaTarget, setMediaTarget] = useState<{ nodeId?: string; type: "image" | "video" }>();
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
+    const refreshAssets = usePrivateCatalog(assetPickerOpen && mediaTarget?.type === "image");
     const [previewNodeId, setPreviewNodeId] = useState<string>();
     const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
 
@@ -336,9 +337,6 @@ function WorkflowEditorContent() {
         return () => window.removeEventListener("beforeunload", beforeUnload);
     }, [dirty]);
     useWorkflowDraft({ ownerUID: draftOwnerUID, workflowId, enabled: Boolean(savedSnapshot) && lease.editable && !draftRecoveryPending, dirty, revision, document: editorDocument });
-    useEffect(() => {
-        if (assetPickerOpen && mediaTarget?.type === "image") void refreshAssets().catch((error) => message.error(error instanceof Error ? error.message : "素材加载失败"));
-    }, [assetPickerOpen, mediaTarget?.type, message, refreshAssets]);
 
     saveCallbacks.current = {
         onSaved: (saved, submittedSnapshot) => {

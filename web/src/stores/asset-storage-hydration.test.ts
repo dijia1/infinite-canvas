@@ -161,4 +161,5 @@ test("restores a pending private upload from its local storage key without reque
     assert.equal(asset.coverUrl, "blob:restored-pending");
     assert.equal(asset.data.dataUrl, "blob:restored-pending");
     assert.equal(asset.data.storageKey, "image:pending-local");
+    assert.equal(asset.metadata.uploadState, "failed");
 });

@@ -13,7 +13,7 @@ function deferred<T>() {
 async function flush() {
     for (let i = 0; i < 12; i++) await Promise.resolve();
 }
-function setup() {
+function setup(observed = true) {
     const timers = new Set<() => void>();
     const requests: ReturnType<typeof deferred<string>>[] = [];
     const writes: string[] = [];
@@ -37,6 +37,7 @@ function setup() {
             }
         },
     });
+    if (observed) scheduler.observe();
     return {
         ...scheduler,
         requests,
@@ -49,6 +50,41 @@ function setup() {
         },
     };
 }
+test("a response after the last view closed cannot replace or clean up the cache", async () => {
+    const s = setup(false);
+    const stop = s.observe();
+    const pending = s.refresh();
+    s.tick();
+    stop();
+    await s.refresh();
+    s.requests[0]!.resolve("before upload");
+    await pending;
+    assert.deepEqual(s.writes, []);
+    assert.deepEqual(s.cleanups, []);
+});
+test("the last reader closing suppresses queued refreshes, including the trailing round", async () => {
+    const s = setup(false);
+    const closePanel = s.observe();
+    const closePicker = s.observe();
+    closePanel();
+    const first = s.refresh();
+    s.tick();
+    assert.equal(s.requests.length, 1);
+    const trailing = s.refresh();
+    closePicker();
+    s.requests[0]!.resolve("stale");
+    await flush();
+    s.tick();
+    await Promise.all([first, trailing]);
+    assert.equal(s.requests.length, 1);
+    assert.deepEqual(s.writes, []);
+    const closeAgain = s.observe();
+    const queued = s.refresh();
+    closeAgain();
+    s.tick();
+    await queued;
+    assert.equal(s.requests.length, 1);
+});
 test("twenty completion notifications share one remote refresh", async () => {
     const s = setup();
     const calls = Array.from({ length: 20 }, () => s.refresh());

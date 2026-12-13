@@ -14,6 +14,7 @@ import { uploadVideoMedia } from "@/services/api/video-media";
 import { MaterialVideoCard, type MaterialVideoPreview } from "./material-video-card";
 import { MaterialCard, type MaterialSelection } from "./material-card";
 import { isSelectableMaterial, useMaterialLibraryActions } from "../hooks/use-material-library-actions";
+import { usePrivateCatalog } from "../hooks/use-private-catalog";
 import type { MaterialViewProps } from "./material-drawer";
 import { MaterialDrawerToolbar } from "./material-drawer-toolbar";
 import { MaterialContextMenu, MaterialFolderBreadcrumbs, MaterialFolderGrid, materialThumbnailGridClass, MaterialMenuItem } from "./material-folder-ui";
@@ -42,7 +43,7 @@ export function MyAssetsPanel({ open, header, footer, thumbnailStage }: Material
     const moveAsset = useAssetStore((state) => state.moveAsset);
     const renameMediaAsset = useAssetStore((state) => state.renameMediaAsset);
     const removeAssets = useAssetStore((state) => state.removeAssets);
-    const refreshFromServer = useAssetStore((state) => state.refreshFromServer);
+    const refreshFromServer = usePrivateCatalog(open);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const drawerPointerInsideRef = useRef(false);
     const [isUploading, setIsUploading] = useState(false);
@@ -61,10 +62,6 @@ export function MyAssetsPanel({ open, header, footer, thumbnailStage }: Material
     useEffect(() => {
         if (currentFolderId && !folders.some((folder) => folder.id === currentFolderId)) setCurrentFolderId(undefined);
     }, [currentFolderId, folders]);
-
-    useEffect(() => {
-        if (open) void refreshFromServer().catch(error => message.error(error instanceof Error ? error.message : "素材加载失败"));
-    }, [open, refreshFromServer, message]);
 
     const uploadStoredImage = useCallback(
         async (assetId: string, image: UploadedImage, file: File) => {
@@ -192,11 +189,11 @@ export function MyAssetsPanel({ open, header, footer, thumbnailStage }: Material
         if (mediaId && !publicImageId) await deleteUserImage(mediaId);
     };
 
-    const filtered = useMemo(() => filterPrivateMaterials(assets, currentSystemSource, currentFolderId, keyword), [assets, currentSystemSource, currentFolderId, keyword]);
+    const filtered = useMemo(() => open ? filterPrivateMaterials(assets, currentSystemSource, currentFolderId, keyword) : [], [open, assets, currentSystemSource, currentFolderId, keyword]);
     const visible = useMemo(() => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), [filtered, page]);
     useEffect(() => {
-        setPage(value => Math.min(value, Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))));
-    }, [filtered.length]);
+        if (open) setPage(value => Math.min(value, Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))));
+    }, [open, filtered.length]);
     const library = useMaterialLibraryActions({
         scope: JSON.stringify([open, currentSystemSource, currentFolderId, keyword, page]),
         items: visible, folders, canManage: true,
