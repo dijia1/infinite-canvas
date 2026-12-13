@@ -20,9 +20,9 @@ import {
 } from "@/services/api/public-images";
 import { useMaterialLibraryActions } from "../hooks/use-material-library-actions";
 import { MaterialCard, type MaterialSelection } from "./material-card";
-import { MaterialDrawer } from "./material-drawer";
-import { MaterialDrawerToolbar, MaterialThumbnailControl } from "./material-drawer-toolbar";
-import { DEFAULT_MATERIAL_THUMBNAIL_STAGE, MaterialContextMenu, MaterialFolderBreadcrumbs, MaterialFolderTree, materialThumbnailGridClass, type MaterialFolder, MaterialMenuItem } from "./material-folder-ui";
+import type { MaterialViewProps } from "./material-drawer";
+import { MaterialDrawerToolbar } from "./material-drawer-toolbar";
+import { MaterialContextMenu, MaterialFolderBreadcrumbs, MaterialFolderGrid, materialThumbnailGridClass, type MaterialFolder, MaterialMenuItem } from "./material-folder-ui";
 import { MaterialBrokenImagePlaceholder, MaterialImagePreviewModal } from "./material-image-preview";
 import { PUBLIC_IMAGE_DRAG_TYPE, readImageDropPayload, type PublicImageDropPayload } from "./material-image-drag";
 import { useMaterialMediaPreview } from "./use-material-media-preview";
@@ -33,14 +33,13 @@ type ContextMenu = { x: number; y: number };
 type FolderContextMenu = ContextMenu & { folder: MaterialFolder };
 type Editor = { kind: "folder" } | { kind: "folderRename"; folder: MaterialFolder } | { kind: "rename"; image: PublicImage };
 
-export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function PublicImagePanel({ open, header, footer, thumbnailStage }: MaterialViewProps) {
     const { message, modal } = App.useApp();
     const queryClient = useQueryClient();
     const [keyword, setKeyword] = useState("");
     const deferredKeyword = useDeferredValue(keyword);
     const [page, setPage] = useState(1);
     const [preview, setPreview] = useState<{ title: string; url: string }>();
-    const [thumbnailStage, setThumbnailStage] = useState(DEFAULT_MATERIAL_THUMBNAIL_STAGE);
     const [currentFolderId, setCurrentFolderId] = useState<string>();
     const [contextMenu, setContextMenu] = useState<ContextMenu>();
     const [folderContextMenu, setFolderContextMenu] = useState<FolderContextMenu>();
@@ -152,20 +151,23 @@ export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: (
         onApplied: invalidatePublicLibrary,
     });
 
+    useEffect(() => {
+        if (open) return;
+        drawerPointerInsideRef.current = false;
+        setContextMenu(undefined);
+        setFolderContextMenu(undefined);
+    }, [open]);
+
+    if (!open) return null;
     return (
         <>
-            <MaterialDrawer
-                open={open}
-                title="公共素材"
-                closeLabel="关闭公共素材"
-                onClose={onClose}
-                onPointerEnter={() => {
-                    drawerPointerInsideRef.current = true;
-                }}
-                onPointerLeave={() => {
-                    drawerPointerInsideRef.current = false;
-                }}
-            >
+            <div className="flex min-h-0 flex-1 flex-col"
+                onPointerEnter={() => { drawerPointerInsideRef.current = true; }}
+                onPointerLeave={() => { drawerPointerInsideRef.current = false; }}>
+                {header}
+                <div className="shrink-0 border-b border-stone-200 px-4 pb-3 dark:border-stone-800">
+                    <MaterialDrawerToolbar keyword={keyword} placeholder="搜索当前文件夹" onKeywordChange={setKeyword} onAddImage={canManagePublicAssets ? () => fileInputRef.current?.click() : undefined} isUploading={upload.isPending} />
+                </div>
                 <div
                     {...library.selection.listProps}
                     className="thin-scrollbar relative min-h-0 flex-1 select-none overflow-y-auto p-4"
@@ -184,7 +186,6 @@ export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: (
                 >
                     {library.selection.selectionBox}
                     <div className="space-y-4">
-                        <MaterialDrawerToolbar keyword={keyword} placeholder="搜索当前文件夹" onKeywordChange={setKeyword} onAddImage={canManagePublicAssets ? () => fileInputRef.current?.click() : undefined} isUploading={upload.isPending} />
                         <MaterialFolderBreadcrumbs folders={folders} currentFolderId={currentFolderId} onNavigate={setCurrentFolderId} />
                         {foldersQuery.isLoading || query.isLoading ? (
                             <div className="flex justify-center py-16">
@@ -192,7 +193,7 @@ export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: (
                             </div>
                         ) : (
                             <>
-                                <MaterialFolderTree
+                                <MaterialFolderGrid
                                     folders={folders}
                                     currentFolderId={currentFolderId}
                                     onNavigate={setCurrentFolderId}
@@ -236,7 +237,7 @@ export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: (
                     </div>
                 </div>
                 {library.controls}
-                <MaterialThumbnailControl thumbnailStage={thumbnailStage} onThumbnailStageChange={setThumbnailStage} />
+                {footer}
                 {canManagePublicAssets ? (
                     <input
                         ref={fileInputRef}
@@ -303,7 +304,7 @@ export function PublicImageDrawer({ open, onClose }: { open: boolean; onClose: (
                         </>
                     </MaterialContextMenu>
                 ) : null}
-            </MaterialDrawer>
+            </div>
             <MaterialImagePreviewModal preview={preview} onClose={() => setPreview(undefined)} />
             <Modal
                 open={canManagePublicAssets && Boolean(editor)}

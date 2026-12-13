@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { GitBranch, Images, Library, Users, Menu } from "lucide-react";
+import { GitBranch, Library, Users, Menu } from "lucide-react";
 import Link from "next/link";
 import { useNavigationRoute } from "./use-navigation-route";
 import { useEditorNavigation } from "./editor-navigation";
@@ -10,19 +10,17 @@ import { useState, type ReactNode } from "react";
 import { AppActions } from "@/components/layout/app-actions";
 import { AppConfigModal } from "@/components/layout/app-config-modal";
 import { MobileNavDrawer } from "@/components/layout/mobile-nav-drawer";
-import { MyAssetsDrawer } from "@/features/canvas/components/asset-picker-modal";
-import { PublicImageDrawer } from "@/features/canvas/components/public-image-drawer";
 import { navigationTools, type NavigationToolSlug } from "@/constant/navigation-tools";
 import { appPath } from "@/lib/app-path";
 import { cn } from "@/lib/utils";
-import { toggleMaterialPanel, type MaterialPanel } from "@/components/layout/material-panel";
+import { useMaterialLibrary } from "./material-library";
 import { portalSessionQuery } from "@/services/api/session";
 
 export function AppTopNav() {
     const { section, home } = useNavigationRoute();
     const editorNavigation = useEditorNavigation();
     const [mobileNavOpen, setMobileNavOpen] = useState(false);
-    const [materialPanel, setMaterialPanel] = useState<MaterialPanel>(null);
+    const library = useMaterialLibrary();
     const session = useQuery(portalSessionQuery);
     const slug = section;
     const activeToolSlug = navigationTools.some((tool) => tool.slug === slug) ? (slug as NavigationToolSlug) : undefined;
@@ -75,13 +73,9 @@ export function AppTopNav() {
                                         </Link>
                                     );
                                 })}
-                                <TopMaterialButton active={materialPanel === "my-assets"} onClick={() => setMaterialPanel((current) => toggleMaterialPanel(current, "my-assets"))}>
-                                    <Images className="size-4" />
-                                    我的素材
-                                </TopMaterialButton>
-                                <TopMaterialButton active={materialPanel === "public-assets"} onClick={() => setMaterialPanel((current) => toggleMaterialPanel(current, "public-assets"))}>
+                                <TopMaterialButton active={library.open} onClick={library.toggle}>
                                     <Library className="size-4" />
-                                    公共素材
+                                    素材库
                                 </TopMaterialButton>
                                 <Link
                                     href={appPath("/workflows")}
@@ -127,14 +121,12 @@ export function AppTopNav() {
                 open={mobileNavOpen}
                 activeToolSlug={activeToolSlug}
                 onClose={() => setMobileNavOpen(false)}
-                onOpenMyAssets={() => setMaterialPanel("my-assets")}
-                onOpenPublicAssets={() => setMaterialPanel("public-assets")}
+                onToggleMaterials={library.toggle}
+                materialsOpen={library.open}
                 workflowActive={section === "workflows"}
                 sharedCanvasActive={section === "shared-canvas"}
             />
             <AppConfigModal />
-            <MyAssetsDrawer open={materialPanel === "my-assets"} onClose={() => setMaterialPanel(null)} />
-            <PublicImageDrawer open={materialPanel === "public-assets"} onClose={() => setMaterialPanel(null)} />
         </>
     );
 }
@@ -147,6 +139,7 @@ function TopMaterialButton({ active, children, onClick }: { active: boolean; chi
                 "relative flex h-16 shrink-0 items-center gap-2 text-sm leading-6 transition after:absolute after:inset-x-0 after:bottom-0 after:h-px",
                 active ? "font-medium text-stone-950 after:bg-stone-950 dark:text-stone-100 dark:after:bg-stone-100" : "text-stone-500 after:bg-transparent hover:text-stone-950 dark:text-stone-400 dark:hover:text-stone-100",
             )}
+            aria-expanded={active}
             onClick={onClick}
         >
             {children}

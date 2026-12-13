@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { App, Button, Dropdown, Empty, Popover, Progress, Segmented, Spin } from "antd";
 import { CircleAlert, Download, Image, Images, LoaderCircle, LocateFixed, Star, Trash2, Upload, Video, X } from "lucide-react";
 import { saveAs } from "file-saver";
-import { canvasMaterialAccess, isCanvasAccessRevoked, removeCanvasMaterial, uploadCanvasMaterial, type CanvasMaterial, type CanvasScope } from "@/services/api/shared-canvas";
+import { canvasMaterialAccess, canvasMaterialsKey, isCanvasAccessRevoked, removeCanvasMaterial, uploadCanvasMaterial, type CanvasMaterial, type CanvasScope } from "@/services/api/shared-canvas";
 import { createDownloadQueue } from "@/services/download-queue";
 import { readImageDownload } from "@/services/image-download";
 import { issueVideoDownload } from "@/services/video-download";
@@ -14,17 +15,16 @@ import { useMaterialSelection } from "../hooks/use-material-selection";
 import { canvasMaterialAsAsset } from "../utils/canvas-materials";
 import { useMaterialDownloadStatus } from "../hooks/use-material-download-status";
 import { MaterialCard } from "./material-card";
-import { MaterialDrawer } from "./material-drawer";
+import type { MaterialViewProps } from "./material-drawer";
+import { MaterialBatchBar } from "./material-batch-bar";
 import { PRIVATE_IMAGE_DRAG_TYPE, PRIVATE_VIDEO_DRAG_TYPE, PUBLIC_IMAGE_DRAG_TYPE } from "./material-image-drag";
 import { CanvasMaterialPreview, CanvasMaterialThumbnail } from "./canvas-material-preview";
-import { MaterialThumbnailControl } from "./material-drawer-toolbar";
-import { DEFAULT_MATERIAL_THUMBNAIL_STAGE, materialThumbnailGridClass } from "./material-folder-ui";
+import { MaterialDrawerToolbar } from "./material-drawer-toolbar";
+import { materialThumbnailGridClass } from "./material-folder-ui";
 
 type DownloadTarget = { id: string; filename: string; contentType: string };
-type PanelProps = {
+export type CanvasMaterialBinding = {
     scope: CanvasScope;
-    open: boolean;
-    onClose: () => void;
     favoritesVersion?: string;
     canAddFavorite?: boolean;
     referencedIDs: ReadonlySet<string>;
@@ -34,7 +34,7 @@ type PanelProps = {
 };
 const dateLabel = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
 
-export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, canAddFavorite, referencedIDs, onLocate, onDragAsset, onAccessRevoked }: PanelProps) {
+export function CanvasMaterialPanel({ scope, open, header, footer, thumbnailStage, favoritesVersion, canAddFavorite, referencedIDs, onLocate, onDragAsset, onAccessRevoked }: CanvasMaterialBinding & MaterialViewProps) {
     const { message, modal } = App.useApp();
     const { ownerUid, projectId } = scope;
     const [category, setCategory] = useState<"upload" | "generated" | "favorites">("upload");
@@ -45,7 +45,9 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
     const dropDepth = useRef(0);
     const [upload, setUpload] = useState<{ name: string; percent: number }>();
     const [previewId, setPreviewId] = useState<string>();
-    const [thumbnailStage, setThumbnailStage] = useState(DEFAULT_MATERIAL_THUMBNAIL_STAGE);
+    const [keyword, setKeyword] = useState("");
+    const fileInput = useRef<HTMLInputElement>(null);
+    const queryClient = useQueryClient();
     const loadAccess = useCallback((id: string, signal: AbortSignal) => canvasMaterialAccess({ ownerUid, projectId }, id, false, signal), [ownerUid, projectId]);
     const materials = useCanvasMaterials(scope, open, favoritesOnly);
     const { refetch } = materials;
@@ -60,10 +62,13 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
         const blob = await readImageDownload({ filename: target.filename, url: access.url }, signal);
         return () => saveAs(blob, target.filename);
     }, "素材下载失败"), [ownerUid, projectId]);
+    const query = keyword.trim().toLowerCase();
     const days = useMemo(() => {
+        if (!open) return [];
         const groups = new Map<string, { video: CanvasMaterial[]; image: CanvasMaterial[] }>();
         for (const item of materials.data ?? []) {
             if (!favoritesOnly && item.source !== currentCategory) continue;
+            if (query && ![item.title, item.filename].some(name => name.toLowerCase().includes(query))) continue;
             const type = item.contentType.startsWith("video/") ? "video" : item.contentType.startsWith("image/") ? "image" : undefined;
             if (!type) continue;
             const date = new Date(item.createdAt);
@@ -73,7 +78,7 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
             groups.set(label, group);
         }
         return Array.from(groups, ([label, group]) => ({ label, group }));
-    }, [currentCategory, favoritesOnly, materials.data]);
+    }, [open, currentCategory, favoritesOnly, materials.data, query]);
     const previewItems = useMemo(() => days.flatMap(({ group }) => [...group.video, ...group.image]), [days]);
     const previewIndex = previewId && open ? previewItems.findIndex((item) => item.id === previewId) : -1;
     const previewOpen = previewIndex >= 0;
@@ -81,7 +86,7 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
     useEffect(() => {
         if (previewId && !previewOpen) setPreviewId(undefined);
     }, [previewId, previewOpen]);
-    const selection = useMaterialSelection(currentCategory, favorite.pendingIds.size ? undefined : previewItems);
+    const selection = useMaterialSelection(JSON.stringify([open, currentCategory, query]), favorite.pendingIds.size ? undefined : previewItems);
     const { selected } = selection;
     const downloadItems = (ids: Iterable<string>) => {
         const available = new Map(materials.data?.map((item) => [item.id, item]));
@@ -94,12 +99,26 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
         }
         void queue.start(targets, skipped);
     };
-    const handleUpload = async (files: File[]) => {
+    useEffect(() => {
+        if (open) return;
+        setDropping(false);
+        dropDepth.current = 0;
+    }, [open]);
+
+    if (!open) return null;
+
+    const handleUpload = async (input: FileList) => {
+        const files = Array.from(input).filter(file => file.type.startsWith("image/") || file.type === "video/mp4");
+        if (!files.length) return message.warning("只能上传图片或 MP4 视频");
+        if (upload) return message.warning("上一批还在上传，请稍后再试");
+        setCategory("upload");
+        setKeyword("");
         for (const file of files) {
             setUpload({ name: file.name, percent: 0 });
             try {
                 await uploadCanvasMaterial(scope, file, (percent) => setUpload({ name: file.name, percent }));
-                void refetch();
+                // The user may have uploaded from Favorites or switched views during the upload.
+                void queryClient.invalidateQueries({ queryKey: canvasMaterialsKey(scope), exact: true });
             } catch (error) {
                 message.error(error instanceof Error ? error.message : `${file.name} 上传失败`);
             }
@@ -132,17 +151,7 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
             event.stopPropagation();
             dropDepth.current = 0;
             setDropping(false);
-            const files = Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith("image/") || file.type === "video/mp4");
-            if (!files.length) {
-                message.warning("只能上传图片或 MP4 视频");
-                return;
-            }
-            if (upload) {
-                message.warning("上一批还在上传，请稍后再拖入");
-                return;
-            }
-            setCategory("upload");
-            void handleUpload(files);
+            void handleUpload(event.dataTransfer.files);
         },
     };
     const startDrag = (item: CanvasMaterial, event: DragEvent) => {
@@ -167,10 +176,36 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
         <Button type="text" size="small" aria-label="查看下载结果" icon={<CircleAlert className="size-4 text-amber-600 dark:text-amber-400" />} />
     </Popover> : null;
 
+    const chosen = selected.size ? previewItems.filter(item => selected.has(item.id)) : [];
+    const favoriteAction = (items: CanvasMaterial[]) => {
+        const remove = items.every(item => item.favorited);
+        if (!items.length || (!remove && !canAddFavorite)) return;
+        return {
+            label: remove ? "取消收藏" : "收藏",
+            disabled: items.some(item => favorite.pendingIds.has(item.id)),
+            onClick: () => {
+                for (const item of items) {
+                    if (remove || !item.favorited) favorite.change(item, !remove);
+                }
+            },
+        };
+    };
+
+    const bulkFavorite = favoriteAction(chosen);
     return <>
-        <MaterialDrawer open={open} title="画布素材" closeLabel="关闭画布素材" onClose={onClose} side="right" dropHandlers={dropHandlers} header={
-            <Segmented block aria-label="画布素材分类" value={currentCategory} onChange={setCategory} options={[{ label: "素材", value: "upload" }, { label: "成品", value: "generated" }, ...(showFavorites ? [{ label: "收藏", value: "favorites" as const }] : [])]} />
-        }>
+        <div className="flex min-h-0 flex-1 flex-col" {...dropHandlers}>
+            {header}
+            <div className="flex shrink-0 flex-col gap-3 border-b border-stone-200 px-4 pb-3 dark:border-stone-800">
+                <Segmented block size="small" aria-label="画布素材分类" value={currentCategory} onChange={setCategory}
+                    styles={{ label: { fontSize: 12, lineHeight: "26px" } }}
+                    options={[{ label: "素材", value: "upload" }, { label: "成品", value: "generated" }, ...(showFavorites ? [{ label: "收藏", value: "favorites" as const }] : [])]} />
+                <MaterialDrawerToolbar keyword={keyword} placeholder="搜索标题或文件名" onKeywordChange={setKeyword}
+                    onAddImage={() => fileInput.current?.click()} addLabel="添加画布素材" isUploading={!!upload} />
+                <input ref={fileInput} type="file" multiple accept="image/*,video/mp4" className="hidden" onChange={event => {
+                    if (event.target.files?.length) void handleUpload(event.target.files);
+                    event.target.value = "";
+                }} />
+            </div>
             {dropping ? <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center border-2 border-dashed border-blue-500 bg-background/85">
                 <span className="flex items-center gap-2 text-sm"><Upload className="size-4" />{upload ? "上一批还在上传" : "松开上传到素材栏"}</span>
             </div> : null}
@@ -181,7 +216,7 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
                 {selection.selectionBox}
                 {materials.isPending && open ? <div className="text-center"><Spin /></div> : materials.isError && (!materials.data || isCanvasAccessRevoked(materials.error)) ? <div role="alert" className="space-y-2 text-sm">
                     <p>{materials.error.message}</p><Button size="small" onClick={() => void refetch()}>重新加载</Button>
-                </div> : !days.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={favoritesOnly ? "暂无收藏" : currentCategory === "generated" ? "暂无成品" : "暂无素材"} /> : null}
+                </div> : !days.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={query ? "没有匹配的素材" : favoritesOnly ? "暂无收藏" : currentCategory === "generated" ? "暂无成品" : "暂无素材"} /> : null}
                 {days.map(({ label, group: day }) => {
                     return <section key={label} className="space-y-3">
                         <h3 className="text-sm font-medium">{label}</h3>
@@ -193,16 +228,18 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
                                 <div className={`grid gap-2 ${materialThumbnailGridClass(thumbnailStage)}`}>
                                     {group.map((item) => {
                                         const filename = item.title || item.filename;
-                                        const isSelected = selected.has(item.id);
+                                        const batch = selected.has(item.id) && chosen.length > 1;
+                                        const targets = batch ? chosen : [item];
+                                        const star = batch ? bulkFavorite : favoriteAction(targets);
                                         const showStar = item.favorited && !favoritesOnly;
                                         return <Dropdown key={item.id} trigger={["contextMenu"]} menu={{ items: [
                                             { key: "locate", label: "定位到画布", icon: <LocateFixed className="size-4" />, disabled: !referencedIDs.has(item.id), onClick: () => onLocate(item.id) },
                                             // Right-clicking one of several selected items acts on the whole selection.
-                                            { key: "download", label: isSelected && selected.size > 1 ? `下载 ${selected.size} 项` : "下载", icon: <Download className="size-4" />, disabled: downloading, onClick: () => downloadItems(isSelected && selected.size > 1 ? selected : [item.id]) },
-                                            ...(canAddFavorite || item.favorited ? [{
-                                                key: "favorite", label: item.favorited ? "取消收藏" : "添加到收藏",
+                                            { key: "download", label: batch ? `下载 ${chosen.length} 项` : "下载", icon: <Download className="size-4" />, disabled: downloading, onClick: () => downloadItems(targets.map(target => target.id)) },
+                                            ...(star ? [{
+                                                key: "favorite", ...star,
+                                                label: batch ? `${star.label} ${chosen.length} 项` : item.favorited ? "取消收藏" : "添加到收藏",
                                                 icon: <Star className={item.favorited ? "size-4 fill-current text-amber-300" : "size-4"} />,
-                                                disabled: favorite.pendingIds.has(item.id), onClick: () => favorite.change(item, !item.favorited),
                                             }] : []),
                                             ...(item.canRemove ? [{ key: "remove", label: "移除", danger: true, icon: <Trash2 className="size-4" />, onClick: () => modal.confirm({
                                                 title: "移除上传登记？", content: filename, okText: "移除", cancelText: "取消",
@@ -236,14 +273,10 @@ export function CanvasMaterialPanel({ scope, open, onClose, favoritesVersion, ca
             {!previewOpen && downloadDetails ? <div role="status" className="max-h-[30vh] shrink-0 space-y-2 overflow-y-auto border-t border-stone-200 px-4 py-3 text-xs dark:border-stone-800">
                 {downloadDetails}
             </div> : null}
-            <footer className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] gap-2 border-t border-stone-200 px-4 py-3 dark:border-stone-800">
-                <Button type="primary" icon={<Download className="size-4 shrink-0" />} disabled={!selected.size || downloading} onClick={() => downloadItems(selected)}>
-                    {selected.size ? `下载 ${selected.size} 项` : "下载"}
-                </Button>
-                <Button disabled={!selected.size} onClick={selection.clear}>取消选择</Button>
-            </footer>
-            <MaterialThumbnailControl thumbnailStage={thumbnailStage} onThumbnailStageChange={setThumbnailStage} />
-        </MaterialDrawer>
+            <MaterialBatchBar count={chosen.length} onClear={selection.clear} downloading={downloading}
+                onDownload={() => downloadItems(selected)} favorite={bulkFavorite} />
+            {footer}
+        </div>
         <CanvasMaterialPreview items={previewItems} index={previewIndex} onSelect={setPreviewId} onClose={() => setPreviewId(undefined)}
             scope={JSON.stringify([ownerUid, projectId, "materials"])} loadAccess={loadAccess}
             onDownload={downloadItems} downloading={downloading} downloadStatus={previewDownloadStatus} />

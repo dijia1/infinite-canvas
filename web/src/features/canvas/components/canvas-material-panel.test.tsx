@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { canvasMaterialsKey, type CanvasMaterial } from "@/services/api/shared-canvas";
 import { CanvasMaterialPanel } from "./canvas-material-panel";
 import { MaterialCard } from "./material-card";
+import { MaterialDrawer } from "./material-drawer";
 
 test("each canvas image and video has an unchecked checkbox outside the preview button", () => {
     const client = new QueryClient();
@@ -20,9 +21,19 @@ test("each canvas image and video has an unchecked checkbox outside the preview 
     ]);
     const html = renderToStaticMarkup(
         <QueryClientProvider client={client}>
-            <App><CanvasMaterialPanel scope={scope} open referencedIDs={new Set()} onClose={() => {}} onLocate={() => {}} /></App>
+            <App>
+                <MaterialDrawer open hasCanvas source="canvas" onClose={() => {}} onSource={() => {}}>
+                    {view => <CanvasMaterialPanel {...view} scope={scope} open referencedIDs={new Set()} onLocate={() => {}} />}
+                </MaterialDrawer>
+            </App>
         </QueryClientProvider>,
     );
+    assert.equal(html.match(/<aside\b/g)?.length, 1);
+    assert.match(html, /当前画布[\s\S]*我的素材[\s\S]*公共素材/);
+    assert.match(html, /placeholder="搜索标题或文件名"/);
+    assert.match(html, /aria-label="添加画布素材"/);
+    assert.equal(html.match(/aria-label="缩略图列数：4"/g)?.length, 1);
+    assert.match(html, /accept="image\/\*,video\/mp4"/);
     const checkboxes = html.match(/<input\b[^>]*type="checkbox"[^>]*>/g) ?? [];
     assert.equal(checkboxes.length, 2);
     for (const name of ["风景", "movie.mp4"]) {

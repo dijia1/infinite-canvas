@@ -6,7 +6,7 @@ import { canvasRevisionKey, fetchCanvasRevision } from "@/services/api/shared-ca
 import type { MediaAsset } from "@/stores/use-asset-store";
 import { CanvasProjectDeleteConfirmation } from "../components/canvas-delete-projects-dialog";
 import { CanvasInviteDialog, CanvasInvitedAvatars } from "../components/canvas-invite-dialog";
-import { CanvasMaterialPanel } from "../components/canvas-material-panel";
+import { CanvasMaterialRegistration, useMaterialLibrary } from "@/components/layout/material-library";
 import { useCanvasCardFavorites, useCanvasMaterialCacheSync } from "../hooks/use-canvas-material-favorite";
 import { locateCanvasMaterial, nodeMaterialID } from "../utils/canvas-materials";
 
@@ -23,7 +23,7 @@ import { useNavigationRoute } from "@/components/layout/use-navigation-route";
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, SetStateAction } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ImageIcon, Images, List, Settings2, UserPlus, Video } from "lucide-react";
+import { ImageIcon, List, Settings2, UserPlus, Video } from "lucide-react";
 import { DownloadProgress } from "@/components/image-download-progress";
 
 import { getImageGenerationTask, getImageGenerationTaskByClientRequest, resumeImageGenerationTask, requestEdit, requestGeneration, uploadUserImage } from "@/services/api/image";
@@ -255,7 +255,7 @@ function InfiniteCanvasPage() {
         viewportBeforeLocate.current = null;
         setVisibleViewport(next);
     }, []);
-    const [canvasMaterialsOpen, setCanvasMaterialsOpen] = useState(false);
+    const { canvasOpen: canvasMaterialsOpen, close: closeLibrary } = useMaterialLibrary();
     const [canvasInviteOpen, setCanvasInviteOpen] = useState(false);
     const canvasMaterialDrag = useRef<MediaAsset | null>(null);
     const onCanvasMaterialDrag = useCallback((asset: MediaAsset | null) => { canvasMaterialDrag.current = asset; }, []);
@@ -1957,7 +1957,7 @@ function InfiniteCanvasPage() {
 
     const locateMaterial = useCallback((id: string) => {
         const remaining = size.width - Math.min(416, window.innerWidth - 32);
-        if (remaining < 300) setCanvasMaterialsOpen(false);
+        if (remaining < 300) closeLibrary();
         const current = getLiveViewport() || viewport;
         const target = locateCanvasMaterial(id, nodes, current, size, remaining < 300 ? size.width : remaining);
         if (!target) return;
@@ -1969,7 +1969,7 @@ function InfiniteCanvasPage() {
         setSelectedConnectionId(null);
         setDialogNodeId(null);
         setContextMenu(null);
-    }, [getLiveViewport, nodes, size, viewport]);
+    }, [closeLibrary, getLiveViewport, nodes, size, viewport]);
 
     const editorItems = useEditorActions({
         clipboard: "native",
@@ -2038,12 +2038,9 @@ function InfiniteCanvasPage() {
                     onProjects={returnHome}
                     onCreateProject={isProjectReadonly ? () => undefined : createAndOpenProject}
                     onDeleteProject={isProjectReadonly ? () => undefined : () => setDeleteProjectIds([projectId])}
-                    actions={ownerUid ? <>
-                        {canvasSharing.data?.shared && !isProjectReadonly ? <>
-                            <CanvasInvitedAvatars scope={canvasScope} />
-                            <Button type="primary" icon={<UserPlus className="size-4" />} aria-label="邀请成员" onClick={() => setCanvasInviteOpen(true)}>邀请</Button>
-                        </> : null}
-                        <Button aria-expanded={canvasMaterialsOpen} icon={<Images className="size-4" />} onClick={() => setCanvasMaterialsOpen((value) => !value)}>素材</Button>
+                    actions={ownerUid && canvasSharing.data?.shared && !isProjectReadonly ? <>
+                        <CanvasInvitedAvatars scope={canvasScope} />
+                        <Button type="primary" icon={<UserPlus className="size-4" />} aria-label="邀请成员" onClick={() => setCanvasInviteOpen(true)}>邀请</Button>
                     </> : null}
                 />
 
@@ -2051,7 +2048,7 @@ function InfiniteCanvasPage() {
                     sharedIds={canvasSharing.data?.shared ? new Set([projectId]) : undefined} />
                 {ownerUid ? <>
                     <CanvasInviteDialog scope={canvasScope} title={currentProject?.title} open={canvasInviteOpen} onClose={() => setCanvasInviteOpen(false)} />
-                    <CanvasMaterialPanel key={JSON.stringify([ownerUid, projectId])} scope={canvasScope} open={canvasMaterialsOpen} onClose={() => setCanvasMaterialsOpen(false)}
+                    <CanvasMaterialRegistration scope={canvasScope}
                         favoritesVersion={canvasSharing.data?.materialFavorites}
                         canAddFavorite={canvasSharing.data?.materialFavoritesEnabled} referencedIDs={materialIDs} onLocate={locateMaterial} onDragAsset={isProjectReadonly ? undefined : onCanvasMaterialDrag} />
                 </> : null}

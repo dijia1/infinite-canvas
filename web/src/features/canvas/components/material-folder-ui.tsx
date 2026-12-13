@@ -1,6 +1,6 @@
 "use client";
 
-import { type DragEvent, type MouseEvent, type ReactNode, useState } from "react";
+import { type DragEvent, type MouseEvent, type ReactNode } from "react";
 import { Folder } from "lucide-react";
 import { createPortal } from "react-dom";
 
@@ -87,7 +87,7 @@ export function MaterialMenuItem({ danger = false, disabled, onClick, children }
     );
 }
 
-export function MaterialFolderTree<T extends MaterialFolder>({
+export function MaterialFolderGrid<T extends MaterialFolder>({
     folders,
     currentFolderId,
     onNavigate,
@@ -100,59 +100,26 @@ export function MaterialFolderTree<T extends MaterialFolder>({
     onDropImage: (folderId: string, event: DragEvent<HTMLButtonElement>) => void;
     onFolderContextMenu: (folder: T, event: MouseEvent<HTMLButtonElement>) => void;
 }) {
-    const [expandedFolderIDs, setExpandedFolderIDs] = useState<Set<string>>(() => new Set());
-
-    const toggleFolder = (folder: T, hasChildren: boolean) => {
-        onNavigate(folder.id);
-        if (!hasChildren) return;
-        setExpandedFolderIDs((current) => {
-            const next = new Set(current);
-            if (next.has(folder.id)) next.delete(folder.id);
-            else next.add(folder.id);
-            return next;
-        });
-    };
-
-    const renderLevel = (parentId: string | undefined, depth: number): ReactNode =>
-        folderChildren(folders, parentId).map((folder) => {
-            const hasChildren = folderChildren(folders, folder.id).length > 0;
-            const expanded = expandedFolderIDs.has(folder.id);
-            return (
-                <div key={folder.id}>
-                    <button
-                        type="button"
-                        data-folder-id={folder.id}
-                        aria-current={currentFolderId === folder.id ? "page" : undefined}
-                        aria-expanded={hasChildren ? expanded : undefined}
-                        className={`flex min-h-9 w-full items-center rounded-md px-2 text-left text-sm transition hover:bg-stone-100 dark:hover:bg-stone-800 ${currentFolderId === folder.id ? "bg-stone-100 text-stone-950 dark:bg-stone-800 dark:text-stone-50" : "text-stone-700 dark:text-stone-200"}`}
-                        style={{ paddingLeft: `${depth * 16 + 8}px` }}
-                        onClick={() => toggleFolder(folder, hasChildren)}
-                        onContextMenu={(event) => onFolderContextMenu(folder, event)}
-                        onDragEnter={(event) => {
-                            event.preventDefault();
-                            event.stopPropagation();
-                        }}
-                        onDragOver={(event) => {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            event.dataTransfer.dropEffect = "move";
-                        }}
-                        onDrop={(event) => onDropImage(folder.id, event)}
-                    >
-                        <span className="mr-1 w-3 shrink-0 text-center text-xs text-stone-400" aria-hidden>
-                            {hasChildren ? (expanded ? "−" : "+") : ""}
-                        </span>
-                        <Folder className="mr-2 size-4 shrink-0 text-stone-400" aria-hidden />
-                        <span className="truncate">{folder.name}</span>
-                    </button>
-                    {hasChildren && expanded ? renderLevel(folder.id, depth + 1) : null}
-                </div>
-            );
-        });
-
+    const children = folderChildren(folders, currentFolderId);
+    if (!children.length) return null;
     return (
-        <div className="space-y-0.5" aria-label="素材文件夹树">
-            {renderLevel(undefined, 0)}
+        <div className="grid grid-cols-2 gap-2" aria-label="素材文件夹">
+            {children.map(folder => (
+                <button key={folder.id} type="button" data-folder-id={folder.id} title={folder.name}
+                    className="flex min-h-10 min-w-0 items-center gap-2 rounded-lg border border-stone-200 px-3 text-left text-sm hover:bg-stone-100 dark:border-stone-800 dark:hover:bg-stone-800"
+                    onClick={() => onNavigate(folder.id)}
+                    onContextMenu={event => onFolderContextMenu(folder, event)}
+                    onDragOver={event => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        event.dataTransfer.dropEffect = "move";
+                    }}
+                    onDrop={event => onDropImage(folder.id, event)}
+                >
+                    <Folder className="size-4 shrink-0 text-stone-400" aria-hidden />
+                    <span className="truncate">{folder.name}</span>
+                </button>
+            ))}
         </div>
     );
 }

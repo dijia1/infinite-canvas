@@ -3,7 +3,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, App, Button, Spin } from "antd";
-import { Eye, Image, Images, Video } from "lucide-react";
+import { Eye, Image, Video } from "lucide-react";
 import Link from "next/link";
 import { saveAs } from "file-saver";
 import { CanvasReadyImage } from "@/components/canvas/canvas-ready-image";
@@ -17,7 +17,7 @@ import type { VideoMediaAccess } from "@/services/api/video-media";
 import { readImageDownload } from "@/services/image-download";
 import { issueVideoDownload } from "@/services/video-download";
 import { ConnectionPath } from "./components/canvas-connections";
-import { CanvasMaterialPanel } from "./components/canvas-material-panel";
+import { CanvasMaterialRegistration, useMaterialLibrary } from "@/components/layout/material-library";
 import { CanvasActionMenu } from "@/components/canvas/canvas-action-menu";
 import { useCanvasActions } from "@/components/canvas/canvas-actions";
 import { viewerNodeActions } from "./components/canvas-node-actions";
@@ -94,7 +94,7 @@ function ViewerScene({ scope, project, ownerName, favoritesVersion, canAddFavori
     const [viewport, setViewport] = useState<ViewportTransform>(() => project.document.viewport);
     const [selected, setSelected] = useState<string>();
     const [menu, setMenu] = useState<{ id: string; x: number; y: number }>();
-    const [open, setOpen] = useState(false);
+    const { close: closeLibrary } = useMaterialLibrary();
     const [minimap, setMinimap] = useState(false);
     const [preview, setPreview] = useState<MaterialImagePreview>();
     const [size, setSize] = useState({ width: 0, height: 0 });
@@ -126,15 +126,15 @@ function ViewerScene({ scope, project, ownerName, favoritesVersion, canAddFavori
     }, []);
     const deselect = useCallback(() => setSelected(undefined), []);
     const selectedNode = selected ? nodeMap.get(selected) : undefined;
-    const locate = (id: string) => {
+    const locate = useCallback((id: string) => {
         const panelWidth = Math.min(416, window.innerWidth - 32);
         const remaining = size.width - panelWidth;
-        if (remaining < 300) setOpen(false);
+        if (remaining < 300) closeLibrary();
         const target = locateCanvasMaterial(id, nodes, canvas.current?.getViewport() ?? viewport, size, remaining < 300 ? size.width : remaining);
         if (!target) return;
         setSelected(target.id);
         setViewport(target.viewport);
-    };
+    }, [closeLibrary, nodes, size, viewport]);
     const previewImage = async (node: CanvasNodeData, id?: string) => {
         try {
             const url = id ? (await loadAccess(id, undefined, true)).url : node.metadata?.content;
@@ -171,7 +171,7 @@ function ViewerScene({ scope, project, ownerName, favoritesVersion, canAddFavori
     return (
         <ScopedVideoResourceProvider scope={JSON.stringify([ownerUid, projectId])} nodeIds={nodeIds} loadAccess={loadAccess}>
             <main className="relative h-full min-h-0 overflow-hidden" style={{ background: theme.canvas.background, color: theme.node.text }}>
-                <header className="pointer-events-none absolute inset-x-0 top-0 z-40 flex items-start justify-between gap-3 p-4">
+                <header className="pointer-events-none absolute inset-x-0 top-0 z-40 flex h-16 items-center px-4">
                     <div className="min-w-0 rounded-lg bg-background/90 px-3 py-2 shadow-sm">
                         <h1 className="truncate text-sm font-semibold">{project.title}</h1>
                         <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-stone-600 dark:text-stone-400">
@@ -179,7 +179,6 @@ function ViewerScene({ scope, project, ownerName, favoritesVersion, canAddFavori
                             <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-stone-300 px-2 leading-[18px] text-stone-700 dark:border-white/20 dark:text-stone-200"><Eye className="size-3" />只读</span>
                         </div>
                     </div>
-                    <Button className="pointer-events-auto" icon={<Images className="size-4" />} aria-expanded={open} onClick={() => setOpen((value) => !value)}>素材</Button>
                 </header>
                 {loadError ? <div role="status" className="absolute left-4 top-24 z-30 flex items-center gap-2 rounded bg-background px-3 py-2 text-xs">
                     {loadError}<Button size="small" onClick={onReload}>重新加载</Button>
@@ -216,7 +215,7 @@ function ViewerScene({ scope, project, ownerName, favoritesVersion, canAddFavori
                 <CanvasZoomControls viewing scale={viewport.k} onScaleChange={(scale) => setViewport((prev) => ({
                     k: scale, x: size.width / 2 - (size.width / 2 - prev.x) * scale / prev.k, y: size.height / 2 - (size.height / 2 - prev.y) * scale / prev.k,
                 }))} onReset={() => setViewport(project.document.viewport)} isMiniMapOpen={minimap} onToggleMiniMap={() => setMinimap((value) => !value)} />
-                <CanvasMaterialPanel scope={scope} open={open} onClose={() => setOpen(false)} favoritesVersion={favoritesVersion}
+                <CanvasMaterialRegistration scope={scope} favoritesVersion={favoritesVersion}
                     canAddFavorite={canAddFavorite} referencedIDs={materialIDs} onLocate={locate} onAccessRevoked={onAccessRevoked} />
                 <MaterialImagePreviewModal preview={preview} onClose={() => setPreview(undefined)} />
             </main>

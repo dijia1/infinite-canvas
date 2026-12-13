@@ -1,8 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
-import { App, Empty, Input, Modal, Pagination } from "antd";
-import { Folder } from "lucide-react";
+import { App, Empty, Input, Modal, Pagination, Segmented } from "antd";
 
 import { clipboardImageFile } from "@/lib/clipboard-image";
 import { isEditableTarget } from "@/lib/editable-target";
@@ -15,9 +14,9 @@ import { uploadVideoMedia } from "@/services/api/video-media";
 import { MaterialVideoCard, type MaterialVideoPreview } from "./material-video-card";
 import { MaterialCard, type MaterialSelection } from "./material-card";
 import { isSelectableMaterial, useMaterialLibraryActions } from "../hooks/use-material-library-actions";
-import { MaterialDrawer } from "./material-drawer";
-import { MaterialDrawerToolbar, MaterialThumbnailControl } from "./material-drawer-toolbar";
-import { DEFAULT_MATERIAL_THUMBNAIL_STAGE, MaterialContextMenu, MaterialFolderBreadcrumbs, MaterialFolderTree, materialThumbnailGridClass, MaterialMenuItem } from "./material-folder-ui";
+import type { MaterialViewProps } from "./material-drawer";
+import { MaterialDrawerToolbar } from "./material-drawer-toolbar";
+import { MaterialContextMenu, MaterialFolderBreadcrumbs, MaterialFolderGrid, materialThumbnailGridClass, MaterialMenuItem } from "./material-folder-ui";
 import { MaterialBrokenImagePlaceholder, MaterialImagePreviewModal, MaterialVideoPreviewModal } from "./material-image-preview";
 import { PRIVATE_IMAGE_DRAG_TYPE, PRIVATE_VIDEO_DRAG_TYPE, readImageDropPayload, type PrivateImageDropPayload } from "./material-image-drag";
 import { useMaterialMediaPreview } from "./use-material-media-preview";
@@ -26,15 +25,15 @@ const PAGE_SIZE = 24;
 type PrivateMediaSource = "upload" | "generated_image" | "generated_video" | "shared";
 const PRIVATE_SYSTEM_FOLDERS: Array<{ source: PrivateMediaSource; title: string }> = [
     { source: "upload", title: "我的上传" },
-    { source: "generated_image", title: "AI 生成图片" },
-    { source: "generated_video", title: "AI 生成视频" },
+    { source: "generated_image", title: "AI 图片" },
+    { source: "generated_video", title: "AI 视频" },
     { source: "shared", title: "来自分享" },
 ];
 type ContextMenu = { x: number; y: number };
 type FolderContextMenu = ContextMenu & { folder: PrivateAssetFolder };
 type Editor = { kind: "folder" } | { kind: "folderRename"; folder: PrivateAssetFolder } | { kind: "rename"; asset: MediaAsset };
 
-export function MyAssetsDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function MyAssetsPanel({ open, header, footer, thumbnailStage }: MaterialViewProps) {
     const { message, modal } = App.useApp();
     const assets = useAssetStore((state) => state.assets);
     const folders = useAssetStore((state) => state.folders);
@@ -51,9 +50,9 @@ export function MyAssetsDrawer({ open, onClose }: { open: boolean; onClose: () =
     const [page, setPage] = useState(1);
     const [preview, setPreview] = useState<{ title: string; url: string }>();
     const [videoPreview, setVideoPreview] = useState<MaterialVideoPreview>();
-    const [thumbnailStage, setThumbnailStage] = useState(DEFAULT_MATERIAL_THUMBNAIL_STAGE);
-    const [currentFolderId, setCurrentFolderId] = useState<string>();
-    const [currentSystemSource, setCurrentSystemSource] = useState<PrivateMediaSource>();
+    const [folder, setCurrentFolderId] = useState<string>();
+    const [currentSystemSource, setCurrentSystemSource] = useState<PrivateMediaSource | undefined>("upload");
+    const currentFolderId = currentSystemSource ? undefined : folder;
     const [contextMenu, setContextMenu] = useState<ContextMenu>();
     const [folderContextMenu, setFolderContextMenu] = useState<FolderContextMenu>();
     const [editor, setEditor] = useState<Editor>();
@@ -286,25 +285,40 @@ export function MyAssetsDrawer({ open, onClose }: { open: boolean; onClose: () =
         }
     };
 
+    useEffect(() => {
+        if (open) return;
+        drawerPointerInsideRef.current = false;
+        setContextMenu(undefined);
+        setFolderContextMenu(undefined);
+    }, [open]);
+
+    if (!open) return null;
     return (
         <>
-            <MaterialDrawer
-                open={open}
-                title="我的素材"
-                closeLabel="关闭我的素材"
-                onClose={onClose}
-                onPointerEnter={() => {
-                    drawerPointerInsideRef.current = true;
-                }}
-                onPointerLeave={() => {
-                    drawerPointerInsideRef.current = false;
-                }}
-            >
+            <div className="flex min-h-0 flex-1 flex-col"
+                onPointerEnter={() => { drawerPointerInsideRef.current = true; }}
+                onPointerLeave={() => { drawerPointerInsideRef.current = false; }}>
+                {header}
+                <div className="flex shrink-0 flex-col gap-3 border-b border-stone-200 px-4 pb-3 dark:border-stone-800">
+                    <Segmented<PrivateMediaSource | "folders"> block size="small" aria-label="我的素材分类" value={currentSystemSource ?? "folders"}
+                        styles={{ label: { paddingInline: 1, fontSize: 12, lineHeight: "26px" } }}
+                        options={[...PRIVATE_SYSTEM_FOLDERS.map(({ source, title }) => ({ label: title, value: source })), { label: "文件夹", value: "folders" as const }]}
+                        onChange={value => {
+                            setPage(1);
+                            setCurrentSystemSource(value === "folders" ? undefined : value);
+                            setContextMenu(undefined);
+                            setFolderContextMenu(undefined);
+                            library.closeMenu();
+                        }} />
+                    <MaterialDrawerToolbar keyword={keyword} placeholder="搜索当前素材范围"
+                        onKeywordChange={value => { setPage(1); setKeyword(value); }}
+                        onAddImage={() => fileInputRef.current?.click()} addLabel="添加素材" isUploading={isUploading} />
+                </div>
                 <div
                     {...library.selection.listProps}
                     className="thin-scrollbar relative min-h-0 flex-1 select-none overflow-y-auto p-4"
                     onContextMenu={(event) => {
-                        if ((event.target as Element).closest("[data-material-card], [data-folder-id], [data-system-folder]")) return;
+                        if (currentSystemSource || (event.target as Element).closest("[data-material-card], [data-folder-id]")) return;
                         event.preventDefault();
                         library.closeMenu();
                         setFolderContextMenu(undefined);
@@ -318,24 +332,18 @@ export function MyAssetsDrawer({ open, onClose }: { open: boolean; onClose: () =
                 >
                     {library.selection.selectionBox}
                     <div className="space-y-4">
-                        <MaterialDrawerToolbar keyword={keyword} placeholder="搜索当前素材范围"
-                            onKeywordChange={value => { setPage(1); setKeyword(value); }}
-                            onAddImage={() => fileInputRef.current?.click()} addLabel="添加素材" isUploading={isUploading} />
-                        <PrivateSystemFolderTree currentSource={currentSystemSource} onNavigate={source => {
-                            setPage(1);
-                            setCurrentFolderId(undefined);
-                            setCurrentSystemSource(source);
-                        }} />
-                        <MaterialFolderBreadcrumbs folders={folders} currentFolderId={currentFolderId} onNavigate={navigate} />
-                        <MaterialFolderTree folders={folders} currentFolderId={currentFolderId} onNavigate={navigate}
-                            onDropImage={(folderId, event) => void handleFolderDrop(folderId, event)}
-                            onFolderContextMenu={(folder, event) => {
-                                event.preventDefault();
-                                event.stopPropagation();
-                                setContextMenu(undefined);
-                                library.closeMenu();
-                                setFolderContextMenu({ folder, x: event.clientX, y: event.clientY });
-                            }} />
+                        {!currentSystemSource && <>
+                            <MaterialFolderBreadcrumbs folders={folders} currentFolderId={currentFolderId} onNavigate={navigate} />
+                            <MaterialFolderGrid folders={folders} currentFolderId={currentFolderId} onNavigate={navigate}
+                                onDropImage={(folderId, event) => void handleFolderDrop(folderId, event)}
+                                onFolderContextMenu={(folder, event) => {
+                                    event.preventDefault();
+                                    event.stopPropagation();
+                                    setContextMenu(undefined);
+                                    library.closeMenu();
+                                    setFolderContextMenu({ folder, x: event.clientX, y: event.clientY });
+                                }} />
+                        </>}
                         {visible.length ? (
                             <div className={`grid gap-2 ${materialThumbnailGridClass(thumbnailStage)}`}>
                                 {visible.map(asset => {
@@ -359,7 +367,7 @@ export function MyAssetsDrawer({ open, onClose }: { open: boolean; onClose: () =
                     </div>
                 </div>
                 {library.controls}
-                <MaterialThumbnailControl thumbnailStage={thumbnailStage} onThumbnailStageChange={setThumbnailStage} />
+                {footer}
                 <input
                     ref={fileInputRef}
                     type="file"
@@ -420,7 +428,7 @@ export function MyAssetsDrawer({ open, onClose }: { open: boolean; onClose: () =
                         </MaterialMenuItem>
                     </>
                 </MaterialContextMenu>
-            </MaterialDrawer>
+            </div>
             <MaterialVideoPreviewModal preview={videoPreview} onClose={() => setVideoPreview(undefined)} />
             <MaterialImagePreviewModal preview={preview} onClose={() => setPreview(undefined)} />
             <Modal
@@ -467,27 +475,6 @@ function privateMediaSource(asset: MediaAsset): PrivateMediaSource {
     if (asset.metadata?.receivedFromShare === true) return "shared";
     const source = asset.metadata?.mediaSource;
     return source === "generated" ? asset.kind === "video" ? "generated_video" : "generated_image" : "upload";
-}
-
-function PrivateSystemFolderTree({ currentSource, onNavigate }: { currentSource?: PrivateMediaSource; onNavigate: (source?: PrivateMediaSource) => void }) {
-    return (
-        <div className="space-y-0.5" aria-label="我的素材系统分类">
-            {PRIVATE_SYSTEM_FOLDERS.map((folder) => (
-                <button
-                    key={folder.source}
-                    type="button"
-                    data-system-folder={folder.source}
-                    aria-current={currentSource === folder.source ? "page" : undefined}
-                    className={`flex min-h-9 w-full items-center rounded-md px-2 text-left text-sm transition hover:bg-stone-100 dark:hover:bg-stone-800 ${currentSource === folder.source ? "bg-stone-100 text-stone-950 dark:bg-stone-800 dark:text-stone-50" : "text-stone-700 dark:text-stone-200"}`}
-                    onClick={() => onNavigate(currentSource === folder.source ? undefined : folder.source)}
-                    onContextMenu={(event) => event.preventDefault()}
-                >
-                    <Folder className="mr-2 size-4 shrink-0 text-stone-400" aria-hidden />
-                    <span className="truncate">{folder.title}</span>
-                </button>
-            ))}
-        </div>
-    );
 }
 
 function imageTitle(filename: string) {

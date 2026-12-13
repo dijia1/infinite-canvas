@@ -1,82 +1,56 @@
 "use client";
 
-import type { HTMLAttributes, ReactNode, TransitionEvent } from "react";
-import { useEffect, useState } from "react";
+import { useState, type DragEvent, type ReactNode } from "react";
+import { Segmented } from "antd";
 import { X } from "lucide-react";
+import { materialSources, type MaterialSource } from "@/components/layout/material-panel";
+import { DEFAULT_MATERIAL_THUMBNAIL_STAGE } from "./material-folder-ui";
+import { MaterialThumbnailControl } from "./material-drawer-toolbar";
 
-export function MaterialDrawer({
-    open,
-    title,
-    header,
-    closeLabel,
-    onClose,
-    onPointerEnter,
-    onPointerLeave,
-    children,
-    side = "left",
-    dropHandlers,
-}: {
+export type MaterialViewProps = {
     open: boolean;
-    title: string;
-    header?: ReactNode;
-    closeLabel: string;
+    header: ReactNode;
+    footer: ReactNode;
+    thumbnailStage: number;
+};
+
+type Props = {
+    open: boolean;
+    hasCanvas: boolean;
+    source: MaterialSource;
+    onSource: (source: MaterialSource) => void;
     onClose: () => void;
-    onPointerEnter?: () => void;
-    onPointerLeave?: () => void;
-    children: ReactNode;
-    side?: "left" | "right";
-    // The whole drawer, title bar included, accepts a drop when these are set.
-    dropHandlers?: Pick<HTMLAttributes<HTMLElement>, "onDragEnter" | "onDragOver" | "onDragLeave" | "onDrop">;
-}) {
-    const [mounted, setMounted] = useState(open);
-    const [visible, setVisible] = useState(false);
+    children: (view: Omit<MaterialViewProps, "open">) => ReactNode;
+};
 
-    useEffect(() => {
-        if (!open) {
-            setVisible(false);
-            return;
-        }
-        setMounted(true);
-        let visibleFrame: number | undefined;
-        const mountFrame = window.requestAnimationFrame(() => {
-            visibleFrame = window.requestAnimationFrame(() => setVisible(true));
-        });
-        return () => {
-            window.cancelAnimationFrame(mountFrame);
-            if (visibleFrame) window.cancelAnimationFrame(visibleFrame);
-        };
-    }, [open]);
+// A file dropped outside the upload view must not navigate away from the editor.
+function ignoreFileDrop(event: DragEvent) {
+    if (event.dataTransfer.types.includes("Files")) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = "none";
+    }
+}
 
-    const handleTransitionEnd = (event: TransitionEvent<HTMLElement>) => {
-        if (event.currentTarget !== event.target || open) return;
-        setMounted(false);
-    };
+export function MaterialDrawer({ open, hasCanvas, source, onSource, onClose, children }: Props) {
+    const [thumbnailStage, setThumbnailStage] = useState(DEFAULT_MATERIAL_THUMBNAIL_STAGE);
+    // The active view owns drag and paste handling from the title down to the slider.
+    const header = <div className="shrink-0 space-y-2 px-4 pt-3 pb-2">
+        <div className="flex items-center justify-between">
+            <h2 className="text-base font-medium">素材库</h2>
+            <button type="button" aria-label="关闭素材库" onClick={onClose}
+                className="inline-flex size-8 items-center justify-center rounded-md text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800">
+                <X className="size-4" />
+            </button>
+        </div>
+        <Segmented block aria-label="素材库分类" options={materialSources(hasCanvas)} value={source} onChange={onSource} />
+    </div>;
 
-    if (!mounted) return null;
-
-    return (
-        <aside
-            className={`fixed bottom-0 z-[90] flex w-[min(26rem,calc(100vw-2rem))] flex-col border-stone-200 bg-background/95 shadow-2xl backdrop-blur-xl transition-[translate,opacity] duration-200 ease-out dark:border-stone-800 ${side === "right" ? "right-0 top-28 border-l" : "left-0 top-16 border-r"} ${visible ? "translate-x-0 opacity-100" : `pointer-events-none opacity-0 ${side === "right" ? "translate-x-full" : "-translate-x-full"}`}`}
-            data-canvas-no-zoom
-            aria-label={title}
-            aria-hidden={!open}
-            onPointerEnter={onPointerEnter}
-            onPointerLeave={onPointerLeave}
-            onTransitionEnd={handleTransitionEnd}
-            {...dropHandlers}
-        >
-            <div className={`flex shrink-0 items-center justify-between gap-2 border-b border-stone-200 px-4 dark:border-stone-800 ${header ? "min-h-14 py-2" : "h-16"}`}>
-                {header ? <div className="min-w-0 flex-1">{header}</div> : <h2 className="text-base font-medium">{title}</h2>}
-                <button
-                    type="button"
-                    className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-stone-500 transition hover:bg-stone-100 hover:text-stone-950 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-100"
-                    onClick={onClose}
-                    aria-label={closeLabel}
-                >
-                    <X className="size-4" />
-                </button>
-            </div>
-            {children}
-        </aside>
-    );
+    const footer = <MaterialThumbnailControl thumbnailStage={thumbnailStage} onThumbnailStageChange={setThumbnailStage} />;
+    const ignoreFiles = source === "canvas" ? undefined : ignoreFileDrop;
+    return <aside aria-label="素材库" aria-hidden={!open} inert={!open} data-canvas-no-zoom
+        onDragOverCapture={ignoreFiles} onDropCapture={ignoreFiles}
+        className={`fixed right-0 bottom-0 z-[90] flex w-[min(26rem,calc(100vw-2rem))] flex-col border-l border-stone-200 bg-background/95 shadow-2xl backdrop-blur-xl transition-[translate,opacity] duration-200 ease-out dark:border-stone-800 ${hasCanvas ? "top-32" : "top-16"} ${open ? "translate-x-0 opacity-100" : "pointer-events-none translate-x-full opacity-0"}`}>
+        {children({ header, footer, thumbnailStage })}
+    </aside>;
 }

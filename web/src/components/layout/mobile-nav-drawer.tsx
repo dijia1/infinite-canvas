@@ -1,7 +1,7 @@
 "use client";
 
 import { Drawer } from "antd";
-import { GitBranch, Images, Library, Users } from "lucide-react";
+import { GitBranch, Library, Users } from "lucide-react";
 import Link from "next/link";
 
 import { navigationTools, type NavigationToolSlug } from "@/constant/navigation-tools";
@@ -12,13 +12,13 @@ type MobileNavDrawerProps = {
     open: boolean;
     activeToolSlug?: NavigationToolSlug;
     onClose: () => void;
-    onOpenMyAssets: () => void;
-    onOpenPublicAssets: () => void;
+    onToggleMaterials: () => void;
+    materialsOpen: boolean;
     workflowActive: boolean;
     sharedCanvasActive?: boolean;
 };
 
-export function MobileNavDrawer({ open, activeToolSlug, onClose, onOpenMyAssets, onOpenPublicAssets, workflowActive, sharedCanvasActive }: MobileNavDrawerProps) {
+export function MobileNavDrawer({ open, activeToolSlug, onClose, onToggleMaterials, materialsOpen, workflowActive, sharedCanvasActive }: MobileNavDrawerProps) {
     return (
         <Drawer title="导航" placement="left" size={280} open={open} onClose={onClose} className="md:hidden">
             <div className="space-y-1">
@@ -43,25 +43,16 @@ export function MobileNavDrawer({ open, activeToolSlug, onClose, onOpenMyAssets,
                 })}
                 <button
                     type="button"
+                    aria-expanded={materialsOpen}
                     onClick={() => {
                         onClose();
-                        onOpenMyAssets();
+                        onToggleMaterials();
                     }}
-                    className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-base text-stone-600 transition hover:bg-stone-100 hover:text-stone-950 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-stone-100"
-                >
-                    <Images className="size-5" />
-                    <span>我的素材</span>
-                </button>
-                <button
-                    type="button"
-                    onClick={() => {
-                        onClose();
-                        onOpenPublicAssets();
-                    }}
-                    className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-base text-stone-600 transition hover:bg-stone-100 hover:text-stone-950 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-stone-100"
+                    className={cn("flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-base transition",
+                        materialsOpen ? "bg-stone-100 font-medium text-stone-950 dark:bg-stone-800 dark:text-stone-100" : "text-stone-600 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-stone-800")}
                 >
                     <Library className="size-5" />
-                    <span>公共素材</span>
+                    <span>素材库</span>
                 </button>
                 <Link
                     href={appPath("/workflows")}

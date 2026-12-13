@@ -71,6 +71,8 @@ export function useCanvasMaterialFavorite(scope: CanvasScope) {
     const pendingIds = useMemo(() => new Set(pending.map(({ item }) => item.id)), [pending]);
     const { mutate } = useMutation({
         mutationKey,
+        // Keep batch changes ordered without sending a request burst for large selections.
+        scope: { id: JSON.stringify(mutationKey) },
         mutationFn: ({ scope, item, add }: FavoriteChange) => setCanvasMaterialFavorite(scope, item.id, add),
         onSuccess: async (_, change) => {
             // A list request started before the write may still carry the old value.
@@ -93,6 +95,7 @@ export function useCanvasMaterialFavorite(scope: CanvasScope) {
             void message.error(error.message);
         },
         onSettled: (_, _error, change) => {
+            if (queryClient.isMutating({ mutationKey }) > 1) return;
             void queryClient.invalidateQueries({ queryKey: canvasMaterialsKey(change.scope) }, { cancelRefetch: false });
             void queryClient.invalidateQueries({ queryKey: canvasRevisionKey(change.scope) });
         },
