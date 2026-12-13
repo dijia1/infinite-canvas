@@ -216,7 +216,6 @@ function InfiniteCanvasPage() {
     const canvasRef = useRef<InfiniteCanvasHandle>(null);
     const imageInputRef = useRef<HTMLInputElement>(null);
     const uploadTargetRef = useRef<{ nodeId?: string; position?: Position } | null>(null);
-    const didInitialCenterRef = useRef(false);
     const toolbarHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const pendingCanvasImageHydrationIdsRef = useRef<Set<string>>(new Set());
     const renderedLegacyCanvasImageStorageByIdRef = useRef<Map<string, string>>(new Map());
@@ -717,24 +716,22 @@ function InfiniteCanvasPage() {
     useEffect(() => editorNavigation?.register(navigateAway), [editorNavigation, navigateAway]);
     const returnHome = () => navigateAway(home.href);
 
-    useEffect(() => {
+    // The loading shell has no canvas. Measure after restore without resetting the saved viewport.
+    useLayoutEffect(() => {
+        if (!canRestoreDocument || !documentReady) return;
         const el = containerRef.current;
         if (!el) return;
 
         const updateSize = () => {
             const rect = el.getBoundingClientRect();
             setSize({ width: rect.width, height: rect.height });
-            if (!didInitialCenterRef.current) {
-                didInitialCenterRef.current = true;
-                setViewport({ x: rect.width / 2, y: rect.height / 2, k: 1 });
-            }
         };
 
         updateSize();
         const resizeObserver = new ResizeObserver(updateSize);
         resizeObserver.observe(el);
         return () => resizeObserver.disconnect();
-    }, []);
+    }, [canRestoreDocument, documentReady]);
 
     const screenToCanvas = useCallback((clientX: number, clientY: number) => {
         const rect = containerRef.current?.getBoundingClientRect();

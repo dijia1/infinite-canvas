@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Empty, Input, Modal, Pagination, Spin } from "antd";
 
@@ -21,7 +21,6 @@ import {
 import { showMaterialSuccess, useMaterialLibraryActions } from "../hooks/use-material-library-actions";
 import { MaterialCard, type MaterialSelection } from "./material-card";
 import type { MaterialViewProps } from "./material-drawer";
-import { MaterialDrawerToolbar } from "./material-drawer-toolbar";
 import { MaterialContextMenu, MaterialFolderBreadcrumbs, MaterialFolderGrid, materialThumbnailGridClass, type MaterialFolder, MaterialMenuItem } from "./material-folder-ui";
 import { MaterialBrokenImagePlaceholder, MaterialImagePreviewModal } from "./material-image-preview";
 import { PUBLIC_IMAGE_DRAG_TYPE, readImageDropPayload, type PublicImageDropPayload } from "./material-image-drag";
@@ -33,11 +32,9 @@ type ContextMenu = { x: number; y: number };
 type FolderContextMenu = ContextMenu & { folder: MaterialFolder };
 type Editor = { kind: "folder" } | { kind: "folderRename"; folder: MaterialFolder } | { kind: "rename"; image: PublicImage };
 
-export function PublicImagePanel({ open, header, footer, thumbnailStage }: MaterialViewProps) {
+export function PublicImagePanel({ open, renderHeader, footer, thumbnailStage }: MaterialViewProps) {
     const { message, modal } = App.useApp();
     const queryClient = useQueryClient();
-    const [keyword, setKeyword] = useState("");
-    const deferredKeyword = useDeferredValue(keyword);
     const [page, setPage] = useState(1);
     const [preview, setPreview] = useState<{ title: string; url: string }>();
     const [currentFolderId, setCurrentFolderId] = useState<string>();
@@ -51,8 +48,8 @@ export function PublicImagePanel({ open, header, footer, thumbnailStage }: Mater
     const foldersQuery = useQuery({ queryKey: ["public-image-folders"], queryFn: fetchPublicImageFolders, enabled: open, retry: false, staleTime: 30 * 1000 });
     const folders = useMemo<MaterialFolder[]>(() => (foldersQuery.data?.items || []).map((folder) => ({ id: folder.id, name: folder.title, parentId: folder.parentId || undefined })), [foldersQuery.data?.items]);
     const query = useQuery({
-        queryKey: ["public-images", deferredKeyword, currentFolderId || "", page],
-        queryFn: () => fetchPublicImages({ keyword: deferredKeyword, folderId: currentFolderId || "", page, pageSize: PAGE_SIZE }),
+        queryKey: ["public-images", currentFolderId || "", page],
+        queryFn: () => fetchPublicImages({ folderId: currentFolderId || "", page, pageSize: PAGE_SIZE }),
         enabled: open,
         retry: false,
     });
@@ -74,7 +71,7 @@ export function PublicImagePanel({ open, header, footer, thumbnailStage }: Mater
     }, [query.data, total]);
     useEffect(() => {
         setPage(1);
-    }, [deferredKeyword, currentFolderId]);
+    }, [currentFolderId]);
     useEffect(() => {
         if (currentFolderId && !folders.some((folder) => folder.id === currentFolderId)) setCurrentFolderId(undefined);
     }, [currentFolderId, folders]);
@@ -140,7 +137,7 @@ export function PublicImagePanel({ open, header, footer, thumbnailStage }: Mater
         await deleteAdminPublicImage(image.id);
     };
     const library = useMaterialLibraryActions({
-        scope: JSON.stringify([open, currentFolderId, deferredKeyword, page]),
+        scope: JSON.stringify([open, currentFolderId, page]),
         items: images, folders, canManage: canManagePublicAssets,
         onRename: image => {
             setEditorValue(image.title);
@@ -164,10 +161,7 @@ export function PublicImagePanel({ open, header, footer, thumbnailStage }: Mater
             <div className="flex min-h-0 flex-1 flex-col"
                 onPointerEnter={() => { drawerPointerInsideRef.current = true; }}
                 onPointerLeave={() => { drawerPointerInsideRef.current = false; }}>
-                {header}
-                <div className="shrink-0 border-b border-stone-200 px-4 pb-3 dark:border-stone-800">
-                    <MaterialDrawerToolbar keyword={keyword} placeholder="搜索当前文件夹" onKeywordChange={setKeyword} onAddImage={canManagePublicAssets ? () => fileInputRef.current?.click() : undefined} isUploading={upload.isPending} />
-                </div>
+                {renderHeader(canManagePublicAssets ? { label: "添加图片", onClick: () => fileInputRef.current?.click(), loading: upload.isPending } : undefined)}
                 <div
                     {...library.selection.listProps}
                     className="thin-scrollbar relative min-h-0 flex-1 select-none overflow-y-auto p-4"

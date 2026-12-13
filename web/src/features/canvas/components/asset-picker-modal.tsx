@@ -16,7 +16,6 @@ import { MaterialCard, type MaterialSelection } from "./material-card";
 import { isSelectableMaterial, showMaterialSuccess, useMaterialLibraryActions } from "../hooks/use-material-library-actions";
 import { usePrivateCatalog } from "../hooks/use-private-catalog";
 import type { MaterialViewProps } from "./material-drawer";
-import { MaterialDrawerToolbar } from "./material-drawer-toolbar";
 import { MaterialContextMenu, MaterialFolderBreadcrumbs, MaterialFolderGrid, materialThumbnailGridClass, MaterialMenuItem } from "./material-folder-ui";
 import { MaterialBrokenImagePlaceholder, MaterialImagePreviewModal, MaterialVideoPreviewModal } from "./material-image-preview";
 import { PRIVATE_IMAGE_DRAG_TYPE, PRIVATE_VIDEO_DRAG_TYPE, readImageDropPayload, type PrivateImageDropPayload } from "./material-image-drag";
@@ -34,7 +33,7 @@ type ContextMenu = { x: number; y: number };
 type FolderContextMenu = ContextMenu & { folder: PrivateAssetFolder };
 type Editor = { kind: "folder" } | { kind: "folderRename"; folder: PrivateAssetFolder } | { kind: "rename"; asset: MediaAsset };
 
-export function MyAssetsPanel({ open, header, footer, thumbnailStage }: MaterialViewProps) {
+export function MyAssetsPanel({ open, renderHeader, footer, thumbnailStage }: MaterialViewProps) {
     const { message, modal } = App.useApp();
     const assets = useAssetStore((state) => state.assets);
     const folders = useAssetStore((state) => state.folders);
@@ -47,7 +46,6 @@ export function MyAssetsPanel({ open, header, footer, thumbnailStage }: Material
     const fileInputRef = useRef<HTMLInputElement>(null);
     const drawerPointerInsideRef = useRef(false);
     const [isUploading, setIsUploading] = useState(false);
-    const [keyword, setKeyword] = useState("");
     const [page, setPage] = useState(1);
     const [preview, setPreview] = useState<{ title: string; url: string }>();
     const [videoPreview, setVideoPreview] = useState<MaterialVideoPreview>();
@@ -189,13 +187,13 @@ export function MyAssetsPanel({ open, header, footer, thumbnailStage }: Material
         if (mediaId && !publicImageId) await deleteUserImage(mediaId);
     };
 
-    const filtered = useMemo(() => open ? filterPrivateMaterials(assets, currentSystemSource, currentFolderId, keyword) : [], [open, assets, currentSystemSource, currentFolderId, keyword]);
+    const filtered = useMemo(() => open ? filterPrivateMaterials(assets, currentSystemSource, currentFolderId) : [], [open, assets, currentSystemSource, currentFolderId]);
     const visible = useMemo(() => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), [filtered, page]);
     useEffect(() => {
         if (open) setPage(value => Math.min(value, Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))));
     }, [open, filtered.length]);
     const library = useMaterialLibraryActions({
-        scope: JSON.stringify([open, currentSystemSource, currentFolderId, keyword, page]),
+        scope: JSON.stringify([open, currentSystemSource, currentFolderId, page]),
         items: visible, folders, canManage: true,
         onRename: asset => {
             setEditorValue(asset.title);
@@ -295,11 +293,11 @@ export function MyAssetsPanel({ open, header, footer, thumbnailStage }: Material
             <div className="flex min-h-0 flex-1 flex-col"
                 onPointerEnter={() => { drawerPointerInsideRef.current = true; }}
                 onPointerLeave={() => { drawerPointerInsideRef.current = false; }}>
-                {header}
-                <div className="flex shrink-0 flex-col gap-3 border-b border-stone-200 px-4 pb-3 dark:border-stone-800">
+                {renderHeader({ label: "添加素材", onClick: () => fileInputRef.current?.click(), loading: isUploading })}
+                <div className="shrink-0 border-b border-stone-200 px-4 pb-3 dark:border-stone-800">
                     <Segmented<PrivateMediaSource | "folders"> block size="small" aria-label="我的素材分类" value={currentSystemSource ?? "folders"}
                         styles={{ label: { paddingInline: 1, fontSize: 12, lineHeight: "26px" } }}
-                        options={[...PRIVATE_SYSTEM_FOLDERS.map(({ source, title }) => ({ label: title, value: source })), { label: "文件夹", value: "folders" as const }]}
+                        options={[...PRIVATE_SYSTEM_FOLDERS.map(({ source, title }) => ({ label: title, value: source })), { label: "全部", value: "folders" as const }]}
                         onChange={value => {
                             setPage(1);
                             setCurrentSystemSource(value === "folders" ? undefined : value);
@@ -307,9 +305,6 @@ export function MyAssetsPanel({ open, header, footer, thumbnailStage }: Material
                             setFolderContextMenu(undefined);
                             library.closeMenu();
                         }} />
-                    <MaterialDrawerToolbar keyword={keyword} placeholder="搜索当前素材范围"
-                        onKeywordChange={value => { setPage(1); setKeyword(value); }}
-                        onAddImage={() => fileInputRef.current?.click()} addLabel="添加素材" isUploading={isUploading} />
                 </div>
                 <div
                     {...library.selection.listProps}
@@ -456,16 +451,14 @@ function currentMaterial(id: string) {
     return asset;
 }
 
-function filterPrivateMaterials(assets: Asset[], currentSystemSource: PrivateMediaSource | undefined, currentFolderId: string | undefined, keyword: string) {
-    const query = keyword.trim().toLowerCase();
+function filterPrivateMaterials(assets: Asset[], currentSystemSource: PrivateMediaSource | undefined, currentFolderId: string | undefined) {
     return assets
         .filter((asset): asset is MediaAsset => asset.kind !== "text")
         .filter((asset) => {
             if (currentSystemSource) return privateMediaSource(asset) === currentSystemSource;
             if (currentFolderId) return asset.folderId === currentFolderId;
             return !asset.folderId && privateMediaSource(asset) !== "shared";
-        })
-        .filter((asset) => !query || [asset.title, ...(asset.tags || [])].join(" ").toLowerCase().includes(query));
+        });
 }
 
 function privateMediaSource(asset: MediaAsset): PrivateMediaSource {

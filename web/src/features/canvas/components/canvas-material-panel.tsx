@@ -19,7 +19,6 @@ import type { MaterialViewProps } from "./material-drawer";
 import { MaterialBatchBar } from "./material-batch-bar";
 import { PRIVATE_IMAGE_DRAG_TYPE, PRIVATE_VIDEO_DRAG_TYPE, PUBLIC_IMAGE_DRAG_TYPE } from "./material-image-drag";
 import { CanvasMaterialPreview, CanvasMaterialThumbnail } from "./canvas-material-preview";
-import { MaterialDrawerToolbar } from "./material-drawer-toolbar";
 import { materialThumbnailGridClass } from "./material-folder-ui";
 
 type DownloadTarget = { id: string; filename: string; contentType: string };
@@ -34,7 +33,7 @@ export type CanvasMaterialBinding = {
 };
 const dateLabel = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
 
-export function CanvasMaterialPanel({ scope, open, header, footer, thumbnailStage, favoritesVersion, canAddFavorite, referencedIDs, onLocate, onDragAsset, onAccessRevoked }: CanvasMaterialBinding & MaterialViewProps) {
+export function CanvasMaterialPanel({ scope, open, renderHeader, footer, thumbnailStage, favoritesVersion, canAddFavorite, referencedIDs, onLocate, onDragAsset, onAccessRevoked }: CanvasMaterialBinding & MaterialViewProps) {
     const { message, modal } = App.useApp();
     const { ownerUid, projectId } = scope;
     const [category, setCategory] = useState<"upload" | "generated" | "favorites">("upload");
@@ -45,7 +44,6 @@ export function CanvasMaterialPanel({ scope, open, header, footer, thumbnailStag
     const dropDepth = useRef(0);
     const [upload, setUpload] = useState<{ name: string; percent: number }>();
     const [previewId, setPreviewId] = useState<string>();
-    const [keyword, setKeyword] = useState("");
     const fileInput = useRef<HTMLInputElement>(null);
     const queryClient = useQueryClient();
     const loadAccess = useCallback((id: string, signal: AbortSignal) => canvasMaterialAccess({ ownerUid, projectId }, id, false, signal), [ownerUid, projectId]);
@@ -62,13 +60,11 @@ export function CanvasMaterialPanel({ scope, open, header, footer, thumbnailStag
         const blob = await readImageDownload({ filename: target.filename, url: access.url }, signal);
         return () => saveAs(blob, target.filename);
     }, "素材下载失败"), [ownerUid, projectId]);
-    const query = keyword.trim().toLowerCase();
     const days = useMemo(() => {
         if (!open) return [];
         const groups = new Map<string, { video: CanvasMaterial[]; image: CanvasMaterial[] }>();
         for (const item of materials.data ?? []) {
             if (!favoritesOnly && item.source !== currentCategory) continue;
-            if (query && ![item.title, item.filename].some(name => name.toLowerCase().includes(query))) continue;
             const type = item.contentType.startsWith("video/") ? "video" : item.contentType.startsWith("image/") ? "image" : undefined;
             if (!type) continue;
             const date = new Date(item.createdAt);
@@ -78,7 +74,7 @@ export function CanvasMaterialPanel({ scope, open, header, footer, thumbnailStag
             groups.set(label, group);
         }
         return Array.from(groups, ([label, group]) => ({ label, group }));
-    }, [open, currentCategory, favoritesOnly, materials.data, query]);
+    }, [open, currentCategory, favoritesOnly, materials.data]);
     const previewItems = useMemo(() => days.flatMap(({ group }) => [...group.video, ...group.image]), [days]);
     const previewIndex = previewId && open ? previewItems.findIndex((item) => item.id === previewId) : -1;
     const previewOpen = previewIndex >= 0;
@@ -86,7 +82,7 @@ export function CanvasMaterialPanel({ scope, open, header, footer, thumbnailStag
     useEffect(() => {
         if (previewId && !previewOpen) setPreviewId(undefined);
     }, [previewId, previewOpen]);
-    const selection = useMaterialSelection(JSON.stringify([open, currentCategory, query]), favorite.pendingIds.size ? undefined : previewItems);
+    const selection = useMaterialSelection(JSON.stringify([open, currentCategory]), favorite.pendingIds.size ? undefined : previewItems);
     const { selected } = selection;
     const downloadItems = (ids: Iterable<string>) => {
         const available = new Map(materials.data?.map((item) => [item.id, item]));
@@ -112,7 +108,6 @@ export function CanvasMaterialPanel({ scope, open, header, footer, thumbnailStag
         if (!files.length) return message.warning("只能上传图片或 MP4 视频");
         if (upload) return message.warning("上一批还在上传，请稍后再试");
         setCategory("upload");
-        setKeyword("");
         for (const file of files) {
             setUpload({ name: file.name, percent: 0 });
             try {
@@ -194,13 +189,11 @@ export function CanvasMaterialPanel({ scope, open, header, footer, thumbnailStag
     const bulkFavorite = favoriteAction(chosen);
     return <>
         <div className="flex min-h-0 flex-1 flex-col" {...dropHandlers}>
-            {header}
-            <div className="flex shrink-0 flex-col gap-3 border-b border-stone-200 px-4 pb-3 dark:border-stone-800">
+            {renderHeader({ label: "添加画布素材", onClick: () => fileInput.current?.click(), loading: !!upload })}
+            <div className="shrink-0 border-b border-stone-200 px-4 pb-3 dark:border-stone-800">
                 <Segmented block size="small" aria-label="画布素材分类" value={currentCategory} onChange={setCategory}
                     styles={{ label: { fontSize: 12, lineHeight: "26px" } }}
                     options={[{ label: "素材", value: "upload" }, { label: "成品", value: "generated" }, ...(showFavorites ? [{ label: "收藏", value: "favorites" as const }] : [])]} />
-                <MaterialDrawerToolbar keyword={keyword} placeholder="搜索标题或文件名" onKeywordChange={setKeyword}
-                    onAddImage={() => fileInput.current?.click()} addLabel="添加画布素材" isUploading={!!upload} />
                 <input ref={fileInput} type="file" multiple accept="image/*,video/mp4" className="hidden" onChange={event => {
                     if (event.target.files?.length) void handleUpload(event.target.files);
                     event.target.value = "";
@@ -216,7 +209,7 @@ export function CanvasMaterialPanel({ scope, open, header, footer, thumbnailStag
                 {selection.selectionBox}
                 {materials.isPending && open ? <div className="text-center"><Spin /></div> : materials.isError && (!materials.data || isCanvasAccessRevoked(materials.error)) ? <div role="alert" className="space-y-2 text-sm">
                     <p>{materials.error.message}</p><Button size="small" onClick={() => void refetch()}>重新加载</Button>
-                </div> : !days.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={query ? "没有匹配的素材" : favoritesOnly ? "暂无收藏" : currentCategory === "generated" ? "暂无成品" : "暂无素材"} /> : null}
+                </div> : !days.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={favoritesOnly ? "暂无收藏" : currentCategory === "generated" ? "暂无成品" : "暂无素材"} /> : null}
                 {days.map(({ label, group: day }) => {
                     return <section key={label} className="space-y-3">
                         <h3 className="text-sm font-medium">{label}</h3>

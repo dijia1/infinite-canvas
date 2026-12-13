@@ -11,7 +11,9 @@ export function nodeMaterialID(node: CanvasNodeData) {
 }
 
 export function locateCanvasMaterial(id: string, nodes: CanvasNodeData[], viewport: ViewportTransform, screen: { width: number; height: number }, visibleWidth = screen.width) {
-    const x = (screen.width / 2 - viewport.x) / viewport.k;
+    // The library covers the left edge, so the visible area ends at the screen's right edge.
+    const centerX = screen.width - visibleWidth / 2;
+    const x = (centerX - viewport.x) / viewport.k;
     const y = (screen.height / 2 - viewport.y) / viewport.k;
     let match: CanvasNodeData | undefined;
     let bestDistance = Infinity;
@@ -26,7 +28,7 @@ export function locateCanvasMaterial(id: string, nodes: CanvasNodeData[], viewpo
     if (!match) return;
     return { id: match.id, viewport: {
         k: viewport.k,
-        x: visibleWidth / 2 - (match.position.x + match.width / 2) * viewport.k,
+        x: centerX - (match.position.x + match.width / 2) * viewport.k,
         y: screen.height / 2 - (match.position.y + match.height / 2) * viewport.k,
     } };
 }
