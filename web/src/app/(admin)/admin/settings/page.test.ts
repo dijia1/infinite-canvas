@@ -138,6 +138,16 @@ test("Flash admin options are constrained by the video definition without changi
     assert.equal(legacy("size"), undefined);
 });
 
+test("default image format follows the selected model's options and original default", () => {
+    const field = { key: "outputFormat", type: "select", default: "png", options: [{ value: "jpeg", label: "JPG" }, { value: "png", label: "PNG" }] };
+    const selectedProviderType = { imageRequestSchema: { fields: [field] } };
+    const outputFormat = sourceBehavior(pageURL, { activeTab: "image", selectedProviderType }).named("outputFormat");
+    assert.deepEqual(outputFormat.options, field.options);
+    assert.equal(sourceBehavior(pageURL, { outputFormat }).named("modelFormat").label, "PNG");
+    assert.equal(sourceBehavior(pageURL, { activeTab: "video", selectedProviderType }).named("outputFormat"), undefined);
+    assert.equal(sourceBehavior(pageURL, { activeTab: "image", selectedProviderType: { imageRequestSchema: { fields: [] } } }).named("outputFormat"), undefined);
+});
+
 test("image and video default choices preserve row order and are cleared only when removed", () => {
     const options = sourceBehavior(pageURL).named("configuredOptions");
     assert.deepEqual(options([" 9:16 ", "", "16:9", "9:16"]), [{ value: "9:16", label: "9:16" }, { value: "16:9", label: "16:9" }]);

@@ -23,10 +23,11 @@ type AIProvider struct {
 	ImageCallAmount decimal.Decimal        `json:"imageCallAmount"`
 	Config          json.RawMessage        `json:"config"`
 
-	DefaultImageResolution  string `json:"defaultImageResolution,omitempty"`
-	DefaultImageAspectRatio string `json:"defaultImageAspectRatio,omitempty"`
-	DefaultVideoResolution  string `json:"defaultVideoResolution,omitempty"`
-	DefaultVideoAspectRatio string `json:"defaultVideoAspectRatio,omitempty"`
+	DefaultImageResolution   string `json:"defaultImageResolution,omitempty"`
+	DefaultImageAspectRatio  string `json:"defaultImageAspectRatio,omitempty"`
+	DefaultImageOutputFormat string `json:"defaultImageOutputFormat,omitempty"`
+	DefaultVideoResolution   string `json:"defaultVideoResolution,omitempty"`
+	DefaultVideoAspectRatio  string `json:"defaultVideoAspectRatio,omitempty"`
 }
 
 type ImageResolutionPrice struct {

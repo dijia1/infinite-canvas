@@ -72,10 +72,21 @@ func TestSeedream55ConfigurationDefaultsAndTaskSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings.AI.Providers[0].AspectRatios = []string{"9:16"}
+	settings.AI.Providers[0].DefaultImageOutputFormat = "jpeg"
 	settings.AI.Providers[0].ImagePrices = settings.AI.Providers[0].ImagePrices[:1]
 	settings.AI.Providers[0].Config = json.RawMessage(`{"apiKey":"changed-key","model":"changed-model"}`)
 	if _, err := SaveSettings(settings); err != nil {
 		t.Fatal(err)
+	}
+	fresh := request
+	fresh.ClientRequestID = newID("client")
+	next, err := CreateImageTask(ctx, fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, found, err := repository.GetImageGenerationTask(next.ID)
+	if err != nil || !found || updated.OutputFormat != "jpeg" {
+		t.Fatalf("updated output format=%q, found=%v, err=%v", updated.OutputFormat, found, err)
 	}
 	replay, err := CreateImageTask(ctx, request)
 	if err != nil || replay.ID != task.ID {

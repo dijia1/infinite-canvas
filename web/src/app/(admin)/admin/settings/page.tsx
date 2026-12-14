@@ -38,6 +38,8 @@ export default function AdminSettingsPage() {
     const prices = (activeTab === "video" ? videoPrices : imagePrices) || [];
     const aspectRatios = Form.useWatch("aspectRatios", form) || [];
     const selectedProviderType = types.find((item) => item.id === selectedType);
+    const outputFormat = activeTab === "image" ? selectedProviderType?.imageRequestSchema?.fields.find(field => field.key === "outputFormat" && field.type === "select") : undefined;
+    const modelFormat = outputFormat?.options?.find(option => option.value === outputFormat.default);
     const fixedOptions = (key: string) => {
         const video = selectedProviderType?.videoRequestSchema;
         if (key === "resolution" && video?.resolutions?.length) return video.resolutions;
@@ -242,7 +244,7 @@ export default function AdminSettingsPage() {
                         <Select
                             options={scopedTypes.map((item) => ({ value: item.id, label: item.name }))}
                             onChange={(type) => {
-                                form.setFieldsValue({ imagePrices: [], videoPrices: [], aspectRatios: [], defaultImageResolution: undefined, defaultImageAspectRatio: undefined, defaultVideoResolution: undefined, defaultVideoAspectRatio: undefined });
+                                form.setFieldsValue({ imagePrices: [], videoPrices: [], aspectRatios: [], defaultImageResolution: undefined, defaultImageAspectRatio: undefined, defaultImageOutputFormat: undefined, defaultVideoResolution: undefined, defaultVideoAspectRatio: undefined });
                                 form.setFieldValue("fields", {});
                                 form.setFieldValue("secretActions", keepSecrets(editing?.type === type ? editing?.configuredSecrets : undefined));
                             }}
@@ -331,7 +333,7 @@ export default function AdminSettingsPage() {
                         <p className="mb-6 text-sm text-gray-500">此模型不支持比例参数，请在提示词中描述画面比例。</p>
                     )}
                     {selectedProviderType && (
-                        <div className="grid grid-cols-2 gap-3">
+                        <div className={`grid gap-3 ${outputFormat?.options?.length && supportsAspectRatios(types, selectedType) ? "grid-cols-3" : "grid-cols-2"}`}>
                             <Form.Item label="默认分辨率" name={resolutionKey}>
                                 <Select allowClear options={configuredOptions(prices.map((item) => item?.resolution).filter(value => value !== selectedProviderType?.videoRequestSchema?.finalOnlyResolution))} placeholder="自动选择" />
                             </Form.Item>
@@ -340,6 +342,11 @@ export default function AdminSettingsPage() {
                                     <Select allowClear options={configuredOptions(aspectRatios)} placeholder="自动选择" />
                                 </Form.Item>
                             )}
+                            {outputFormat?.options?.length ? (
+                                <Form.Item label="默认图片格式" name="defaultImageOutputFormat">
+                                    <Select allowClear options={outputFormat.options} placeholder={modelFormat ? `模型默认（${modelFormat.label}）` : "跟随模型默认值"} />
+                                </Form.Item>
+                            ) : null}
                         </div>
                     )}
                     {configFields.map((field) => {

@@ -23,6 +23,7 @@ export type AdminAIProvider = {
     aspectRatios?: string[];
     defaultImageResolution?: string;
     defaultImageAspectRatio?: string;
+    defaultImageOutputFormat?: string;
     defaultVideoResolution?: string;
     defaultVideoAspectRatio?: string;
     config: Record<string, unknown>;

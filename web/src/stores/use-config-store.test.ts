@@ -113,11 +113,13 @@ test("image defaults replace cached options on selection but preserve explicit s
     const imageRequestSchema = { version: "v1", supportsMask: false, maxReferenceImages: 9, fields: [
         { key: "resolution", label: "尺寸", type: "select" as const, required: true, default: "2K", options: ["1K", "2K"].map(value => ({ value, label: value })) },
         { key: "size", label: "比例", type: "select" as const, required: true, default: "9:16", options: ["1:1", "9:16"].map(value => ({ value, label: value })) },
+        { key: "outputFormat", label: "输出格式", type: "select" as const, required: false, default: "png", options: ["jpeg", "png"].map(value => ({ value, label: value.toUpperCase() })) },
     ] };
     const status = { imageAvailable: true, imageEditable: true, videoAvailable: false, imageModels: [{ id: "a", name: "A", type: "image", imageRequestSchema }] };
-    const saved = { ...defaultConfig, imageProviderId: "a", imageProviderType: "image", resolution: "1K", size: "1:1", providerOptions: { resolution: "1K", size: "1:1" } };
+    const saved = { ...defaultConfig, imageProviderId: "a", imageProviderType: "image", resolution: "1K", size: "1:1", outputFormat: "jpeg", providerOptions: { resolution: "1K", size: "1:1", outputFormat: "jpeg" } };
     const fresh = reconcileProviderConfig(saved, status, true);
-    assert.deepEqual(fresh.providerOptions, { resolution: "2K", size: "9:16" });
+    assert.deepEqual(fresh.providerOptions, { resolution: "2K", size: "9:16", outputFormat: "png" });
+    assert.equal(fresh.outputFormat, "png");
     assert.equal(fresh.resolution, "2K");
     assert.equal(fresh.size, "9:16");
     assert.deepEqual(reconcileProviderConfig(saved, status).providerOptions, saved.providerOptions);

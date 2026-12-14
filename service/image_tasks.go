@@ -347,14 +347,14 @@ func normalizeImageTaskRequestForProvider(provider model.AIProvider, request Cre
 }
 
 func configuredImageTaskRequestSchema(provider model.AIProvider, typeInfo ai.ProviderType) *ai.ImageRequestSchema {
-	if typeInfo.ImageRequestSchema == nil || (len(provider.AspectRatios) == 0 && provider.DefaultImageResolution == "") {
+	if typeInfo.ImageRequestSchema == nil || (len(provider.AspectRatios) == 0 && provider.DefaultImageResolution == "" && provider.DefaultImageOutputFormat == "") {
 		return nil
 	}
 	schema := configuredImageRequestSchema(provider, *typeInfo.ImageRequestSchema)
 	// Legacy resolution validation keeps its existing price error in the service.
 	for index, field := range typeInfo.ImageRequestSchema.Fields {
-		if field.Key != "size" && !field.FixedOptions {
-			if field.Key == "resolution" && provider.DefaultImageResolution != "" {
+		if field.Key == "resolution" && !field.FixedOptions {
+			if provider.DefaultImageResolution != "" {
 				field.Default = schema.Fields[index].Default
 			}
 			schema.Fields[index] = field

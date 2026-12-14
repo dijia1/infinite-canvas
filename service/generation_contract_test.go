@@ -69,6 +69,55 @@ func TestGenerationCostMatchesEditorAndHistoricalTotals(t *testing.T) {
 	}
 }
 
+func TestImageFormatDefaultWithoutAspectRatio(t *testing.T) {
+	provider := model.AIProvider{ID: "first", Name: "Seedream", Type: "doubao-seedream-5-pro", Enabled: true,
+		Config: json.RawMessage(`{"apiKey":"test","model":"test"}`), ImagePrices: []model.ImageResolutionPrice{{Resolution: "2K"}},
+		DefaultImageOutputFormat: " PNG "}
+	other := provider
+	other.ID, other.DefaultImageOutputFormat = "second", ""
+	settings := normalizeSettings(model.Settings{AI: model.AISettings{Providers: []model.AIProvider{provider, other}}}).AI
+	if err := validateSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	choices := publicAIModelChoices(settings, ai.CapabilityImageGenerate)
+	for i, want := range []string{"png", "jpeg"} {
+		options, err := ai.NormalizeImageRequestOptions(*choices[i].ImageRequestSchema, ai.ImageRequestOptions{"resolution": json.RawMessage(`"2K"`)})
+		if err != nil || string(options["outputFormat"]) != `"`+want+`"` {
+			t.Fatalf("public defaults for %s: %v, err=%v", choices[i].ID, options, err)
+		}
+		node := model.WorkflowNode{Config: &model.WorkflowNodeConfig{ProviderID: choices[i].ID, Resolution: "2K"}}
+		request, err := workflowImageRequest(node, workflowResolvedInputs{Prompt: "test"}, "request")
+		if err != nil {
+			t.Fatal(err)
+		}
+		normalized, err := normalizeImageTaskRequestForProvider(settings.Providers[i], request)
+		if err != nil || normalized.Request.OutputFormat != want {
+			t.Fatalf("task format=%q, want %q, err=%v", normalized.Request.OutputFormat, want, err)
+		}
+	}
+	request := CreateImageTaskRequest{Request: ai.ImageRequest{Prompt: "test", Resolution: "2K", OutputFormat: "jpeg"}}
+	normalized, err := normalizeImageTaskRequestForProvider(settings.Providers[0], request)
+	if err != nil || normalized.Request.OutputFormat != "jpeg" {
+		t.Fatalf("explicit format=%q, err=%v", normalized.Request.OutputFormat, err)
+	}
+}
+
+func TestRejectUnsupportedDefaultImageOutputFormat(t *testing.T) {
+	for _, tc := range []struct{ providerType, format string }{
+		{"doubao-seedream-5-pro", "webp"},
+		{"maizi-nano-banana-3", "png"},
+		{"apimart-video-happywan", "jpeg"},
+	} {
+		info, ok := ai.Type(tc.providerType)
+		if !ok {
+			t.Fatalf("unknown model %s", tc.providerType)
+		}
+		if err := validateConfiguredImageOptions(model.AIProvider{DefaultImageOutputFormat: tc.format}, info); err == nil {
+			t.Errorf("%s accepted %s", tc.providerType, tc.format)
+		}
+	}
+}
+
 func TestImageModelDefaultsFollowEnabledOptionsAndTaskSnapshot(t *testing.T) {
 	provider := model.AIProvider{ID: "gemini", Name: "Gemini", Type: "maizi-nano-banana-3", Enabled: true, Config: json.RawMessage(`{"apiKey":"test"}`),
 		ImagePrices:  []model.ImageResolutionPrice{{Resolution: "1K"}, {Resolution: "2K", Amount: decimal.NewFromInt(1)}},

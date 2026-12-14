@@ -8,6 +8,10 @@
 - `GET /api/admin/ai/provider-types` 返回注册类型。每个 `configFields` 字段声明为 `text` 或 `password`。
 - `GET /api/admin/settings` 和保存成功的响应均使用 `service.AdminSettingsDocument`。顶层包含 `revision` 和 `ai`。后者包含 `providers`、`imageProviderId`、`videoProviderId`。每个实例保留名称、类型、定价、排序、默认选项等业务字段。`config` 只返回声明过的文本参数，`configuredSecrets` 仅列出已配置的密钥字段名。未注册类型和未知字段均不会回传原始配置。
 
+## 默认图片格式
+
+图片供应商的「默认图片格式」读取模型 `imageRequestSchema` 中 `outputFormat` 的选项。未提供格式选项的模型和视频供应商不显示此设置。每个实例可单独设置 `defaultImageOutputFormat`，清空后使用模型原有默认值。画布和自动化流程从 `/api/settings` 读取生效的默认值。保存过的显式选择优先，已提交任务沿用原快照。
+
 ## 保存
 
 在编辑抽屉点「确认」只修改当前页面的草稿。点击「保存配置」才会通过 `POST /api/admin/settings` 提交完整配置和读取时的版本号。停用默认供应商会同时取消该默认选择。

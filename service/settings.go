@@ -129,6 +129,7 @@ func normalizeSettings(settings model.Settings) model.Settings {
 		provider.Type = strings.TrimSpace(provider.Type)
 		provider.DefaultImageResolution = strings.TrimSpace(provider.DefaultImageResolution)
 		provider.DefaultImageAspectRatio = strings.TrimSpace(provider.DefaultImageAspectRatio)
+		provider.DefaultImageOutputFormat = strings.ToLower(strings.TrimSpace(provider.DefaultImageOutputFormat))
 		provider.DefaultVideoResolution = strings.TrimSpace(provider.DefaultVideoResolution)
 		provider.DefaultVideoAspectRatio = strings.TrimSpace(provider.DefaultVideoAspectRatio)
 		if len(provider.Config) == 0 {
@@ -234,7 +235,7 @@ func validateImageResolutionParameter(resolution string) error {
 
 // Fixed option lists are model constraints; legacy lists remain administrator-defined.
 func validateConfiguredImageOptions(provider model.AIProvider, info ai.ProviderType) error {
-	if (provider.DefaultImageResolution != "" || provider.DefaultImageAspectRatio != "") && info.ImageRequestSchema == nil {
+	if (provider.DefaultImageResolution != "" || provider.DefaultImageAspectRatio != "" || provider.DefaultImageOutputFormat != "") && info.ImageRequestSchema == nil {
 		return errors.New("当前供应商不支持图片默认设置")
 	}
 	if provider.DefaultImageResolution != "" && !slices.ContainsFunc(provider.ImagePrices, func(price model.ImageResolutionPrice) bool {
@@ -247,6 +248,13 @@ func validateConfiguredImageOptions(provider model.AIProvider, info ai.ProviderT
 	}
 	if info.ImageRequestSchema == nil {
 		return nil
+	}
+	if provider.DefaultImageOutputFormat != "" && !slices.ContainsFunc(info.ImageRequestSchema.Fields, func(field ai.ImageRequestField) bool {
+		return field.Key == "outputFormat" && field.Type == ai.ImageRequestFieldSelect && slices.ContainsFunc(field.Options, func(option ai.ImageRequestFieldOption) bool {
+			return option.Value == provider.DefaultImageOutputFormat
+		})
+	}) {
+		return errors.New("默认图片格式必须从模型支持的输出格式中选择")
 	}
 	for _, field := range info.ImageRequestSchema.Fields {
 		if !field.FixedOptions {
@@ -281,6 +289,9 @@ func configuredImageRequestSchema(provider model.AIProvider, schema ai.ImageRequ
 	schema.Fields = append([]ai.ImageRequestField(nil), schema.Fields...)
 	for index := range schema.Fields {
 		field := &schema.Fields[index]
+		if field.Key == "outputFormat" && provider.DefaultImageOutputFormat != "" {
+			field.Default, _ = json.Marshal(provider.DefaultImageOutputFormat)
+		}
 		if field.Key != "size" && field.Key != "resolution" {
 			continue
 		}
