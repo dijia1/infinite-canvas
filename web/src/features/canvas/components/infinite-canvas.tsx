@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 
+import { isEditableTarget } from "@/lib/editable-target";
 import { canvasFrameScreenMetrics } from "@/lib/canvas-frame-interaction";
 import { canvasThemes, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
@@ -215,6 +216,13 @@ export function InfiniteCanvas({ ref, containerRef, viewport, cursor, panOnBackg
         if (target && !event.currentTarget.contains(target)) return;
         if (target?.closest("[data-canvas-no-zoom]")) return;
         if (target?.closest("[data-connection-create-menu]")) return;
+        // Background gestures prevent the browser's normal focus/selection reset.
+        if (event.button === 0 && !target?.closest("input,textarea,select,button,a,[contenteditable],.select-text")) {
+            const active = document.activeElement;
+            if (active instanceof HTMLElement && (isEditableTarget(active) || active instanceof HTMLSelectElement)) active.blur();
+            const selection = window.getSelection();
+            if (selection && !selection.isCollapsed) selection.removeAllRanges();
+        }
         const isBackgroundClick = !target?.closest("[data-node-id],[data-connection-id]");
 
         if (event.button === 1 || (event.button === 0 && (isSpacePressed || panOnBackground) && isBackgroundClick)) {

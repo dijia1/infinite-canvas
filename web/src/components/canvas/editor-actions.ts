@@ -28,7 +28,7 @@ type EditorOptions = {
     saveLabel?: string;
     shortcutsBlocked?: boolean;
 } & (
-    | { clipboard: "native"; copy: (data: DataTransfer) => boolean; paste: (data: DataTransfer) => boolean }
+    | { clipboard: "native"; copy: (data?: DataTransfer) => boolean; paste: (data?: DataTransfer) => boolean }
     | { clipboard: "internal"; copy: () => boolean; paste: () => boolean }
 );
 
@@ -51,9 +51,9 @@ export function editorActions(options: EditorOptions): CanvasAction[] {
         { id: "delete", label: "删除选中", icon: Trash2, places: ["remove", "shortcut"], visible: selected, danger: true, disabledReason: locked, run: options.deleteSelection },
         { id: "clear", label: "清空画布", icon: Eraser, places: ["remove"], danger: true, disabledReason: locked, run: options.clear },
         { id: "copy", label: "复制", icon: Copy, places: ["shortcut"], disabledReason: locked,
-            run: data => options.clipboard === "native" ? !!data && options.copy(data) : options.copy() },
+            run: options.copy },
         { id: "paste", label: "粘贴", icon: ClipboardPaste, places: ["shortcut"], disabledReason: locked,
-            run: data => options.clipboard === "native" ? !!data && options.paste(data) : options.paste() },
+            run: options.paste },
         { id: "selectAll", label: "全选", icon: SquareDashed, places: ["shortcut"], visible: !!options.selectAll, disabledReason: locked, run: () => options.selectAll?.() },
         { id: "save", label: options.saveLabel ?? "立即保存", icon: Save, places: ["header", "shortcut"], visible: !!options.save, disabledReason: locked, run: () => options.save?.() },
         { id: "escape", label: "取消", icon: X, places: ["shortcut"], run: options.escape },

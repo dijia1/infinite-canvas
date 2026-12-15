@@ -25,9 +25,20 @@ test("canvas receives native clipboard events and leaves text selection and edit
         return event.defaultPrevented;
     };
     render();
-    for (const key of ["c", "v"]) assert.equal(send("keydown", { key, metaKey: true }), false);
-    assert.equal(send("copy", { clipboardData: {} }), true);
-    assert.equal(send("paste", { clipboardData: {} }), true);
+    for (const key of ["c", "v"]) {
+        assert.equal(send("keydown", { key, metaKey: true }), false);
+        assert.equal(send(key === "c" ? "copy" : "paste", { clipboardData: {} }), true);
+        send("keyup", { key });
+    }
+    assert.deepEqual(calls, ["copy", "paste"]);
+    for (const key of ["c", "v"]) {
+        send("keydown", { key, ctrlKey: true });
+        send("keyup", { key });
+    }
+    assert.deepEqual(calls.splice(0), ["copy", "paste", "copy", "paste"]);
+    send("keydown", { key: "v", ctrlKey: true });
+    send("blur");
+    send("keyup", { key: "v" });
     document.activeElement = editable;
     assert.equal(send("copy", { clipboardData: {} }), false);
     assert.equal(send("paste", { clipboardData: {} }), false);
@@ -36,13 +47,17 @@ test("canvas receives native clipboard events and leaves text selection and edit
     assert.equal(send("copy", { clipboardData: {} }), false);
     assert.equal(send("paste", { clipboardData: {} }), false);
     selection = false;
+    send("keydown", { key: "v", ctrlKey: true });
     const drawerPaste = Object.assign(new Event("paste", { cancelable: true }), { clipboardData: {} });
     drawerPaste.preventDefault();
     window.dispatchEvent(drawerPaste);
+    send("keyup", { key: "v" });
+    send("keydown", { key: "v", ctrlKey: true });
     render(true);
+    send("keyup", { key: "v" });
     assert.equal(send("paste", { clipboardData: {} }), false);
     h.unmount();
-    assert.deepEqual(calls, ["copy", "paste"]);
+    assert.deepEqual(calls, []);
 });
 
 test("workflow shortcuts ignore IME, active dialogs, repeats and gestures but allow Escape to finish a gesture", () => {

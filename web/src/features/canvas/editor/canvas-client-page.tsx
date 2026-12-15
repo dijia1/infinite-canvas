@@ -111,7 +111,7 @@ import { indexCanvasConnections } from "../components/canvas-node-generation";
 import { createCanvasLocalImageUploadController, type LocalImageUploadIntent } from "../media/canvas-local-image-upload-controller";
 import { isLocalImageUploadNode } from "../utils/canvas-local-image-upload";
 import type { CanvasClipboardGraph } from "../utils/canvas-node-clipboard";
-import { createCanvasClipboardEditing, createCanvasNode, createCanvasNodeEditing, type CanvasNodeInsertion } from "./canvas-node-editing";
+import { createCanvasClipboardEditing, createCanvasNode, createCanvasNodeEditing, useCanvasClipboardMemory, type CanvasNodeInsertion } from "./canvas-node-editing";
 import { logCanvasPerf, useCanvasPerfDebugRegistration, useCanvasPerfRender } from "../utils/canvas-performance-debug";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type CanvasNodeMetadata, type ContextMenuState, type Position, type ViewportTransform } from "../types";
 
@@ -1423,7 +1423,9 @@ function InfiniteCanvasPage() {
         }
     }, [pause, resume]);
 
+    const clipboardMemory = useCanvasClipboardMemory(syncScope);
     const clipboardEditing = useMemo(() => createCanvasClipboardEditing({
+        memory: clipboardMemory,
         scope: syncScope,
         isNodeDragging,
         getGraph: () => ({ nodes: nodesRef.current, connections: connectionsRef.current, maskResources: maskResourcesRef.current }),
@@ -1434,7 +1436,7 @@ function InfiniteCanvasPage() {
         createImageFileNode,
         commitPaste: commitClipboardPaste,
         message,
-    }), [commitClipboardPaste, createImageFileNode, getCanvasCenter, insertNode, isNodeDragging, localVideoUploadController, message, syncScope]);
+    }), [clipboardMemory, commitClipboardPaste, createImageFileNode, getCanvasCenter, insertNode, isNodeDragging, localVideoUploadController, message, syncScope]);
 
     const handleVideoDimensions = useCallback((nodeId: string, mediaId: string | undefined, dimensions: { width: number; height: number }) => {
         setNodes((current) => current.map((node) => {

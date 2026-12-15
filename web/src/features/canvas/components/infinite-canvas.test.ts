@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { sourceBehavior } from "@/test-utils/source-behavior";
 import { applyCanvasSceneViewport, finishCanvasPan, type CanvasPanState } from "./infinite-canvas.tsx";
 
 test("finishing a middle-button pan always clears the dragging state", () => {
@@ -79,4 +80,26 @@ test("scene viewport application skips an already applied viewport", () => {
     assert.equal(transformWrites, 3);
     assert.equal(propertyWrites, 6);
     assert.equal(properties.get("--canvas-scale"), "0.2");
+});
+
+test("a canvas click releases stale input focus and text selection, leaving editor controls alone", () => {
+    let releases = 0;
+    class Target {
+        constructor(readonly control = false) {}
+        closest(selector: string) { return this.control && (selector.includes("textarea") || selector.includes("[data-node-id]")); }
+        blur() { releases++; }
+    }
+    const selection = { isCollapsed: false, removeAllRanges() { this.isCollapsed = true; } };
+    const pointerDown = sourceBehavior(new URL("./infinite-canvas.tsx", import.meta.url), {
+        Element: Target, HTMLElement: Target, isEditableTarget: () => true,
+        document: { activeElement: new Target(true) }, window: { getSelection: () => selection },
+        isSpacePressed: false, panOnBackground: false, onCanvasMouseDown: () => {},
+    }).named("handlePointerDown");
+    const click = (target: Target) => pointerDown({ target, button: 0, currentTarget: { contains: () => true, setPointerCapture() {} }, preventDefault() {} });
+    click(new Target(true));
+    assert.equal(releases, 0);
+    assert.equal(selection.isCollapsed, false);
+    click(new Target());
+    assert.equal(releases, 1);
+    assert.equal(selection.isCollapsed, true);
 });

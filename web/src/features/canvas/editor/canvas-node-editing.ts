@@ -1,5 +1,6 @@
 import { clipboardImageFile } from "@/lib/clipboard-image";
-import type { SetStateAction } from "react";
+import { nanoid } from "nanoid";
+import { useEffect, useRef, type RefObject, type SetStateAction } from "react";
 
 import { getNodeSpec } from "../constants";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type CanvasNodeMetadata, type Position } from "../types";
@@ -95,7 +96,30 @@ export function createCanvasNodeEditing(options: NodeEditingOptions) {
     return { createNode, deleteNodes, duplicateNode };
 }
 
+type ClipboardEntry = { value: string; marker: string; allowUnmarked: boolean };
+
+export function useCanvasClipboardMemory(scope: string | null) {
+    const memory = useRef<ClipboardEntry | null>(null);
+    useEffect(() => {
+        // After leaving the page or another copy/cut, only trust a matching marker.
+        const requireMarker = () => {
+            if (memory.current) memory.current.allowUnmarked = false;
+        };
+        window.addEventListener("blur", requireMarker);
+        window.addEventListener("copy", requireMarker, true);
+        window.addEventListener("cut", requireMarker, true);
+        return () => {
+            window.removeEventListener("blur", requireMarker);
+            window.removeEventListener("copy", requireMarker, true);
+            window.removeEventListener("cut", requireMarker, true);
+            memory.current = null;
+        };
+    }, [scope]);
+    return memory;
+}
+
 type ClipboardOptions = {
+    memory: RefObject<ClipboardEntry | null>;
     scope: string | null;
     isNodeDragging: boolean;
     getGraph: () => CanvasClipboardGraph;
@@ -109,8 +133,9 @@ type ClipboardOptions = {
 };
 
 export function createCanvasClipboardEditing(options: ClipboardOptions) {
-    const { scope, message } = options;
-    function copy(clipboard: DataTransfer) {
+    const { scope, message, memory } = options;
+    function copy(clipboard?: DataTransfer) {
+        memory.current = null;
         const selected = options.getSelection();
         if (!scope || !selected.size || options.isNodeDragging) return false;
         const { graph, skipped } = captureCanvasClipboard(options.getGraph(), selected, options.isVideoUploadPending);
@@ -118,44 +143,74 @@ export function createCanvasClipboardEditing(options: ClipboardOptions) {
             if (skipped) message.warning("请等图片或视频保存后再复制");
             return false;
         }
+        let value: string;
         try {
-            clipboard.setData(CANVAS_NODE_CLIPBOARD_TYPE, encodeCanvasClipboard(graph, scope));
+            value = encodeCanvasClipboard(graph, scope);
         } catch (error) {
             message.error(error instanceof Error ? error.message : "无法复制画布节点");
             return false;
         }
-        if (skipped) message.warning(`已复制 ${graph.nodes.length} 个节点，跳过 ${skipped} 个未保存的素材`);
-        else message.success(`已复制 ${graph.nodes.length} 个节点`);
+        // Keep prompts, media references and account data out of plain text.
+        const marker = `无限画布节点 [${nanoid()}]`;
+        memory.current = { value, marker, allowUnmarked: true };
+        const shared = clipboard && writeClipboard(clipboard, CANVAS_NODE_CLIPBOARD_TYPE, value);
+        if (clipboard) writeClipboard(clipboard, "text/plain", marker);
+        const summary = `已复制 ${graph.nodes.length} 个节点`;
+        if (!shared || skipped) message.warning(summary + (skipped ? `，跳过 ${skipped} 个未保存的素材` : "") + (shared ? "" : "，仅限当前页面粘贴"));
+        else message.success(summary);
         return true;
     }
 
-    function paste(clipboard: DataTransfer) {
-        if (options.isNodeDragging) return false;
-        if (clipboard.types.includes(CANVAS_NODE_CLIPBOARD_TYPE)) {
-            if (scope) {
-                let graph: CanvasClipboardGraph;
-                try {
-                    graph = placeCanvasClipboard(decodeCanvasClipboard(clipboard.getData(CANVAS_NODE_CLIPBOARD_TYPE), scope), options.getCanvasCenter());
-                } catch (error) {
-                    message.warning(error instanceof Error ? error.message : "无法粘贴画布节点");
-                    return true;
-                }
-                options.commitPaste(graph);
-                message.success(`已粘贴 ${graph.nodes.length} 个节点`);
-            }
+    function pasteGraph(value: string) {
+        if (!scope) return false;
+        let graph: CanvasClipboardGraph;
+        try {
+            graph = placeCanvasClipboard(decodeCanvasClipboard(value, scope), options.getCanvasCenter());
+        } catch (error) {
+            message.warning(error instanceof Error ? error.message : "无法粘贴画布节点");
             return true;
         }
-        const image = clipboardImageFile(clipboard.items) || Array.from(clipboard.files).find((file) => file.type.startsWith("image/"));
+        options.commitPaste(graph);
+        message.success(`已粘贴 ${graph.nodes.length} 个节点`);
+        return true;
+    }
+
+    function paste(clipboard?: DataTransfer) {
+        if (options.isNodeDragging || !scope) return false;
+        const cached = memory.current;
+        const value = clipboard?.getData(CANVAS_NODE_CLIPBOARD_TYPE);
+        if (value) {
+            if (value !== cached?.value) memory.current = null;
+            return pasteGraph(value);
+        }
+        const image = clipboard && (clipboardImageFile(clipboard.items) || Array.from(clipboard.files).find(file => file.type.startsWith("image/")));
+        const text = clipboard?.getData("text/plain").trim() || "";
+        if (!image && cached && (text === cached.marker || (cached.allowUnmarked && !text && !clipboard?.types.length))) {
+            return pasteGraph(cached.value);
+        }
+        if (clipboard?.types.length) memory.current = null;
         if (image) {
             void options.createImageFileNode(image, options.getCanvasCenter()).then(() => message.success("已从剪贴板添加图片"), () => undefined);
             return true;
         }
-        const text = clipboard.getData("text/plain").trim();
-        if (!text) return false;
+        if (!text || /^无限画布节点 \[[-_a-zA-Z0-9]{21}\]$/.test(text)) {
+            message.warning("没有可粘贴的内容，请重新复制");
+            return true;
+        }
         const node = createCanvasNode(CanvasNodeType.Text, options.getCanvasCenter(), { content: text, status: "success" });
         options.insertNode({ ...node, title: text.slice(0, 32) || "剪切板文本" }, { openDialog: true, dismissMenu: true });
         message.success("已从剪贴板添加文本");
         return true;
     }
     return { copy, paste };
+}
+
+function writeClipboard(clipboard: DataTransfer, type: string, value: string) {
+    try {
+        clipboard.setData(type, value);
+        return true;
+    } catch {
+        // A browser may reject a custom MIME type but still accept the text marker.
+        return false;
+    }
 }

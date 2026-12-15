@@ -82,12 +82,13 @@ test("right-click duplication preserves a saved reference and blocks an unfinish
     assert.equal(options.openDialog, true);
 });
 
-test("clipboard commands apply one graph and reject another account's clipboard before falling back to text", () => {
+function clipboardEditor() {
     const inserted: Parameters<CanvasNodeInsertion>[] = [];
     const pasted: CanvasClipboardGraph[] = [];
     const warnings: string[] = [];
     const graph = { nodes: [image("one", { mediaId: "media-1" })], connections: [], maskResources: {} };
     const options: Parameters<typeof createCanvasClipboardEditing>[0] = {
+        memory: { current: null },
         scope: "owner",
         isNodeDragging: false,
         getGraph: () => graph,
@@ -107,7 +108,11 @@ test("clipboard commands apply one graph and reject another account's clipboard 
         items: [],
         files: [],
     } as unknown as DataTransfer;
-    const editor = createCanvasClipboardEditing(options);
+    return { editor: createCanvasClipboardEditing(options), options, graph, clipboard, content, warnings, inserted, pasted };
+}
+
+test("clipboard commands apply one graph and reject another account's clipboard before falling back to text", () => {
+    const { editor, options, clipboard, content, warnings, inserted, pasted } = clipboardEditor();
     assert.equal(editor.copy(clipboard), true);
     clipboard.setData("text/plain", " 备用文本 ");
     assert.equal(createCanvasClipboardEditing({ ...options, scope: "other" }).paste(clipboard), true);
@@ -121,4 +126,75 @@ test("clipboard commands apply one graph and reject another account's clipboard 
     assert.equal(editor.paste(clipboard), true);
     assert.equal(inserted[0][0].metadata?.content, "备用文本");
     assert.equal(createCanvasClipboardEditing({ ...options, isNodeDragging: true }).paste(clipboard), false);
+});
+
+test("a stripped custom format recovers the original snapshot only with its own marker and account", () => {
+    const { editor, options, graph, clipboard, content, pasted, inserted, warnings } = clipboardEditor();
+    editor.copy(clipboard);
+    const marker = clipboard.getData("text/plain");
+    assert.ok(marker && !marker.includes("media-1") && !marker.includes("owner"));
+    content.delete(CANVAS_NODE_CLIPBOARD_TYPE);
+    graph.nodes[0].metadata!.mediaId = "changed";
+    options.memory.current!.allowUnmarked = false;
+    createCanvasClipboardEditing({ ...options, scope: "another-user" }).paste(clipboard);
+    assert.match(warnings[0], /复制时的账号/);
+    createCanvasClipboardEditing(options).paste(clipboard);
+    editor.paste(clipboard);
+    assert.equal(pasted.length, 2);
+    assert.equal(pasted[0].nodes[0].metadata?.mediaId, "media-1");
+    assert.notEqual(pasted[0].nodes[0].id, pasted[1].nodes[0].id);
+    editor.copy(clipboard);
+    content.delete(CANVAS_NODE_CLIPBOARD_TYPE);
+    content.set("text/plain", marker);
+    editor.paste(clipboard);
+    assert.equal(pasted.length, 2);
+    assert.equal(inserted.length, 0);
+    assert.match(warnings.at(-1)!, /重新复制/);
+});
+
+test("missing native events and empty data use the local copy until focus or clipboard changes", () => {
+    const { editor, options, clipboard, content, pasted, inserted, warnings } = clipboardEditor();
+    assert.equal(editor.copy(), true);
+    assert.match(warnings[0], /当前页面/);
+    editor.paste();
+    editor.paste(clipboard);
+    assert.equal(pasted.length, 2);
+    options.memory.current!.allowUnmarked = false;
+    editor.paste();
+    editor.paste(clipboard);
+    assert.equal(pasted.length, 2);
+    editor.copy(clipboard);
+    content.clear();
+    content.set("text/plain", "外部文本");
+    editor.paste(clipboard);
+    editor.paste();
+    assert.equal(inserted[0][0].metadata?.content, "外部文本");
+    assert.equal(pasted.length, 2);
+    editor.copy();
+    assert.equal(createCanvasClipboardEditing({ ...options, getSelection: () => new Set() }).copy(), false);
+    editor.paste();
+    assert.equal(pasted.length, 2);
+});
+
+test("rejected custom writes keep a marker and an external screenshot takes priority over memory", () => {
+    const { editor, options, clipboard, content, pasted, inserted } = clipboardEditor();
+    clipboard.setData = (key, value) => {
+        if (key === CANVAS_NODE_CLIPBOARD_TYPE) throw new Error("unsupported");
+        content.set(key, value);
+    };
+    editor.copy(clipboard);
+    assert.deepEqual(clipboard.types, ["text/plain"]);
+    editor.paste(clipboard);
+    assert.equal(pasted.length, 1);
+    const screenshot = new File(["test"], "shot.png", { type: "image/png" });
+    const images: File[] = [];
+    options.createImageFileNode = async file => images.push(file);
+    content.clear();
+    content.set("Files", "");
+    Object.assign(clipboard, { files: [screenshot] });
+    createCanvasClipboardEditing(options).paste(clipboard);
+    editor.paste();
+    assert.deepEqual(images, [screenshot]);
+    assert.equal(inserted.length, 0);
+    assert.equal(pasted.length, 1);
 });
