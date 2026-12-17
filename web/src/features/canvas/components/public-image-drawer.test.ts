@@ -89,7 +89,7 @@ for (const allowed of [false, true]) {
         const file = new File([], "paste.png", { type: "image/png" });
         const source = sourceBehavior(drawerURL, {
             open: true, canManagePublicAssets: allowed,
-            drawerPointerInsideRef: { current: true }, isEditableTarget: () => false,
+            drawerPointerInsideRef: { current: true }, isClipboardEditor: () => false,
             clipboardImageFile: () => file,
             upload: { isPending: false, mutate: (value: File) => uploaded.push(value) },
             window: {

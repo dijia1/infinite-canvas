@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type
 import { App, Empty, Input, Modal, Pagination, Segmented } from "antd";
 
 import { clipboardImageFile } from "@/lib/clipboard-image";
-import { isEditableTarget } from "@/lib/editable-target";
+import { isClipboardEditor } from "@/lib/editable-target";
 import { deleteUserImage, uploadUserImage } from "@/services/api/image";
 import { fetchPublicImageAccess } from "@/services/api/public-images";
 import { createPrivateFolder, deletePrivateFolder, renamePrivateFolder, updatePrivateImage } from "@/services/api/private-images";
@@ -222,11 +222,11 @@ export function MyAssetsPanel({ open, renderHeader, footer, thumbnailStage }: Ma
     useEffect(() => {
         if (!open) return;
         const handlePasteKeyDown = (event: KeyboardEvent) => {
-            if (!drawerPointerInsideRef.current || isEditableTarget(event.target)) return;
+            if (!drawerPointerInsideRef.current || isClipboardEditor(event.target)) return;
             if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "v") event.stopImmediatePropagation();
         };
         const handlePaste = (event: ClipboardEvent) => {
-            if (!drawerPointerInsideRef.current || isEditableTarget(event.target)) return;
+            if (!drawerPointerInsideRef.current || isClipboardEditor(event.target)) return;
             const file = clipboardImageFile(event.clipboardData?.items || []);
             if (!file) return;
             event.preventDefault();

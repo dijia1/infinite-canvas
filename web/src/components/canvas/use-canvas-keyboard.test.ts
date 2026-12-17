@@ -11,7 +11,7 @@ test("canvas receives native clipboard events and leaves text selection and edit
     const document = { querySelector: () => null, activeElement: null as object | null };
     const window = Object.assign(new EventTarget(), { getSelection: () => ({ isCollapsed: !selection }) });
     const { useCanvasKeyboard: useKeyboard } = sourceModule<{ useCanvasKeyboard: typeof useCanvasKeyboard }>(new URL("./use-canvas-keyboard.ts", import.meta.url),
-        { react: { ...h.hooks, useLayoutEffect: h.hooks.useEffect }, "@/lib/editable-target": { isEditableTarget: (target: unknown) => target === editable } },
+        { react: { ...h.hooks, useLayoutEffect: h.hooks.useEffect }, "@/lib/editable-target": { isEditableTarget: (target: unknown) => target === editable, isClipboardEditor: (target: unknown) => target === editable } },
         { document, window, HTMLSelectElement: class HTMLSelectElement {} },
     );
     const calls: string[] = [];
@@ -58,6 +58,49 @@ test("canvas receives native clipboard events and leaves text selection and edit
     assert.equal(send("paste", { clipboardData: {} }), false);
     h.unmount();
     assert.deepEqual(calls, []);
+});
+
+test("canvas clipboard skips text editors but works with sliders, switches and closed model pickers", () => {
+    const h = hookHarness();
+    class HTMLInputElement {
+        constructor(readonly type: string, readonly readOnly = false, readonly expanded = false, readonly value = "") {}
+        getAttribute(name: string) {
+            if (name === "role") return this.type === "search" ? "combobox" : null;
+            if (name === "aria-expanded") return String(this.expanded);
+            return null;
+        }
+    }
+    const globals = { HTMLInputElement, HTMLTextAreaElement: class {}, HTMLSelectElement: class {}, HTMLElement: class {} };
+    const inputs = sourceModule(new URL("../../lib/editable-target.ts", import.meta.url), {}, globals);
+    const document = { querySelector: () => null, activeElement: null as object | null };
+    const window = Object.assign(new EventTarget(), { getSelection: () => ({ isCollapsed: true }) });
+    const { useCanvasKeyboard: useKeyboard } = sourceModule<{ useCanvasKeyboard: typeof useCanvasKeyboard }>(
+        new URL("./use-canvas-keyboard.ts", import.meta.url),
+        { react: { ...h.hooks, useLayoutEffect: h.hooks.useEffect }, "@/lib/editable-target": inputs },
+        { document, window, ...globals },
+    );
+    const calls: string[] = [];
+    h.render(() => useKeyboard({ clipboard: "native", execute: id => { calls.push(id); return true; } }));
+    const press = (type: string, key: string) => window.dispatchEvent(Object.assign(new Event(type), { key, ctrlKey: true }));
+    const clipboard = () => {
+        press("keydown", "c");
+        window.dispatchEvent(new Event("copy"));
+        press("keyup", "c");
+        press("keydown", "v");
+        press("keyup", "v"); // browser supplied no paste event
+        press("keydown", "Delete");
+        return calls.splice(0);
+    };
+    for (const input of [new HTMLInputElement("range"), new HTMLInputElement("radio"), new HTMLInputElement("checkbox"), new HTMLInputElement("search", true)]) {
+        document.activeElement = input;
+        assert.deepEqual(clipboard(), ["copy", "paste"]);
+    }
+    for (const editor of [new HTMLInputElement("text"), new HTMLInputElement("search"), new HTMLInputElement("search", true, true),
+        new HTMLInputElement("search", true, false, "selected"), new globals.HTMLTextAreaElement(), new globals.HTMLSelectElement()]) {
+        document.activeElement = editor;
+        assert.deepEqual(clipboard(), []);
+    }
+    h.unmount();
 });
 
 test("workflow shortcuts ignore IME, active dialogs, repeats and gestures but allow Escape to finish a gesture", () => {

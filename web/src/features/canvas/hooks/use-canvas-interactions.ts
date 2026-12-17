@@ -394,6 +394,8 @@ export function createCanvasInteractionController(initialOptions: CanvasInteract
 
     const handleGlobalMouseMove = (event: CanvasPointerEvent) => {
         if (drag.isDraggingNode) {
+            // If mouseup was lost outside the canvas, don't drag the node to the returning cursor.
+            if (event.buttons === 0) return cancelNodeDrag();
             const rawDelta = { x: (event.clientX - drag.startX) / options.viewportRef.current.k, y: (event.clientY - drag.startY) / options.viewportRef.current.k };
             const initialPositions = drag.initialSelectedNodePositions;
             const passedThreshold = Math.abs(event.clientX - drag.startX) > 3 || Math.abs(event.clientY - drag.startY) > 3;

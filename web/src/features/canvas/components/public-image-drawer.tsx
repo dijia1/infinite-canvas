@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Empty, Input, Modal, Pagination, Spin } from "antd";
 
 import { clipboardImageFile } from "@/lib/clipboard-image";
-import { isEditableTarget } from "@/lib/editable-target";
+import { isClipboardEditor } from "@/lib/editable-target";
 import {
     createAdminPublicImageFolder,
     deleteAdminPublicImage,
@@ -78,11 +78,11 @@ export function PublicImagePanel({ open, renderHeader, footer, thumbnailStage }:
     useEffect(() => {
         if (!open || !canManagePublicAssets) return;
         const handlePasteKeyDown = (event: KeyboardEvent) => {
-            if (!drawerPointerInsideRef.current || isEditableTarget(event.target)) return;
+            if (!drawerPointerInsideRef.current || isClipboardEditor(event.target)) return;
             if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "v") event.stopImmediatePropagation();
         };
         const handlePaste = (event: ClipboardEvent) => {
-            if (!drawerPointerInsideRef.current || isEditableTarget(event.target)) return;
+            if (!drawerPointerInsideRef.current || isClipboardEditor(event.target)) return;
             const file = clipboardImageFile(event.clipboardData?.items || []);
             if (!file || upload.isPending) return;
             event.preventDefault();

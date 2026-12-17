@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { isEditableTarget } from "@/lib/editable-target";
+import { isClipboardEditor, isEditableTarget } from "@/lib/editable-target";
 import type { ActionId } from "./canvas-actions";
 
 type KeyboardOptions = {
@@ -16,26 +16,30 @@ export function useCanvasKeyboard(options: KeyboardOptions) {
     const current = useRef(options);
     useLayoutEffect(() => { current.current = options; });
     useEffect(() => {
-        function ignore(event: Event) {
-            return event.defaultPrevented || editing(event.target) || editing(document.activeElement) ||
+        function ignore(event: Event, clipboardCommand = false) {
+            const ownsInput = clipboardCommand && current.current.clipboard === "native" ? isClipboardEditor : editing;
+            return event.defaultPrevented || ownsInput(event.target) || ownsInput(document.activeElement) ||
                 document.querySelector(".ant-modal-wrap:not([style*='display: none']),.ant-drawer-open");
         }
         let pending: "c" | "v" | undefined;
         const cancelPending = () => { pending = undefined; };
         const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.isComposing || event.repeat || ignore(event)) return;
+            if (event.isComposing || event.repeat) return;
             const { execute, clipboard, blocked } = current.current;
             const key = event.key.toLowerCase();
+            const command = (event.metaKey || event.ctrlKey) && !event.altKey;
+            const clipboardCommand = command && (key === "c" || key === "v");
+            if (ignore(event, clipboardCommand)) return;
             let id: ActionId | undefined;
             if (key === "escape") id = "escape";
             else if (blocked) return;
             else if (key === "delete" || key === "backspace") id = "delete";
-            else if ((event.metaKey || event.ctrlKey) && !event.altKey) {
+            else if (command) {
                 if (key === "z") id = event.shiftKey ? "redo" : "undo";
                 if (key === "y") id = "redo";
                 if (key === "a") id = "selectAll";
                 if (key === "s") id = "save";
-                if ((key === "c" || key === "v") && window.getSelection()?.isCollapsed !== false) {
+                if (clipboardCommand && window.getSelection()?.isCollapsed !== false) {
                     if (clipboard === "internal") id = key === "c" ? "copy" : "paste";
                     else if (!event.shiftKey) pending = key;
                 }
@@ -49,11 +53,11 @@ export function useCanvasKeyboard(options: KeyboardOptions) {
             const id = pending === "c" ? "copy" : "paste";
             cancelPending();
             const { execute, clipboard, blocked } = current.current;
-            if (clipboard === "native" && !blocked && !event.isComposing && !ignore(event) && window.getSelection()?.isCollapsed !== false) execute(id);
+            if (clipboard === "native" && !blocked && !event.isComposing && !ignore(event, true) && window.getSelection()?.isCollapsed !== false) execute(id);
         };
         const handleClipboard = (event: ClipboardEvent) => {
             const { execute, clipboard, blocked } = current.current;
-            if (clipboard !== "native" || blocked || ignore(event) || window.getSelection()?.isCollapsed === false) return;
+            if (clipboard !== "native" || blocked || ignore(event, true) || window.getSelection()?.isCollapsed === false) return;
             if (execute(event.type === "copy" ? "copy" : "paste", event.clipboardData ?? undefined)) event.preventDefault();
         };
         window.addEventListener("keydown", handleKeyDown);

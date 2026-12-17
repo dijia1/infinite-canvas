@@ -151,6 +151,19 @@ test("cancelled node drag reports cancellation before history resumes", () => {
     assert.deepEqual(order, ["start", "cancel"]);
 });
 
+test("a missed mouseup cannot leave the editor dragging and blocking clipboard commands", () => {
+    const { controller, calls, nodesRef, flushFrame } = setup([imageNode("first", 0, 0)]);
+    controller.handleNodeMouseDown({ clientX: 0, clientY: 0, button: 0 }, "first");
+    controller.handleGlobalMouseMove({ clientX: 20, clientY: 10, buttons: 1 });
+    flushFrame();
+    assert.equal(controller.isNodeDragging, true);
+    controller.handleGlobalMouseMove({ clientX: 200, clientY: 100, buttons: 0 });
+    assert.equal(controller.isNodeDragging, false);
+    controller.handleGlobalMouseUp({ clientX: 200, clientY: 100 });
+    assert.deepEqual(nodesRef.current[0].position, { x: 20, y: 10 });
+    assert.deepEqual(calls, ["pause", "resume"]);
+});
+
 test("disposing an active node drag reports cancellation before clearing interaction state", () => {
     const order: string[] = [];
     const { controller, calls, flushFrame } = setup([imageNode("first", 0, 0)], [], {

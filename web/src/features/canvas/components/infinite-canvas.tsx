@@ -220,8 +220,9 @@ export function InfiniteCanvas({ ref, containerRef, viewport, cursor, panOnBackg
         if (event.button === 0 && !target?.closest("input,textarea,select,button,a,[contenteditable],.select-text")) {
             const active = document.activeElement;
             if (active instanceof HTMLElement && (isEditableTarget(active) || active instanceof HTMLSelectElement)) active.blur();
+            // Chromium can still target a blurred input for copy/paste when only its caret remains.
             const selection = window.getSelection();
-            if (selection && !selection.isCollapsed) selection.removeAllRanges();
+            if (selection?.rangeCount) selection.removeAllRanges();
         }
         const isBackgroundClick = !target?.closest("[data-node-id],[data-connection-id]");
 

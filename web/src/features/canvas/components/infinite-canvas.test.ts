@@ -89,7 +89,7 @@ test("a canvas click releases stale input focus and text selection, leaving edit
         closest(selector: string) { return this.control && (selector.includes("textarea") || selector.includes("[data-node-id]")); }
         blur() { releases++; }
     }
-    const selection = { isCollapsed: false, removeAllRanges() { this.isCollapsed = true; } };
+    const selection = { rangeCount: 1, isCollapsed: false, removeAllRanges() { this.rangeCount = 0; this.isCollapsed = true; } };
     const pointerDown = sourceBehavior(new URL("./infinite-canvas.tsx", import.meta.url), {
         Element: Target, HTMLElement: Target, isEditableTarget: () => true,
         document: { activeElement: new Target(true) }, window: { getSelection: () => selection },
@@ -102,4 +102,12 @@ test("a canvas click releases stale input focus and text selection, leaving edit
     click(new Target());
     assert.equal(releases, 1);
     assert.equal(selection.isCollapsed, true);
+    assert.equal(selection.rangeCount, 0);
+
+    // The model picker can leave just a caret, even after it loses focus.
+    selection.rangeCount = 1;
+    click(new Target(true));
+    assert.equal(selection.rangeCount, 1);
+    click(new Target());
+    assert.equal(selection.rangeCount, 0);
 });
